@@ -4964,27 +4964,28 @@ def test_v207_real_device_bugfixes():
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     rd = lambda p: open(os.path.join(PROJECT_DIR, p), "r", encoding="utf-8").read()
 
-    # 1. Версионирование и дистрибутив v2.0.7 (versionCode 70)
+    # 1. Версионирование и дистрибутив v2.0.7+ (versionCode 70+)
     ver = rd("VERSION").strip()
-    assert ver == "2.0.7", f"Ожидался 2.0.7, получено: {ver}"
+    assert ver in ("2.0.7", "2.0.8"), f"Ожидался 2.0.7+, получено: {ver}"
+    exp_vc = 70 if ver == "2.0.7" else 71
     m = rd("app/src/main/AndroidManifest.xml")
-    assert 'android:versionName="2.0.7"' in m and 'android:versionCode="70"' in m
+    assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
-    assert 'versionName "2.0.7"' in g and 'versionCode 70' in g
+    assert f'versionName "{ver}"' in g and f'versionCode {exp_vc}' in g
 
-    apk = os.path.join(PROJECT_DIR, "yandex-books-lite-v2.0.7.apk")
+    apk = os.path.join(PROJECT_DIR, f"yandex-books-lite-v{ver}.apk")
     assert os.path.exists(apk), f"APK не найден: {apk}"
     apk_size = os.path.getsize(apk)
     with open(apk, "rb") as fh:
         h = hashlib.sha256(fh.read()).hexdigest()
-    assert f"{h}  yandex-books-lite-v2.0.7.apk" in rd("SHA256SUMS")
+    assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == "2.0.7" and vj["versionCode"] == 70 and vj["tagName"] == "v2.0.7"
+    assert vj["versionName"] == ver and vj["versionCode"] == exp_vc and vj["tagName"] == f"v{ver}"
     assert vj["apkSize"] == apk_size and vj["sha256"] == h
-    assert os.path.exists(os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.7.pdf"))
+    assert os.path.exists(os.path.join(PROJECT_DIR, f"docs/guides/YandexBooksLite_UserGuide_v{ver}.pdf"))
     for doc_rel in ("RELEASE_NOTES.md", "CHANGELOG.md", "CHECKSUMS.md", "version.json", "README.md", "docs/guides/user_guide.md"):
         doc = rd(doc_rel)
-        assert "2.0.7" in doc, f"Отсутствует 2.0.7 в {doc_rel}"
+        assert ver in doc, f"Отсутствует {ver} в {doc_rel}"
         assert "читалк" not in doc.lower(), f"Найдено запрещённое слово в {doc_rel}"
 
     # 2. Баг 1: Панель «Формат» не перекрывает reader_top_bar, оставляет видимый холст и имеет кнопку ✕
@@ -5043,6 +5044,54 @@ def test_v207_real_device_bugfixes():
     assert "dbHelper.getBookByUuid(" in launch_block, "launchReader должен брать актуальную запись книги из SQLite!"
 
     print("✅ Тест 64 (v2.0.7: 4 исправления с реальных устройств верифицированы) успешно пройден!\n")
+
+def test_v208_reset_start_and_fullscreen_visibility():
+    """[ТЕСТ 65] v2.0.8: Старт с начала книги после сброса и видимость «Полный экран» + E-Ink прокрутка в «Формат»"""
+    print("--- [ТЕСТ 65] v2.0.8: Сброс открывает начало книги (не конец), «Полный экран» на 3-й строке + E-Ink прокрутка ---")
+    import hashlib, json, os
+
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+    rd = lambda p: open(os.path.join(PROJECT_DIR, p), "r", encoding="utf-8").read()
+
+    # 1. Версионирование v2.0.8 (versionCode 71)
+    ver = rd("VERSION").strip()
+    assert ver == "2.0.8", f"Ожидался 2.0.8, получено: {ver}"
+    m = rd("app/src/main/AndroidManifest.xml")
+    assert 'android:versionName="2.0.8"' in m and 'android:versionCode="71"' in m
+    g = rd("app/build.gradle")
+    assert 'versionName "2.0.8"' in g and 'versionCode 71' in g
+    apk = os.path.join(PROJECT_DIR, "yandex-books-lite-v2.0.8.apk")
+    assert os.path.exists(apk), f"APK не найден: {apk}"
+    with open(apk, "rb") as fh:
+        h = hashlib.sha256(fh.read()).hexdigest()
+    assert f"{h}  yandex-books-lite-v2.0.8.apk" in rd("SHA256SUMS")
+    vj = json.loads(rd("version.json"))
+    assert vj["versionName"] == "2.0.8" and vj["versionCode"] == 71 and vj["tagName"] == "v2.0.8" and vj["sha256"] == h
+    assert os.path.exists(os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.8.pdf"))
+
+    # 2. Баг 1: После сброса книга в Lite открывается с начала, игнорируя старый CFI конца книги
+    ra = rd(jb + "ui/ReaderActivity.java")
+    init_blk = ra.split("private void resolveInitialPositionAndOpen()", 1)[1].split("private void loadChapterWithFraction", 1)[0]
+    assert "resetOverrideTs > 0L && p == null" in init_blk, "resolveInitialPositionAndOpen обязан открывать главу 0 при активном сбросе!"
+    cloud_blk = ra.split("private void applyCloudProgressIfNewer(", 1)[1].split("private int cachedQuotesChapterIndex", 1)[0]
+    assert "cloudAtBookEnd" in cloud_blk and "local == null || cloudAtBookEnd" in cloud_blk and "resetOverrideTs + 60000L" in cloud_blk,         "applyCloudProgressIfNewer обязан блокировать старый CFI конца книги после сброса!"
+    ma = rd(jb + "ui/MainActivity.java")
+    reset_blk = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
+    assert 'book.setCfi("")' in reset_blk, "resetBookProgressAndMoveToPlans обязан очищать book.setCfi в памяти!"
+    db = rd(jb + "core/storage/DatabaseHelper.java")
+    assert "resetOverrideTs + 60000L" in db, "DatabaseHelper обязан использовать 60-секундное окно защиты после сброса!"
+
+    # 3. Баг 2: «Полный экран» на 3-й строке вкладки «Вид» + постоянная полоса прокрутки + кнопки E-Ink прокрутки
+    xml = rd("app/src/main/res/layout/activity_reader.xml")
+    assert 'android:fadeScrollbars="false"' in xml and 'android:scrollbarAlwaysDrawVerticalTrack="true"' in xml
+    assert 'android:id="@+id/format_scroll_nav_bar"' in xml
+    assert 'android:id="@+id/btn_format_scroll_up"' in xml and 'android:id="@+id/btn_format_scroll_down"' in xml
+    assert xml.index('android:id="@+id/row_toggle_font_family"') < xml.index('android:id="@+id/row_toggle_fullscreen"') < xml.index('android:id="@+id/row_toggle_indent"'),         "row_toggle_fullscreen должен быть сразу под Видом шрифта (3-я строка вкладки Вид)!"
+    for k in ("formatScrollNavBar", "btnFormatScrollUp", "btnFormatScrollDown", "needsScroll", "pageScrollEink"):
+        assert k in ra, f"Отсутствует {k} в ReaderActivity.java!"
+
+    print("✅ Тест 65 (v2.0.8: старт с начала после сброса + видимость «Полный экран» и E-Ink прокрутка) успешно пройден!\n")
+
 
 
 if __name__ == "__main__":
@@ -5114,6 +5163,7 @@ if __name__ == "__main__":
     test_v206_sync_cfi_percent_stability()
     test_v206_deep_stabilization_audit()
     test_v207_real_device_bugfixes()
+    test_v208_reset_start_and_fullscreen_visibility()
     print("==================================================")
-    print("🎉 ВСЕ 64 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 65 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

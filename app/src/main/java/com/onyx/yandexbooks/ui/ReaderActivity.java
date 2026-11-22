@@ -115,6 +115,9 @@ public class ReaderActivity extends Activity {
     private Button btnSubtabFormat;
     private Button btnSubtabSpacing;
     private Button btnCloseFormatPanel;
+    private View formatScrollNavBar;
+    private Button btnFormatScrollUp;
+    private Button btnFormatScrollDown;
     private View layoutSubtabViewContainer;
     private View layoutSubtabFormatContainer;
     private View layoutSubtabSpacingContainer;
@@ -293,6 +296,9 @@ public class ReaderActivity extends Activity {
         btnSubtabFormat = (Button) findViewById(R.id.btn_subtab_format);
         btnSubtabSpacing = (Button) findViewById(R.id.btn_subtab_spacing);
         btnCloseFormatPanel = (Button) findViewById(R.id.btn_close_format_panel);
+        formatScrollNavBar = findViewById(R.id.format_scroll_nav_bar);
+        btnFormatScrollUp = (Button) findViewById(R.id.btn_format_scroll_up);
+        btnFormatScrollDown = (Button) findViewById(R.id.btn_format_scroll_down);
 
         layoutSubtabViewContainer = findViewById(R.id.layout_subtab_view_container);
         layoutSubtabFormatContainer = findViewById(R.id.layout_subtab_format_container);
@@ -791,6 +797,27 @@ public class ReaderActivity extends Activity {
             });
         }
 
+        if (btnFormatScrollUp != null) {
+            btnFormatScrollUp.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView) {
+                        ((com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll).pageScrollEink(false);
+                    }
+                }
+            });
+        }
+        if (btnFormatScrollDown != null) {
+            btnFormatScrollDown.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView) {
+                        ((com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll).pageScrollEink(true);
+                    }
+                }
+            });
+        }
+
         // Переключение подвкладок панели Формат: [ Вид ] | [ Формат ] | [ Между строк ]
         if (btnSubtabView != null) {
             btnSubtabView.setOnClickListener(new View.OnClickListener() {
@@ -940,6 +967,14 @@ public class ReaderActivity extends Activity {
                     appSettings.setFullscreenReader(next);
                     applyFullscreenMode();
                     updateFullscreenButtonText();
+                    if (readerFormatScroll != null) {
+                        readerFormatScroll.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                adjustFormatPanelHeight();
+                            }
+                        });
+                    }
                 }
             });
         }
@@ -1203,6 +1238,9 @@ public class ReaderActivity extends Activity {
             btnSubtabSpacing.setTextColor(Color.BLACK);
             btnSubtabSpacing.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
         }
+        if (readerFormatScroll != null) {
+            readerFormatScroll.scrollTo(0, 0);
+        }
         adjustFormatPanelHeight();
     }
 
@@ -1220,19 +1258,37 @@ public class ReaderActivity extends Activity {
         // Гарантируем большую видимую область текста книги над панелью «Формат» (>= 28% экрана и >= 110dp),
         // чтобы при смене размера шрифта, гарнитуры и отступов результат был сразу виден на странице.
         int minVisibleCanvasPx = Math.max(Math.round(110 * density), Math.round(rootH * 0.28f));
-        int bottomNonScrollChromePx = Math.round((navHidden ? 136 : 218) * density);
-        int availForScrollPx = Math.max(Math.round(48 * density), rootH - topBarH - minVisibleCanvasPx - bottomNonScrollChromePx);
-        int maxCapPx = Math.min(availForScrollPx, Math.round(rootH * 0.44f));
-        int naturalContentPx = Math.round(310 * density);
+        int baseBottomChromePx = Math.round((navHidden ? 136 : 218) * density);
+        int availWithoutNavPx = Math.max(Math.round(48 * density), rootH - topBarH - minVisibleCanvasPx - baseBottomChromePx);
+        int maxCapWithoutNavPx = Math.min(availWithoutNavPx, Math.round(rootH * 0.44f));
+
+        // Оцениваем реальную высоту активной подвкладки (6-7 строк в «Вид», 6 в «Формат», 5 в «Между строк»)
+        int visibleRows = 6;
+        if ("view".equals(activeSubtab)) {
+            visibleRows = (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 7 : 6;
+        } else if ("spacing".equals(activeSubtab)) {
+            visibleRows = 5;
+        }
+        int naturalContentPx = Math.round((visibleRows * 44 + 4) * density);
+        boolean needsScroll = (maxCapWithoutNavPx < naturalContentPx);
+
+        if (formatScrollNavBar != null) {
+            formatScrollNavBar.setVisibility(needsScroll ? View.VISIBLE : View.GONE);
+        }
+
+        int targetHeight;
+        if (needsScroll) {
+            int scrollNavReservePx = Math.round(34 * density);
+            int availWithNavPx = Math.max(Math.round(48 * density), availWithoutNavPx - scrollNavReservePx);
+            targetHeight = Math.min(availWithNavPx, Math.round(rootH * 0.42f));
+        } else {
+            targetHeight = ViewGroup.LayoutParams.WRAP_CONTENT;
+        }
+
         ViewGroup.LayoutParams lp = readerFormatScroll.getLayoutParams();
-        if (lp != null) {
-            int targetHeight = (maxCapPx < naturalContentPx)
-                    ? maxCapPx
-                    : ViewGroup.LayoutParams.WRAP_CONTENT;
-            if (lp.height != targetHeight) {
-                lp.height = targetHeight;
-                readerFormatScroll.setLayoutParams(lp);
-            }
+        if (lp != null && lp.height != targetHeight) {
+            lp.height = targetHeight;
+            readerFormatScroll.setLayoutParams(lp);
         }
     }
 
@@ -4126,6 +4182,19 @@ public class ReaderActivity extends Activity {
         calculateChapterLengths();
 
         ReadingProgress p = dbHelper.getProgress(bookUuid);
+        long resetOverrideTs = (dbHelper != null) ? dbHelper.getBookResetOverrideTimestamp(bookUuid) : 0L;
+        // Если пользователь только что сбросил прогресс книги (запись в progress удалена, а флаг сброса активен),
+        // открываем строго с самого начала (Глава 1, стр. 1), игнорируя устаревшие intent/CFI с прошлого прочтения.
+        if (resetOverrideTs > 0L && p == null) {
+            pendingInitialCfiForLocalOpen = null;
+            sessionOpenLocalTs = resetOverrideTs;
+            sessionOpenLocalPct = 0.0;
+            currentChapterIndex = spineIndexToChapterIndex(0);
+            currentPageIndex = 0;
+            loadChapter(currentChapterIndex, 0);
+            return;
+        }
+
         double percent = 0.0;
         int targetChapter = -1;
         int targetPage = 0;
@@ -4443,8 +4512,16 @@ public class ReaderActivity extends Activity {
             return;
         }
         long resetOverrideTs = (dbHelper != null) ? dbHelper.getBookResetOverrideTimestamp(bookUuid) : 0L;
-        if (resetOverrideTs > 0L && (cloudTs <= 0L || cloudTs <= resetOverrideTs + 5000L)) {
-            return;
+        if (resetOverrideTs > 0L) {
+            boolean cloudAtBookEnd = (cloudPercent >= 95.0)
+                    || (chapters != null && chapters.size() > 2 && resolvedChapter >= chapters.size() - 1);
+            // После ручного сброса прогресса:
+            // 1) при первом открытии (local == null) всегда остаёмся на начале книги и не прыгаем на старый CFI конца;
+            // 2) в течение 60с после сброса игнорируем эхо-ответы/рассинхрон часов сервера;
+            // 3) игнорируем устаревший облачный CFI конца книги (>=95% или последняя глава), пока книга не дочитана заново.
+            if (local == null || cloudAtBookEnd || cloudTs <= 0L || cloudTs <= resetOverrideTs + 60000L) {
+                return;
+            }
         }
 
         final int targetChapter = resolvedChapter;

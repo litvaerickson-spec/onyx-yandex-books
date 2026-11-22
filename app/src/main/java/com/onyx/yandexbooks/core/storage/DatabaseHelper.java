@@ -513,7 +513,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // Защита от возврата в «Прочитано» (100%) после ручного сброса или переноса книги пользователем:
             // облачный статус 100%/done игнорируется, пока пользователь сам не дочитает книгу или не вернёт её в «Прочитано».
             boolean cloudDoneBlockedByReset = (resetOverrideTs > 0L)
-                    && (cloudIsFinishedOrFull || cloudTimestamp <= 0L || cloudTimestamp <= (resetOverrideTs + 5000L));
+                    && (cloudIsFinishedOrFull || cloudTimestamp <= 0L || cloudTimestamp <= (resetOverrideTs + 60000L));
             boolean wasJustResetLocally = ("to_read".equals(localShelfType) && bestLocalPercent <= 0.0 && bestLocalTs > 0 && (cloudTimestamp <= 0 || bestLocalTs > cloudTimestamp))
                     || cloudDoneBlockedByReset;
             boolean cloudPercentValid = book.getPercent() > 0.0

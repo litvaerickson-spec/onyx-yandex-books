@@ -1246,7 +1246,18 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
     if btn_font_inc:
         tap_node(btn_font_inc, "Live font size increase (+) inside Format")
         time.sleep(0.4)
-    tap_node(fmt_row, "Toggle Indent")
+    # Verify 'Полный экран' is immediately visible without scrolling inside Format -> Вид and toggles cleanly
+    fs_row = find_node(dump_ui(), res_id_contains="row_toggle_fullscreen") or find_node(dump_ui(), text_equals="Полный экран")
+    if not fs_row:
+        raise AssertionError("'Полный экран' (row_toggle_fullscreen) not immediately visible in Format -> Вид!")
+    tap_node(fs_row, "Toggle Fullscreen ON")
+    time.sleep(0.5)
+    wait_for_node(text_contains="Скрыт бар", timeout=6)
+    fs_row2 = find_node(dump_ui(), res_id_contains="row_toggle_fullscreen") or find_node(dump_ui(), text_equals="Полный экран")
+    tap_node(fs_row2, "Toggle Fullscreen OFF")
+    time.sleep(0.5)
+    print("[format_layout] 'Полный экран' immediate visibility & toggle verified: OK")
+    tap_node(wait_for_node(res_id_contains="row_toggle_indent", timeout=6)[1], "Toggle Indent")
     tap_node(wait_for_node(res_id_contains="row_toggle_edge_brightness", timeout=6)[1], "Toggle Edge Brightness OFF")
     time.sleep(0.5)
     dismiss_notices(include_close=False)

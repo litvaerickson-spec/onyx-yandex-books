@@ -233,7 +233,9 @@
                 android:id="@+id/reader_format_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scrollbars="vertical">
+                android:scrollbars="vertical"
+                android:fadeScrollbars="false"
+                android:scrollbarAlwaysDrawVerticalTrack="true">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -346,6 +348,40 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
+                <!-- Полноэкранный режим (скрыть верхний системный статус-бар Android) -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_fullscreen"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Полный экран"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_fullscreen"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Выкл"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
                 <!-- Красная строка / Абзац -->
                 <LinearLayout
                     android:id="@+id/row_toggle_indent"
@@ -441,40 +477,6 @@
                         android:minHeight="36dp"
                         android:minWidth="36dp"
                         android:text="Свайп (Вкл)"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Полноэкранный режим (скрыть верхний системный статус-бар Android) -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_fullscreen"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Полный экран"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_fullscreen"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Выкл"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:textColor="@color/btn_eink_text_color"
@@ -912,6 +914,46 @@
             </LinearLayout>
             </LinearLayout>
             </com.onyx.yandexbooks.core.eink.EinkScrollView>
+
+            <!-- Кнопки прокрутки настроек (показываются только при переполнении списка на крупных масштабах UI / ландшафте) -->
+            <LinearLayout
+                android:id="@+id/format_scroll_nav_bar"
+                android:layout_width="match_parent"
+                android:layout_height="30dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginTop="4dp"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/btn_format_scroll_up"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:minHeight="28dp"
+                    android:text="&#x2191; Выше"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/btn_eink_text_color"
+                    android:background="@drawable/btn_eink"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"
+                    android:layout_marginRight="4dp" />
+
+                <Button
+                    android:id="@+id/btn_format_scroll_down"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:minHeight="28dp"
+                    android:text="Ещё настройки &#x2193;"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/btn_eink_text_color"
+                    android:background="@drawable/btn_eink"
+                    android:includeFontPadding="false"
+                    android:padding="0dp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Тонкий разделитель перед главными 3 вкладками -->

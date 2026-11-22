@@ -2950,6 +2950,7 @@ public class MainActivity extends Activity {
         book.setPercent(0.0);
         book.setCurrentChapterIndex(0);
         book.setCurrentParagraphIndex(0);
+        book.setCfi("");
         book.setLastReadTimestamp(System.currentTimeMillis());
         book.setShelfType("to_read");
         updateTabBadges();
