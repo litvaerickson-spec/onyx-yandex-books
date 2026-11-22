@@ -1274,6 +1274,13 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
             y2 = int(r_fs[1] + (r_fs[3] - r_fs[1]) * 0.25)
             swipe_compat(cx, y1, cx, y2, 350)
             time.sleep(0.5)
+    epd_row = find_node(dump_ui(), res_id_contains="row_toggle_epd_refresh") or find_node(dump_ui(), text_equals="Обновление экрана")
+    if not epd_row:
+        raise AssertionError("'Обновление экрана' (row_toggle_epd_refresh) missing inside Format -> Вид!")
+    tap_node(epd_row, "Cycle E-Ink refresh cadence (8 -> 12)")
+    time.sleep(0.4)
+    wait_for_node(text_contains="Каждые 12 стр.", timeout=6)
+    print("[format_layout] E-Ink page refresh cadence toggle ('Каждые 12 стр.') verified: OK")
     tap_node(wait_for_node(res_id_contains="row_toggle_audio_sync", timeout=6)[1], "Audio Sync row")
     time.sleep(0.6)
     dismiss_notices(include_close=False)

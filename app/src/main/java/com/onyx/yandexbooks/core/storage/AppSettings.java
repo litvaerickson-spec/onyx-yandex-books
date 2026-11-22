@@ -208,6 +208,10 @@ public class AppSettings {
     public static final String TEXT_ALIGN_LEFT = "left";
     public static final String TEXT_ALIGN_BOOK = "book";
 
+    public static final String KEY_EPD_REFRESH_INTERVAL = "epd_full_refresh_interval";
+    public static final int DEFAULT_EPD_REFRESH_INTERVAL = 8;
+    public static final int[] EPD_REFRESH_PRESETS = new int[] { 1, 3, 5, 8, 12, 20, 0 };
+
     public int getFontSizeSp() { return prefs.getInt(KEY_FONT_SIZE, 18); }
     public void setFontSizeSp(int size) { prefs.edit().putInt(KEY_FONT_SIZE, size).apply(); }
 
@@ -311,6 +315,20 @@ public class AppSettings {
         if (offsetDp < MIN_FOOTER_OFFSET_DP) return MIN_FOOTER_OFFSET_DP;
         if (offsetDp > MAX_FOOTER_OFFSET_DP) return MAX_FOOTER_OFFSET_DP;
         return offsetDp;
+    }
+
+    public int getEpdFullRefreshInterval() {
+        return clampEpdRefreshInterval(prefs.getInt(KEY_EPD_REFRESH_INTERVAL, DEFAULT_EPD_REFRESH_INTERVAL));
+    }
+
+    public void setEpdFullRefreshInterval(int interval) {
+        prefs.edit().putInt(KEY_EPD_REFRESH_INTERVAL, clampEpdRefreshInterval(interval)).apply();
+    }
+
+    public static int clampEpdRefreshInterval(int interval) {
+        if (interval <= 0) return 0;
+        if (interval > 50) return 50;
+        return interval;
     }
 
     public int getInt(String key, int defValue) { return prefs.getInt(key, defValue); }

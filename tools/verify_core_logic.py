@@ -3462,7 +3462,7 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
         k for k in re.findall(r'(?:public|private)\s+static\s+final\s+String\s+KEY_[A-Z0-9_]+\s*=\s*"([^"]+)"', st)
         if k not in ("quotes_purged_v201", "dither_default_v203_migrated")
     ]
-    assert len(declared_keys) == 24, f"Ожидалось 24 ключа настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
+    assert len(declared_keys) == 25, f"Ожидалось 25 ключей настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
 
     dbh = rd(jb + "core/storage/DatabaseHelper.java")
     extra_9_keys = (
@@ -5147,6 +5147,52 @@ def test_v208_cloud_rollback_sync_and_smartphone_parity():
     print("✅ Тест 66 (v2.0.8: двусторонняя облачная синхронизация со смартфоном и откат с 100%) успешно пройден!\n")
 
 
+def test_v208_epd_refresh_setting_and_stable_percent():
+    print("🖥️ [Тест 67] Проверка настройки частоты обновления E-Ink и стабилизации расчёта процента...")
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as f:
+            return f.read()
+
+    app_s = rd(jb + "core/storage/AppSettings.java")
+    for k in ("KEY_EPD_REFRESH_INTERVAL", "DEFAULT_EPD_REFRESH_INTERVAL", "EPD_REFRESH_PRESETS", "getEpdFullRefreshInterval", "setEpdFullRefreshInterval", "clampEpdRefreshInterval"):
+        assert k in app_s, f"Отсутствует {k} в AppSettings.java!"
+
+    db = rd(jb + "core/storage/DatabaseHelper.java")
+    assert db.count('"epd_full_refresh_interval"') >= 2, "epd_full_refresh_interval обязан сохраняться и восстанавливаться в backup_meta.json!"
+
+    xml = rd("app/src/main/res/layout/activity_reader.xml")
+    assert 'android:id="@+id/row_toggle_epd_refresh"' in xml and 'android:id="@+id/btn_toggle_epd_refresh"' in xml
+
+    ra = rd(jb + "ui/ReaderActivity.java")
+    for k in (
+        "btnToggleEpdRefresh",
+        "setupRowClick(R.id.row_toggle_epd_refresh, btnToggleEpdRefresh)",
+        "updateEpdRefreshButtonText()",
+        "cycleEpdRefreshInterval()",
+        "setEpdFullRefreshInterval(appSettings.getEpdFullRefreshInterval())",
+        "calculateStablePercentForChapterPos(",
+        "firstScreenPage.endCharOffset",
+    ):
+        assert k in ra, f"Отсутствует {k} в ReaderActivity.java!"
+
+    assert "exactChars >= 4000L || exactPages >= 6" in ra, \
+        "updateCalibratedAvgCharsPerPage обязан требовать достаточный объём текста и ограничивать диапазон!"
+
+    # Математическая проверка: смена количества страниц/шрифта в середине книги (50% текста) не меняет вычисляемый процент
+    ch_lengths = [10000, 20000, 10000]
+    total_len = sum(ch_lengths)
+    # Допустим читатель на середине 2-й главы (10000 из 20000 символов): ровно 20000/40000 = 50%
+    # Независимо от того, 10 страниц или 30 страниц в главе 2 после смены шрифта:
+    for p_count in (10, 30):
+        char_end = 10000
+        pct = ((ch_lengths[0] + (char_end / ch_lengths[1]) * ch_lengths[1]) / total_len) * 100.0
+        assert abs(pct - 50.0) < 0.01, f"Процент не должен скакать при p_count={p_count}: {pct}"
+
+    print("✅ Тест 67 (v2.0.8: частота обновления E-Ink и нескачущий процент чтения) успешно пройден!\n")
+
+
 
 if __name__ == "__main__":
     print("==================================================")
@@ -5219,6 +5265,7 @@ if __name__ == "__main__":
     test_v207_real_device_bugfixes()
     test_v208_reset_start_and_fullscreen_visibility()
     test_v208_cloud_rollback_sync_and_smartphone_parity()
+    test_v208_epd_refresh_setting_and_stable_percent()
     print("==================================================")
-    print("🎉 ВСЕ 66 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 67 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

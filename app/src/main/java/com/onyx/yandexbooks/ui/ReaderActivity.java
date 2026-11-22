@@ -132,6 +132,7 @@ public class ReaderActivity extends Activity {
     private Button btnToggleIndent;
     private Button btnToggleTapZones;
     private Button btnToggleEdgeBrightness;
+    private Button btnToggleEpdRefresh;
     private Button btnToggleFullscreen;
     private View rowToggleAudioSync;
     private Button btnToggleAudioSync;
@@ -313,6 +314,7 @@ public class ReaderActivity extends Activity {
         btnToggleIndent = (Button) findViewById(R.id.btn_toggle_indent);
         btnToggleTapZones = (Button) findViewById(R.id.btn_toggle_tap_zones);
         btnToggleEdgeBrightness = (Button) findViewById(R.id.btn_toggle_edge_brightness);
+        btnToggleEpdRefresh = (Button) findViewById(R.id.btn_toggle_epd_refresh);
         btnToggleFullscreen = (Button) findViewById(R.id.btn_toggle_fullscreen);
         rowToggleAudioSync = findViewById(R.id.row_toggle_audio_sync);
         btnToggleAudioSync = (Button) findViewById(R.id.btn_toggle_audio_sync);
@@ -356,6 +358,7 @@ public class ReaderActivity extends Activity {
         typographyConfig.setTapZoneMode(appSettings.getTapZoneMode());
         typographyConfig.setCustomTapZones(appSettings.getCustomTapZones());
         typographyConfig.setUseEpubFonts(appSettings.isUseEpubFonts());
+        typographyConfig.setEpdFullRefreshInterval(appSettings.getEpdFullRefreshInterval());
         typographyConfig.setDensityScale(getResources().getDisplayMetrics().density);
         applyFooterOffsetToConfig();
 
@@ -688,16 +691,24 @@ public class ReaderActivity extends Activity {
                     if (fromUser && chapters != null && !chapters.isEmpty()) {
                         int targetGlobal = progress;
                         int acc = 0;
+                        int dragCh = 0;
+                        int dragPageInCh = 0;
+                        int dragChPages = 1;
                         for (int i = 0; i < chapters.size(); i++) {
-                            int chPages = (chapterPageCounts != null && i < chapterPageCounts.length) ? chapterPageCounts[i] : 1;
+                            int chPages = (chapterPageCounts != null && i < chapterPageCounts.length) ? Math.max(1, chapterPageCounts[i]) : 1;
                             if (targetGlobal < acc + chPages || i == chapters.size() - 1) {
+                                dragCh = i;
+                                dragChPages = chPages;
+                                dragPageInCh = Math.max(0, Math.min(chPages - 1, targetGlobal - acc));
                                 break;
                             }
                             acc += chPages;
                         }
                         globalPageIndex = Math.max(1, Math.min(totalBookPages, progress + 1));
                         if (readerPageCounter != null) {
-                            double percent = calculateCurrentGlobalPercent();
+                            double percent = (totalBookLength > 0 && chapterLengths != null && dragCh < chapterLengths.length)
+                                    ? calculateStablePercentForChapterPos(dragCh, -1, 0, dragPageInCh, dragChPages)
+                                    : calculateCurrentGlobalPercent();
                             readerPageCounter.setText(String.format(Locale.getDefault(), "%d/%d (%.0f%%)", globalPageIndex, totalBookPages, percent));
                         }
                     }
@@ -1011,6 +1022,16 @@ public class ReaderActivity extends Activity {
             });
         }
 
+        updateEpdRefreshButtonText();
+        if (btnToggleEpdRefresh != null) {
+            btnToggleEpdRefresh.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    cycleEpdRefreshInterval();
+                }
+            });
+        }
+
         // Подвкладка 2: Формат (Жирный/Обычный, Переносы слов TeX, Контраст E-Ink)
         updateContrastButtonText();
         updateTextAlignButtonText();
@@ -1182,6 +1203,7 @@ public class ReaderActivity extends Activity {
         setupRowClick(R.id.row_toggle_indent, btnToggleIndent);
         setupRowClick(R.id.row_toggle_tap_zones, btnToggleTapZones);
         setupRowClick(R.id.row_toggle_edge_brightness, btnToggleEdgeBrightness);
+        setupRowClick(R.id.row_toggle_epd_refresh, btnToggleEpdRefresh);
         setupRowClick(R.id.row_toggle_fullscreen, btnToggleFullscreen);
         setupRowClick(R.id.row_toggle_audio_sync, btnToggleAudioSync);
         setupRowClick(R.id.row_toggle_text_align, btnToggleTextAlign);
@@ -1263,10 +1285,10 @@ public class ReaderActivity extends Activity {
         int availWithoutNavPx = Math.max(Math.round(48 * density), rootH - topBarH - minVisibleCanvasPx - baseBottomChromePx);
         int maxCapWithoutNavPx = Math.min(availWithoutNavPx, Math.round(rootH * 0.44f));
 
-        // Оцениваем реальную высоту активной подвкладки (6-7 строк в «Вид», 6 в «Формат», 5 в «Между строк»)
+        // Оцениваем реальную высоту активной подвкладки (7-8 строк в «Вид», 6 в «Формат», 5 в «Между строк»)
         int visibleRows = 6;
         if ("view".equals(activeSubtab)) {
-            visibleRows = (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 7 : 6;
+            visibleRows = (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 8 : 7;
         } else if ("spacing".equals(activeSubtab)) {
             visibleRows = 5;
         }
@@ -1662,6 +1684,39 @@ public class ReaderActivity extends Activity {
     private void updateAudioSyncRowVisibility() {
         if (rowToggleAudioSync == null) return;
         rowToggleAudioSync.setVisibility(hasLinkedAudio ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateEpdRefreshButtonText() {
+        if (btnToggleEpdRefresh == null || appSettings == null) return;
+        int interval = appSettings.getEpdFullRefreshInterval();
+        if (interval <= 0) {
+            btnToggleEpdRefresh.setText("Откл");
+        } else if (interval == 1) {
+            btnToggleEpdRefresh.setText("Каждую 1 стр.");
+        } else {
+            btnToggleEpdRefresh.setText("Каждые " + interval + " стр.");
+        }
+    }
+
+    private void cycleEpdRefreshInterval() {
+        if (appSettings == null || typographyConfig == null) return;
+        int current = appSettings.getEpdFullRefreshInterval();
+        int[] presets = com.onyx.yandexbooks.core.storage.AppSettings.EPD_REFRESH_PRESETS;
+        int nextIdx = 0;
+        for (int i = 0; i < presets.length; i++) {
+            if (presets[i] == current) {
+                nextIdx = (i + 1) % presets.length;
+                break;
+            }
+        }
+        int next = presets[nextIdx];
+        appSettings.setEpdFullRefreshInterval(next);
+        typographyConfig.setEpdFullRefreshInterval(next);
+        pageTurnCounter = 0;
+        updateEpdRefreshButtonText();
+        if (next > 0) {
+            forceEpdRefresh();
+        }
     }
 
     private void showTapZoneSettingsDialog() {
@@ -3662,8 +3717,9 @@ public class ReaderActivity extends Activity {
                 exactPages += chapterPageCounts[i];
             }
         }
-        if (exactPages > 0 && (exactChars >= 1200L || exactPages >= 3)) {
-            avgCharsPerPage = Math.max(80.0, (double) exactChars / (double) exactPages);
+        if (exactPages > 0 && (exactChars >= 4000L || exactPages >= 6)) {
+            double rawAvg = (double) exactChars / (double) exactPages;
+            avgCharsPerPage = Math.max(350.0, Math.min(2200.0, rawAvg));
         }
     }
 
@@ -5340,7 +5396,13 @@ public class ReaderActivity extends Activity {
                                         recalculateTotalBookPages();
                                         readerCanvas.setTypographyConfig(typographyConfig);
                                         String title = getActiveChapterTitle();
-                                        double percent = calculateCurrentGlobalPercent();
+                                        double percent = calculateStablePercentForChapterPos(
+                                                currentChapterIndex,
+                                                firstScreenPage.endCharOffset,
+                                                rawText.length(),
+                                                currentPageIndex,
+                                                estChPages
+                                        );
                                         int totalCh = chapters != null ? chapters.size() : 1;
                                         readerCanvas.setPage(
                                                 firstScreenPage,
@@ -5825,7 +5887,42 @@ public class ReaderActivity extends Activity {
         }
     }
 
+    private double calculateStablePercentForChapterPos(int chIdx, int charOffsetInCh, int chRawLen, int pIdx, int pCount) {
+        if (chapters != null && !chapters.isEmpty() && chIdx >= chapters.size() - 1
+                && pCount > 0 && pIdx >= pCount - 1) {
+            return 100.0;
+        }
+        if (totalBookLength > 0 && chapterLengths != null && chIdx >= 0 && chIdx < chapterLengths.length) {
+            long preceding = 0L;
+            for (int i = 0; i < chIdx; i++) {
+                preceding += chapterLengths[i];
+            }
+            double chFrac;
+            if (chRawLen > 0 && charOffsetInCh > 0) {
+                chFrac = Math.max(0.0, Math.min(1.0, (double) charOffsetInCh / (double) chRawLen));
+            } else if (pCount > 0) {
+                chFrac = Math.max(0.0, Math.min(1.0, (double) (pIdx + 1) / (double) pCount));
+            } else {
+                chFrac = 0.0;
+            }
+            double bytesPos = (double) preceding + chFrac * (double) chapterLengths[chIdx];
+            double p = (bytesPos / (double) totalBookLength) * 100.0;
+            return Math.min(100.0, Math.max(0.0, p));
+        }
+        if (totalBookPages <= 0) return 0.0;
+        double p = ((double) globalPageIndex / (double) totalBookPages) * 100.0;
+        return Math.min(100.0, Math.max(0.0, p));
+    }
+
     private double calculateCurrentGlobalPercent() {
+        if (totalBookLength > 0 && chapterLengths != null && currentChapterIndex >= 0 && currentChapterIndex < chapterLengths.length) {
+            int pCount = (currentPages != null) ? currentPages.size() : 0;
+            int charEnd = (currentPages != null && currentPageIndex >= 0 && currentPageIndex < pCount)
+                    ? currentPages.get(currentPageIndex).endCharOffset : -1;
+            String rawTxt = chapterTextMemoryCache.get(currentChapterIndex);
+            int rawLen = (rawTxt != null) ? rawTxt.length() : 0;
+            return calculateStablePercentForChapterPos(currentChapterIndex, charEnd, rawLen, currentPageIndex, pCount);
+        }
         if (totalBookPages <= 0) return 0.0;
         double p = ((double) globalPageIndex / (double) totalBookPages) * 100.0;
         return Math.min(100.0, Math.max(0.0, p));
@@ -5926,10 +6023,15 @@ public class ReaderActivity extends Activity {
                 forceEpdRefresh();
             }
 
-            pageTurnCounter++;
-            if (pageTurnCounter >= typographyConfig.getEpdFullRefreshInterval()) {
+            int refreshInterval = typographyConfig.getEpdFullRefreshInterval();
+            if (refreshInterval > 0) {
+                pageTurnCounter++;
+                if (pageTurnCounter >= refreshInterval) {
+                    pageTurnCounter = 0;
+                    forceEpdRefresh();
+                }
+            } else {
                 pageTurnCounter = 0;
-                forceEpdRefresh();
             }
 
             if (userHasInteracted) {
