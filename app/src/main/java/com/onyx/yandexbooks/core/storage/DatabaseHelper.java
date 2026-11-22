@@ -215,12 +215,20 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             db.execSQL("CREATE TABLE IF NOT EXISTS book_reset_overrides (" +
                     "uuid TEXT PRIMARY KEY," +
                     "reset_ts INTEGER," +
-                    "target_shelf TEXT" +
+                    "target_shelf TEXT," +
+                    "needs_cloud_reset INTEGER DEFAULT 0" +
                     ")");
+            try {
+                db.execSQL("ALTER TABLE book_reset_overrides ADD COLUMN needs_cloud_reset INTEGER DEFAULT 0");
+            } catch (Throwable ignored) {}
         } catch (Exception ignored) {}
     }
 
     private void recordBookResetOverrideInternal(SQLiteDatabase db, String uuid, String targetShelf, long ts) {
+        recordBookResetOverrideInternal(db, uuid, targetShelf, ts, true);
+    }
+
+    private void recordBookResetOverrideInternal(SQLiteDatabase db, String uuid, String targetShelf, long ts, boolean needsCloudReset) {
         if (db == null || uuid == null || uuid.isEmpty()) return;
         try {
             ensureBookResetOverridesTable(db);
@@ -228,8 +236,46 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             ov.put("uuid", uuid);
             ov.put("reset_ts", ts > 0L ? ts : System.currentTimeMillis());
             ov.put("target_shelf", targetShelf != null ? targetShelf : "to_read");
+            ov.put("needs_cloud_reset", needsCloudReset ? 1 : 0);
             db.insertWithOnConflict("book_reset_overrides", null, ov, SQLiteDatabase.CONFLICT_REPLACE);
         } catch (Exception ignored) {}
+    }
+
+    private void setNeedsCloudResetInternal(SQLiteDatabase db, String uuid, boolean needsReset) {
+        if (db == null || uuid == null || uuid.isEmpty()) return;
+        try {
+            ensureBookResetOverridesTable(db);
+            ContentValues cv = new ContentValues();
+            cv.put("needs_cloud_reset", needsReset ? 1 : 0);
+            db.update("book_reset_overrides", cv, "uuid = ?", new String[]{uuid});
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void markCloudResetSynced(String uuid) {
+        if (uuid == null || uuid.isEmpty()) return;
+        setNeedsCloudResetInternal(getWritableDatabase(), uuid, false);
+    }
+
+    public synchronized List<Book> getBooksNeedingCloudReset() {
+        List<Book> result = new ArrayList<>();
+        Cursor c = null;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            c = db.rawQuery(
+                    "SELECT b.* FROM books b INNER JOIN book_reset_overrides o ON b.uuid = o.uuid " +
+                    "WHERE o.needs_cloud_reset = 1 AND b.shelf_type = 'to_read' AND b.percent <= 0.01",
+                    null
+            );
+            if (c != null) {
+                while (c.moveToNext()) {
+                    result.add(parseBookFromCursor(c));
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        return result;
     }
 
     private void clearBookResetOverrideInternal(SQLiteDatabase db, String uuid) {
@@ -510,10 +556,17 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             boolean hasLocalProgress = hasLocalRecord && (bestLocalPercent > 0.0 || bestLocalCh > 0 || bestLocalTs > 0);
             long resetOverrideTs = getBookResetOverrideTimestampInternal(db, book.getUuid());
             boolean cloudIsFinishedOrFull = "done".equals(book.getShelfType()) || book.getPercent() >= 99.0;
+            boolean localReadAfterReset = (resetOverrideTs > 0L)
+                    && "reading".equals(localShelfType)
+                    && bestLocalPercent > 0.0 && bestLocalPercent < 99.0
+                    && bestLocalTs > resetOverrideTs;
             // Защита от возврата в «Прочитано» (100%) после ручного сброса или переноса книги пользователем:
-            // облачный статус 100%/done игнорируется, пока пользователь сам не дочитает книгу или не вернёт её в «Прочитано».
+            // старый облачный статус 100%/done или устаревшая позиция игнорируются, но если пользователь позже
+            // продолжил чтение на смартфоне дальше локальной позиции, свежий облачный прогресс не теряется.
             boolean cloudDoneBlockedByReset = (resetOverrideTs > 0L)
-                    && (cloudIsFinishedOrFull || cloudTimestamp <= 0L || cloudTimestamp <= (resetOverrideTs + 60000L));
+                    && (cloudIsFinishedOrFull
+                    || (!localReadAfterReset && (cloudTimestamp <= 0L || cloudTimestamp <= (resetOverrideTs + 60000L)))
+                    || (localReadAfterReset && (cloudTimestamp <= 0L || cloudTimestamp <= bestLocalTs)));
             boolean wasJustResetLocally = ("to_read".equals(localShelfType) && bestLocalPercent <= 0.0 && bestLocalTs > 0 && (cloudTimestamp <= 0 || bestLocalTs > cloudTimestamp))
                     || cloudDoneBlockedByReset;
             boolean cloudPercentValid = book.getPercent() > 0.0
@@ -568,6 +621,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                         effectiveChapter = 0;
                         effectiveParagraph = 0;
                     }
+                    if (localReadAfterReset && !cloudIsFinishedOrFull) {
+                        clearBookResetOverrideInternal(db, book.getUuid());
+                    }
                 } else {
                     // Локальный прогресс ридера сохраняется и не затирается!
                     effectivePercent = bestLocalPercent;
@@ -575,17 +631,44 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     effectiveParagraph = bestLocalPar;
                     effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
 
-                    // Если локальный прогресс новее или дальше облачного (пользователь читал офлайн на этом ридере),
-                    // или локальная полка переведена в "reading" вразрез со старой облачной "to_read",
-                    // гарантированно ставим его в очередь на синхронизацию в облако Яндекса!
+                    // Если локальный прогресс новее, перенесён назад после сброса с 100% или переведён в «Читаю»
+                    // вразрез со старой облачной карточкой, гарантированно ставим его в очередь на отправку в облако!
                     boolean shelfPromotedLocally = ("reading".equals(localShelfType) && "to_read".equals(book.getShelfType()) && (bestLocalTs >= cloudTimestamp || cloudTimestamp <= 0));
-                    if ((bestProgressTs > 0 && bestLocalPercent > 0.0 && bestLocalPercent > (book.getPercent() + 0.01)) || shelfPromotedLocally) {
+                    boolean localRollbackOverCloudEnd = (resetOverrideTs > 0L)
+                            && "reading".equals(localShelfType)
+                            && bestLocalPercent > 0.0 && bestLocalPercent < 99.0
+                            && ("done".equals(book.getShelfType()) || book.getPercent() >= 99.0);
+                    boolean localStrictlyNewerRollback = (bestProgressTs > 0L && cloudTimestamp > 0L
+                            && bestProgressTs > (cloudTimestamp + 5000L)
+                            && !"done".equals(localShelfType)
+                            && bestLocalPercent > 0.0
+                            && Math.abs(bestLocalPercent - book.getPercent()) > 5.0);
+                    if ((bestProgressTs > 0 && bestLocalPercent > 0.0 && bestLocalPercent > (book.getPercent() + 0.01))
+                            || shelfPromotedLocally
+                            || localRollbackOverCloudEnd
+                            || localStrictlyNewerRollback) {
                         double syncPct = Math.max(bestLocalPercent, 0.01);
                         long syncTs = bestProgressTs > 0 ? bestProgressTs : (bestLocalTs > 0 ? bestLocalTs : System.currentTimeMillis());
-                        ReadingProgress unsynced = new ReadingProgress(book.getUuid(), syncPct, bestLocalCh, bestLocalPar, 0, syncTs);
+                        ReadingProgress unsynced = new ReadingProgress(book.getUuid(), syncPct, bestLocalCh, bestLocalPar, bestLocalPage, syncTs);
                         unsynced.setSyncedWithServer(false);
-                        unsynced.setLibraryCardId(localCardId != null ? localCardId : book.getLibraryCardId());
+                        unsynced.setLibraryCardId((localCardId != null && !localCardId.isEmpty()) ? localCardId : book.getLibraryCardId());
+                        String queueDoc = (localDocUuid != null && !localDocUuid.isEmpty()) ? localDocUuid : book.getDocumentUuid();
+                        if (queueDoc != null && !queueDoc.isEmpty()) {
+                            unsynced.setDocumentUuid(queueDoc);
+                        }
+                        if (bestLocalCfi != null && !bestLocalCfi.isEmpty()) {
+                            unsynced.setCfi(bestLocalCfi);
+                        }
                         enqueueOfflineProgress(unsynced);
+                    } else if (resetOverrideTs > 0L && "to_read".equals(localShelfType) && bestLocalPercent <= 0.0) {
+                        if ("done".equals(book.getShelfType()) || book.getPercent() >= 99.0) {
+                            setNeedsCloudResetInternal(db, book.getUuid(), true);
+                        } else if ("to_read".equals(book.getShelfType()) && book.getPercent() < 1.0) {
+                            setNeedsCloudResetInternal(db, book.getUuid(), false);
+                        }
+                    } else if (localReadAfterReset && localFullySynced && !"done".equals(book.getShelfType()) && book.getPercent() < 99.0
+                            && Math.abs(book.getPercent() - bestLocalPercent) <= 6.0) {
+                        clearBookResetOverrideInternal(db, book.getUuid());
                     }
                 }
             } else {

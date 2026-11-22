@@ -222,6 +222,11 @@ public class DeviceRuntimeHarness {
 
         String endCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart(cfi, 1, "item_2", 3, 20);
         check("epubcfi(/6/4[item_2]!/4/2/6/1:114)".equals(endCfi), "Canonical endCfi mismatch: " + endCfi);
+
+        String genCfi = YandexBooksApiClient.generateCfi(2, 4);
+        check("epubcfi(/6/6!/4/10/1:0)".equals(genCfi), "generateCfi must emit epubcfi(...): " + genCfi);
+        String genEnd = YandexBooksApiClient.generateCfiEnd(2, 4);
+        check("epubcfi(/6/6!/4/10/1:100)".equals(genEnd), "generateCfiEnd must emit epubcfi(...): " + genEnd);
         System.out.println("[harness] YandexBooksApiClient CFI parse/canonical/end helpers: OK");
     }
 

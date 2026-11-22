@@ -728,6 +728,7 @@ public class ReaderActivity extends Activity {
                             int maxIdx = (currentPages != null && !currentPages.isEmpty()) ? currentPages.size() - 1 : 0;
                             currentPageIndex = Math.max(0, Math.min(targetP, maxIdx));
                             renderCurrentPage();
+                            scheduleAutoSaveProgress();
                         } else {
                             currentChapterIndex = targetCh;
                             currentPageIndex = Math.max(0, targetP);
@@ -3248,11 +3249,7 @@ public class ReaderActivity extends Activity {
                                                         new Runnable() {
                                                             @Override
                                                             public void run() {
-                                                                lastSavedCloudSignature = "";
-                                                                saveProgress();
-                                                                syncManager.flushOfflineQueue();
-                                                                EinkNotice.show(ReaderActivity.this, "Синхронизация",
-                                                                        String.format(Locale.getDefault(), "Текущая позиция (Гл. %d, %.1f%%) отправлена в облако.", localCh + 1, localPct));
+                                                                syncCurrentPositionToCloud(btnSyncNow, localPct, localCh);
                                                             }
                                                         });
                                                 return;
@@ -3260,22 +3257,7 @@ public class ReaderActivity extends Activity {
                                         }
 
                                         // Локальная позиция актуальна или впереди — отправляем её в облако
-                                        lastSavedCloudSignature = "";
-                                        saveProgress();
-                                        syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
-                                            @Override
-                                            public void onSyncFinished(int syncedCount) {
-                                                runOnUiThread(new Runnable() {
-                                                    @Override
-                                                    public void run() {
-                                                        btnSyncNow.setEnabled(true);
-                                                        btnSyncNow.setText("Синхронизировано");
-                                                        EinkNotice.show(ReaderActivity.this, "Синхронизация",
-                                                                String.format(Locale.getDefault(), "Позиция (Гл. %d, %.1f%%) синхронизирована с облаком Яндекс Книг.", localCh + 1, localPct));
-                                                    }
-                                                });
-                                            }
-                                        });
+                                        syncCurrentPositionToCloud(btnSyncNow, localPct, localCh);
                                     }
                                 });
                             }
@@ -3359,6 +3341,54 @@ public class ReaderActivity extends Activity {
             dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         forceEpdRefresh();
+    }
+
+    private void syncCurrentPositionToCloud(final Button btnSyncNow, final double fallbackPct, final int fallbackCh) {
+        final double pct = calculateCurrentGlobalPercent();
+        final int ch = currentChapterIndex;
+        final double displayPct = (pct > 0.0 || ch > 0) ? pct : fallbackPct;
+        final int displayCh = (ch >= 0) ? ch : fallbackCh;
+        final ReadingProgress progress = buildCurrentProgressSnapshot(displayPct, System.currentTimeMillis());
+        lastSavedCloudSignature = "";
+        if (syncManager == null) {
+            saveLocalProgressOnly();
+            btnSyncNow.setEnabled(true);
+            btnSyncNow.setText("Повторить синхронизацию");
+            return;
+        }
+        syncManager.saveAndSyncProgress(progress, true, null, new YandexBooksApiClient.ApiCallback<Boolean>() {
+            @Override
+            public void onSuccess(Boolean result) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        btnSyncNow.setEnabled(true);
+                        btnSyncNow.setText("Синхронизировано");
+                        EinkNotice.show(ReaderActivity.this, "Синхронизация",
+                                String.format(Locale.getDefault(),
+                                        "Позиция (Гл. %d, %.1f%%) синхронизирована с облаком Яндекс Книг.",
+                                        displayCh + 1, displayPct));
+                    }
+                });
+            }
+
+            @Override
+            public void onError(final String errorMessage) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        btnSyncNow.setEnabled(true);
+                        btnSyncNow.setText("Повторить синхронизацию");
+                        EinkNotice.show(ReaderActivity.this, "Синхронизация (очередь)",
+                                String.format(Locale.getDefault(),
+                                        "Сервер не подтвердил обновление (%s).\nПозиция (Гл. %d, %.1f%%) сохранена локально и поставлена в очередь синхронизации.",
+                                        errorMessage != null ? errorMessage : "нет связи", displayCh + 1, displayPct));
+                    }
+                });
+            }
+        });
     }
 
     private void calculateChapterLengths() {
@@ -4515,11 +4545,14 @@ public class ReaderActivity extends Activity {
         if (resetOverrideTs > 0L) {
             boolean cloudAtBookEnd = (cloudPercent >= 95.0)
                     || (chapters != null && chapters.size() > 2 && resolvedChapter >= chapters.size() - 1);
+            boolean localReadAfterReset = (local != null && localTs > resetOverrideTs && local.getPercent() > 0.0 && local.getPercent() < 99.0);
             // После ручного сброса прогресса:
             // 1) при первом открытии (local == null) всегда остаёмся на начале книги и не прыгаем на старый CFI конца;
-            // 2) в течение 60с после сброса игнорируем эхо-ответы/рассинхрон часов сервера;
-            // 3) игнорируем устаревший облачный CFI конца книги (>=95% или последняя глава), пока книга не дочитана заново.
-            if (local == null || cloudAtBookEnd || cloudTs <= 0L || cloudTs <= resetOverrideTs + 60000L) {
+            // 2) игнорируем устаревший облачный CFI конца книги (>=95% или последняя глава), пока книга не дочитана заново;
+            // 3) если на ридере уже начато чтение после сброса, свежее чтение со смартфона (cloudTs > localTs) принимается штатно.
+            if (local == null || cloudAtBookEnd || cloudTs <= 0L
+                    || (!localReadAfterReset && cloudTs <= resetOverrideTs + 60000L)
+                    || (localReadAfterReset && cloudTs <= localTs)) {
                 return;
             }
         }

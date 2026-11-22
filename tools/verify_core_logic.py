@@ -5093,6 +5093,60 @@ def test_v208_reset_start_and_fullscreen_visibility():
     print("✅ Тест 65 (v2.0.8: старт с начала после сброса + видимость «Полный экран» и E-Ink прокрутка) успешно пройден!\n")
 
 
+def test_v208_cloud_rollback_sync_and_smartphone_parity():
+    print("🔄 [Тест 66] Проверка двусторонней облачной синхронизации отката с 100%, GraphQL documentUuid, DELETE+POST и кнопки «Синхронизация»...")
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as f:
+            return f.read()
+
+    api = rd(jb + "core/api/YandexBooksApiClient.java")
+    for k in (
+        "GQL_GET_DOC_UUID",
+        "extractDocumentUuidFromJson",
+        "normalizeOutgoingCfi",
+        "isCardProgressAndStateMatchingResponse",
+        "executeProgressUpdatedSync",
+        "explicitRejectByServer",
+        "sendReadingProgress(final ReadingProgress progress, final String desiredShelfState",
+    ):
+        assert k in api, f"Отсутствует {k} в YandexBooksApiClient.java (Тест 66)"
+    assert 'return "epubcfi(/6/" + itemNum + "!/4/" + pNum + "/1:0)";' in api, "generateCfi обязан возвращать epubcfi(...)!"
+    assert "if (!stateConfirmed && explicitRejectByServer && cardHttpOk)" in api, \
+        "При отказе сервера понизить finished/100% обязано срабатывать пересоздание карточки DELETE+POST+PUT!"
+
+    db = rd(jb + "core/storage/DatabaseHelper.java")
+    for k in (
+        "needs_cloud_reset",
+        "markCloudResetSynced",
+        "getBooksNeedingCloudReset",
+        "localReadAfterReset",
+        "localRollbackOverCloudEnd",
+        "localStrictlyNewerRollback",
+        "unsynced.setCfi(bestLocalCfi)",
+    ):
+        assert k in db, f"Отсутствует {k} в DatabaseHelper.java (Тест 66)"
+
+    sm = rd(jb + "core/sync/SyncManager.java")
+    assert "getBooksNeedingCloudReset()" in sm and "markCloudResetSynced(" in sm, \
+        "SyncManager.flushOfflineQueue обязан досылать отложенные облачные сбросы!"
+    assert "final YandexBooksApiClient.ApiCallback<Boolean> resultCallback" in sm
+
+    ma = rd(jb + "ui/MainActivity.java")
+    assert "final int totalSynced = preCount + postCount;" in ma, \
+        "MainActivity.btnSync обязан досылать позиции, выявленные после сверки с облаком!"
+    reset_blk = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
+    assert 'sendReadingProgress(zeroProg, "want_to_read"' in reset_blk and "markCloudResetSynced" in reset_blk, \
+        "resetBookProgressAndMoveToPlans обязан последовательно сбрасывать карточку в want_to_read и GraphQL CFI!"
+
+    ra = rd(jb + "ui/ReaderActivity.java")
+    assert "syncCurrentPositionToCloud(" in ra and "localReadAfterReset" in ra, \
+        "ReaderActivity обязан использовать syncCurrentPositionToCloud и пропускать свежее чтение смартфона после сброса!"
+
+    print("✅ Тест 66 (v2.0.8: двусторонняя облачная синхронизация со смартфоном и откат с 100%) успешно пройден!\n")
+
+
 
 if __name__ == "__main__":
     print("==================================================")
@@ -5164,6 +5218,7 @@ if __name__ == "__main__":
     test_v206_deep_stabilization_audit()
     test_v207_real_device_bugfixes()
     test_v208_reset_start_and_fullscreen_visibility()
+    test_v208_cloud_rollback_sync_and_smartphone_parity()
     print("==================================================")
-    print("🎉 ВСЕ 65 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 66 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

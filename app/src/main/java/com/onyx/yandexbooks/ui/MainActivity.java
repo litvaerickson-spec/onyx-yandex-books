@@ -537,7 +537,7 @@ public class MainActivity extends Activity {
                     public void run() {
                         syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
                             @Override
-                            public void onSyncFinished(final int count) {
+                            public void onSyncFinished(final int preCount) {
                                 runOnUiThread(new Runnable() {
                                     @Override
                                     public void run() {
@@ -547,28 +547,53 @@ public class MainActivity extends Activity {
                                                 @Override
                                                 public void run() {
                                                     if (isFinishing()) return;
-                                                    if (count > 0) {
-                                                        EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                                "Двусторонняя синхронизация выполнена.\nОтправлено обновлений в облако: " + count + ". Полки и прогресс обновлены с сервера.");
-                                                    } else {
-                                                        EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                                "Двусторонняя синхронизация выполнена.\nПолки и прогресс чтения обновлены с сервера Яндекс Книг.");
-                                                    }
+                                                    // Дожидаемся отправки позиций, выявленных при сверке с облаком (в т.ч. отката с 100%)
+                                                    syncManager.runWhenIdle(new Runnable() {
+                                                        @Override
+                                                        public void run() {
+                                                            syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
+                                                                @Override
+                                                                public void onSyncFinished(final int postCount) {
+                                                                    runOnUiThread(new Runnable() {
+                                                                        @Override
+                                                                        public void run() {
+                                                                            if (isFinishing()) return;
+                                                                            final int totalSynced = preCount + postCount;
+                                                                            if (postCount > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)) {
+                                                                                currentBooks = dbHelper.getBooksByShelf(currentShelf);
+                                                                                adapter.notifyDataSetChanged();
+                                                                                updateTabBadges();
+                                                                                updateEmptyState();
+                                                                                updateShelfFooter();
+                                                                            }
+                                                                            if (totalSynced > 0) {
+                                                                                EinkNotice.show(MainActivity.this, "Синхронизация",
+                                                                                        "Двусторонняя синхронизация выполнена.\nОтправлено обновлений в облако: " + totalSynced + ". Полки и прогресс обновлены с сервера.");
+                                                                            } else {
+                                                                                EinkNotice.show(MainActivity.this, "Синхронизация",
+                                                                                        "Двусторонняя синхронизация выполнена.\nПолки и прогресс чтения обновлены с сервера Яндекс Книг.");
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                }
+                                                            });
+                                                        }
+                                                    });
                                                 }
                                             }, new Runnable() {
                                                 @Override
                                                 public void run() {
                                                     if (isFinishing()) return;
                                                     EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                            count > 0
-                                                                    ? ("Локальная очередь отправлена (" + count + "), но не удалось обновить список полок с сервера.")
+                                                            preCount > 0
+                                                                    ? ("Локальная очередь отправлена (" + preCount + "), но не удалось обновить список полок с сервера.")
                                                                     : "Не удалось получить обновления с сервера Яндекс Книг. Проверьте подключение к интернету.");
                                                 }
                                             });
                                         } else {
                                             EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                    count > 0
-                                                            ? ("Отправлено обновлений в облако: " + count + ".")
+                                                    preCount > 0
+                                                            ? ("Отправлено обновлений в облако: " + preCount + ".")
                                                             : "Локальная очередь синхронизации пуста.");
                                         }
                                     }
@@ -2974,21 +2999,18 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Отправляем в облако сброс прогресса на начало книги (0%) и перевод на полку «В планах»
+        // Последовательно отправляем в облако сброс на «В планах» (want_to_read) и сброс CFI в начало книги
         ReadingProgress zeroProg = new ReadingProgress(book.getUuid(), 0.0, 0, 0, 0, System.currentTimeMillis());
         zeroProg.setLibraryCardId(book.getLibraryCardId());
         zeroProg.setDocumentUuid(book.getDocumentUuid());
         zeroProg.setCfi("epubcfi(/6/2!/4/2/1:0)");
-        apiClient.sendReadingProgress(zeroProg, new YandexBooksApiClient.ApiCallback<Boolean>() {
+        apiClient.sendReadingProgress(zeroProg, "want_to_read", new YandexBooksApiClient.ApiCallback<Boolean>() {
             @Override
-            public void onSuccess(Boolean result) {}
-            @Override
-            public void onError(String errorMessage) {}
-        });
-
-        apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), "to_read", new YandexBooksApiClient.ApiCallback<Boolean>() {
-            @Override
-            public void onSuccess(Boolean result) {}
+            public void onSuccess(Boolean result) {
+                if (dbHelper != null) {
+                    dbHelper.markCloudResetSynced(book.getUuid());
+                }
+            }
             @Override
             public void onError(String errorMessage) {}
         });

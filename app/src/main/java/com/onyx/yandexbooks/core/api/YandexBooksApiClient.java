@@ -65,6 +65,15 @@ public class YandexBooksApiClient {
             "  }\n" +
             "}\n";
 
+    public static final String GQL_GET_DOC_UUID =
+            "\nquery GetTextbookDocUuid($uuid: ID!) {\n" +
+            "  textBook(uuid: $uuid) {\n" +
+            "    document {\n" +
+            "      uuid\n" +
+            "    }\n" +
+            "  }\n" +
+            "}\n";
+
     public static final String GQL_PROGRESS_UPDATED =
             "\nmutation ProgressUpdated(\n" +
             "    $textbookProgresses: [TextbookProgressUpdatedInput!],\n" +
@@ -530,13 +539,27 @@ public class YandexBooksApiClient {
     public static String generateCfi(int chapterIndex, int paragraphIndex) {
         int itemNum = Math.max(2, (chapterIndex + 1) * 2);
         int pNum = Math.max(2, (paragraphIndex + 1) * 2);
-        return "/6/" + itemNum + "!/4/" + pNum + ":0";
+        return "epubcfi(/6/" + itemNum + "!/4/" + pNum + "/1:0)";
     }
 
     public static String generateCfiEnd(int chapterIndex, int paragraphIndex) {
         int itemNum = Math.max(2, (chapterIndex + 1) * 2);
         int pNum = Math.max(2, (paragraphIndex + 1) * 2);
-        return "/6/" + itemNum + "!/4/" + pNum + ":100";
+        return "epubcfi(/6/" + itemNum + "!/4/" + pNum + "/1:100)";
+    }
+
+    private static String normalizeOutgoingCfi(String rawCfi, int chapterIndex, int paragraphIndex) {
+        if (rawCfi == null || rawCfi.trim().isEmpty()) {
+            return generateCfi(chapterIndex, paragraphIndex);
+        }
+        String trimmed = rawCfi.trim();
+        if (trimmed.startsWith("epubcfi(")) {
+            return trimmed;
+        }
+        if (trimmed.startsWith("/")) {
+            return "epubcfi(" + trimmed + ")";
+        }
+        return trimmed;
     }
 
     public static String formatIsoWithTimezone(long timestamp) {
@@ -561,8 +584,54 @@ public class YandexBooksApiClient {
         return sb.toString();
     }
 
+    private static String extractDocumentUuidFromJson(JSONObject obj) {
+        if (obj == null) return "";
+        String direct = obj.optString("document_uuid", obj.optString("documentUuid", ""));
+        if (direct != null && !direct.isEmpty() && !"null".equalsIgnoreCase(direct)) {
+            return direct;
+        }
+        String[] nestedKeys = new String[] { "document", "book", "textbook", "text_book" };
+        for (String key : nestedKeys) {
+            JSONObject sub = obj.optJSONObject(key);
+            if (sub != null) {
+                if ("document".equals(key)) {
+                    String u = sub.optString("uuid", sub.optString("id", ""));
+                    if (u != null && !u.isEmpty() && !"null".equalsIgnoreCase(u)) return u;
+                }
+                String nested = extractDocumentUuidFromJson(sub);
+                if (!nested.isEmpty()) return nested;
+            }
+        }
+        return "";
+    }
+
     public String fetchDocumentUuidSync(String bookUuid) {
         if (bookUuid == null || bookUuid.isEmpty()) return "";
+        // 1. Точный запрос document.uuid через GraphQL textBook (для корректной работы ProgressUpdated на смартфоне)
+        try {
+            JSONObject gqlBody = new JSONObject();
+            gqlBody.put("operationName", "GetTextbookDocUuid");
+            gqlBody.put("query", GQL_GET_DOC_UUID);
+            JSONObject vars = new JSONObject();
+            vars.put("uuid", bookUuid);
+            gqlBody.put("variables", vars);
+            String gqlResp = executeGraphQLWithFallbackSync(gqlBody);
+            if (gqlResp != null) {
+                JSONObject rj = new JSONObject(gqlResp);
+                JSONArray errs = rj.optJSONArray("errors");
+                if (errs == null || errs.length() == 0) {
+                    JSONObject data = rj.optJSONObject("data");
+                    JSONObject tb = data != null ? data.optJSONObject("textBook") : null;
+                    JSONObject doc = tb != null ? tb.optJSONObject("document") : null;
+                    String docUuid = doc != null ? doc.optString("uuid", "") : "";
+                    if (!docUuid.isEmpty() && !"null".equalsIgnoreCase(docUuid)) {
+                        return docUuid;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // 2. Fallback на /books/{bookUuid}/metadata/v4 с разбором вложенных полей
         Response response = null;
         try {
             Request req = createAuthRequestBuilder(BASE_URL + "/books/" + bookUuid + "/metadata/v4").get().build();
@@ -570,9 +639,13 @@ public class YandexBooksApiClient {
             if (response.isSuccessful() && response.body() != null) {
                 String body = response.body().string();
                 JSONObject json = new JSONObject(body);
-                String docUuid = json.optString("document_uuid", json.optString("uuid", ""));
-                if (!docUuid.isEmpty()) {
-                    return docUuid;
+                String extracted = extractDocumentUuidFromJson(json);
+                if (!extracted.isEmpty()) {
+                    return extracted;
+                }
+                String topUuid = json.optString("uuid", "");
+                if (!topUuid.isEmpty() && !"null".equalsIgnoreCase(topUuid)) {
+                    return topUuid;
                 }
             }
         } catch (Exception ignored) {
@@ -2175,6 +2248,10 @@ public class YandexBooksApiClient {
      * Формирование полного объекта карточки библиотеки для синхронизации прогресса Bookmate v5 API.
      */
     private JSONObject buildReadingProgressCardJson(ReadingProgress progress) throws Exception {
+        return buildReadingProgressCardJson(progress, null);
+    }
+
+    private JSONObject buildReadingProgressCardJson(ReadingProgress progress, String targetStateOverride) throws Exception {
         double rawPercent = progress.getPercent();
         double normalizedFraction = Math.min(1.0, Math.max(0.0, rawPercent / 100.0));
         long ts = progress.getTimestamp() > 0 ? progress.getTimestamp() : System.currentTimeMillis();
@@ -2191,7 +2268,9 @@ public class YandexBooksApiClient {
         cardObj.put("book", bookInner);
 
         cardObj.put("state", "reading");
-        if (rawPercent >= 99.0 && progress.getChapterIndex() > 0) {
+        if (targetStateOverride != null && !targetStateOverride.isEmpty()) {
+            cardObj.put("state", targetStateOverride);
+        } else if (rawPercent >= 99.0 && progress.getChapterIndex() > 0) {
             cardObj.put("state", "finished");
         }
         cardObj.put("percent", rawPercent);
@@ -2261,10 +2340,90 @@ public class YandexBooksApiClient {
         }
     }
 
+    private boolean isCardProgressAndStateMatchingResponse(String respBody, String expectedState, double expectedPercent) {
+        if (!isCardStateMatchingResponse(respBody, expectedState)) {
+            return false;
+        }
+        if (expectedPercent < 90.0 && respBody != null && !respBody.trim().isEmpty()) {
+            try {
+                JSONObject json = new JSONObject(respBody);
+                JSONObject card = json.optJSONObject("library_card");
+                if (card == null) card = json.optJSONObject("lc");
+                if (card == null) card = json;
+                if (card.has("reading_progress") && !card.isNull("reading_progress")) {
+                    double rp = card.optDouble("reading_progress", -1.0);
+                    if (!Double.isNaN(rp) && (rp >= 0.98 && rp <= 1.0 || rp >= 98.0)) {
+                        return false;
+                    }
+                }
+                if (card.has("percent") && !card.isNull("percent")) {
+                    double p = card.optDouble("percent", -1.0);
+                    if (!Double.isNaN(p) && p >= 98.0) {
+                        return false;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return true;
+    }
+
+    private boolean executeProgressUpdatedSync(String bookUuid, String docUuid, String startCfi, String endCfi, long timestampMs) {
+        try {
+            JSONObject gqlBody = new JSONObject();
+            gqlBody.put("operationName", "ProgressUpdated");
+            gqlBody.put("query", GQL_PROGRESS_UPDATED);
+
+            JSONObject item = new JSONObject();
+            item.put("uuid", bookUuid);
+            item.put("documentUuid", (docUuid != null && !docUuid.isEmpty()) ? docUuid : bookUuid);
+
+            JSONObject cfiObj = new JSONObject();
+            cfiObj.put("start", startCfi);
+            cfiObj.put("end", endCfi);
+            item.put("cfi", cfiObj);
+
+            item.put("consumptionType", "CONSUMPTION");
+            long nowTs = timestampMs > 0 ? timestampMs : System.currentTimeMillis();
+            item.put("readAt", formatIsoWithTimezone(nowTs));
+            item.put("timezoneId", TimeZone.getDefault().getID());
+            item.put("sessionId", generateSessionId());
+            item.put("timespent", 15000);
+
+            JSONArray progArr = new JSONArray();
+            progArr.put(item);
+
+            JSONObject vars = new JSONObject();
+            vars.put("textbookProgresses", progArr);
+            gqlBody.put("variables", vars);
+
+            String respStr = executeGraphQLWithFallbackSync(gqlBody);
+            if (respStr != null) {
+                JSONObject rj = new JSONObject(respStr);
+                JSONArray errs = rj.optJSONArray("errors");
+                boolean hasErr = (errs != null && errs.length() > 0);
+                JSONObject dataObj = rj.optJSONObject("data");
+                if (!hasErr && dataObj != null && !dataObj.isNull("progressUpdated")) {
+                    JSONObject pu = dataObj.optJSONObject("progressUpdated");
+                    if (pu == null || !pu.has("value") || pu.isNull("value") || pu.optBoolean("value", true)) {
+                        return true;
+                    }
+                    Log.w(TAG, "GraphQL ProgressUpdated returned value=false: " + respStr);
+                } else if (hasErr) {
+                    Log.w(TAG, "GraphQL ProgressUpdated returned errors: " + errs);
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     /**
      * Отправка позиции чтения в облако Яндекса с поддержкой формата Bookmate.
      */
     public void sendReadingProgress(final ReadingProgress progress, final ApiCallback<Boolean> callback) {
+        sendReadingProgress(progress, null, callback);
+    }
+
+    public void sendReadingProgress(final ReadingProgress progress, final String desiredShelfState, final ApiCallback<Boolean> callback) {
         if (progress == null || progress.getBookUuid() == null || progress.getBookUuid().isEmpty()) {
             postError(callback, "Некорректные данные прогресса чтения");
             return;
@@ -2288,8 +2447,17 @@ public class YandexBooksApiClient {
                         }
                     }
 
-                    final String targetState = (progress.getPercent() >= 99.0 && progress.getChapterIndex() > 0)
-                            ? "finished" : "reading";
+                    final String targetState;
+                    if ("want_to_read".equalsIgnoreCase(desiredShelfState) || "to_read".equalsIgnoreCase(desiredShelfState)) {
+                        targetState = "want_to_read";
+                    } else if ("finished".equalsIgnoreCase(desiredShelfState) || "done".equalsIgnoreCase(desiredShelfState)) {
+                        targetState = "finished";
+                    } else if ("reading".equalsIgnoreCase(desiredShelfState)) {
+                        targetState = "reading";
+                    } else {
+                        targetState = (progress.getPercent() >= 99.0 && progress.getChapterIndex() > 0)
+                                ? "finished" : "reading";
+                    }
 
                     // Если карточка еще не создана в облаке, создаем ее через POST /profile/library_cards
                     if (cardId == null || cardId.isEmpty() || cardId.equals(bookUuid)) {
@@ -2319,27 +2487,21 @@ public class YandexBooksApiClient {
                         }
                     }
 
-                    final JSONObject cardObj = buildReadingProgressCardJson(progress);
-                    boolean anySuccess = false;
-                    boolean stateConfirmed = false;
-
-                    // 1. Официальный GraphQL-запрос ProgressUpdated с CFI для мобильного ридера смартфона
+                    // 1. Официальный GraphQL-запрос ProgressUpdated с каноническим epubcfi и documentUuid для смартфона
                     String docUuid = progress.getDocumentUuid();
-                    if (docUuid == null || docUuid.isEmpty()) {
-                        docUuid = fetchDocumentUuidSync(bookUuid);
-                        if (docUuid != null && !docUuid.isEmpty()) {
+                    if (docUuid == null || docUuid.isEmpty() || docUuid.equals(bookUuid)) {
+                        String fetchedDoc = fetchDocumentUuidSync(bookUuid);
+                        if (fetchedDoc != null && !fetchedDoc.isEmpty()) {
+                            docUuid = fetchedDoc;
                             progress.setDocumentUuid(docUuid);
-                        } else {
+                        } else if (docUuid == null || docUuid.isEmpty()) {
                             docUuid = bookUuid;
                             progress.setDocumentUuid(docUuid);
                         }
                     }
 
-                    String startCfi = progress.getCfi();
-                    if (startCfi == null || startCfi.isEmpty()) {
-                        startCfi = generateCfi(progress.getChapterIndex(), progress.getParagraphIndex());
-                        progress.setCfi(startCfi);
-                    }
+                    String startCfi = normalizeOutgoingCfi(progress.getCfi(), progress.getChapterIndex(), progress.getParagraphIndex());
+                    progress.setCfi(startCfi);
                     String endCfi;
                     if (startCfi.startsWith("epubcfi(")) {
                         CfiPosition parsedStart = parseCfiPosition(startCfi);
@@ -2352,51 +2514,20 @@ public class YandexBooksApiClient {
                         endCfi = generateCfiEnd(progress.getChapterIndex(), progress.getParagraphIndex());
                     }
 
-                    try {
-                        JSONObject gqlBody = new JSONObject();
-                        gqlBody.put("operationName", "ProgressUpdated");
-                        gqlBody.put("query", GQL_PROGRESS_UPDATED);
+                    final JSONObject cardObj = buildReadingProgressCardJson(progress, targetState);
+                    boolean anySuccess = false;
+                    boolean stateConfirmed = false;
+                    boolean explicitRejectByServer = false;
 
-                        JSONObject item = new JSONObject();
-                        item.put("uuid", bookUuid);
-                        item.put("documentUuid", (docUuid != null && !docUuid.isEmpty()) ? docUuid : bookUuid);
-
-                        JSONObject cfiObj = new JSONObject();
-                        cfiObj.put("start", startCfi);
-                        cfiObj.put("end", endCfi);
-                        item.put("cfi", cfiObj);
-
-                        item.put("consumptionType", "CONSUMPTION");
-                        long nowTs = progress.getTimestamp() > 0 ? progress.getTimestamp() : System.currentTimeMillis();
-                        item.put("readAt", formatIsoWithTimezone(nowTs));
-                        item.put("timezoneId", TimeZone.getDefault().getID());
-                        item.put("sessionId", generateSessionId());
-                        item.put("timespent", 15000);
-
-                        JSONArray progArr = new JSONArray();
-                        progArr.put(item);
-
-                        JSONObject vars = new JSONObject();
-                        vars.put("textbookProgresses", progArr);
-                        gqlBody.put("variables", vars);
-
-                        String respStr = executeGraphQLWithFallbackSync(gqlBody);
-                        if (respStr != null) {
-                            JSONObject rj = new JSONObject(respStr);
-                            JSONArray errs = rj.optJSONArray("errors");
-                            boolean hasErr = (errs != null && errs.length() > 0);
-                            JSONObject dataObj = rj.optJSONObject("data");
-                            if (!hasErr && dataObj != null && !dataObj.isNull("progressUpdated")) {
-                                anySuccess = true;
-                            } else if (hasErr) {
-                                Log.w(TAG, "GraphQL ProgressUpdated returned errors: " + errs);
-                            }
-                        }
-                    } catch (Exception ignored) {}
+                    boolean gqlConfirmed = executeProgressUpdatedSync(bookUuid, docUuid, startCfi, endCfi, progress.getTimestamp());
+                    if (gqlConfirmed) {
+                        anySuccess = true;
+                    }
 
                     // 2. Обновление конкретной карточки по ее настоящему UUID (PUT и PATCH /profile/library_cards/{cardUuid})
                     if (cardId != null && !cardId.isEmpty() && !cardId.equals(bookUuid)) {
                         String cardUrl = BASE_URL + "/profile/library_cards/" + cardId;
+                        boolean cardHttpOk = false;
                         Response putResp = null;
                         try {
                             Request reqPut = createAuthRequestBuilder(cardUrl)
@@ -2405,9 +2536,12 @@ public class YandexBooksApiClient {
                             putResp = httpClient.newCall(reqPut).execute();
                             if (putResp.isSuccessful()) {
                                 anySuccess = true;
+                                cardHttpOk = true;
                                 String rb = putResp.body() != null ? putResp.body().string() : "";
-                                if (rb.trim().isEmpty() || isCardStateMatchingResponse(rb, targetState)) {
+                                if (rb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(rb, targetState, progress.getPercent())) {
                                     stateConfirmed = true;
+                                } else {
+                                    explicitRejectByServer = true;
                                 }
                             }
                         } catch (Exception ignored) {
@@ -2417,29 +2551,98 @@ public class YandexBooksApiClient {
                             }
                         }
 
-                        Response patchResp = null;
-                        try {
-                            Request reqPatch = createAuthRequestBuilder(cardUrl)
-                                    .patch(RequestBody.create(JSON_MEDIA_TYPE, cardObj.toString()))
-                                    .build();
-                            patchResp = httpClient.newCall(reqPatch).execute();
-                            if (patchResp.isSuccessful()) {
-                                anySuccess = true;
-                                String rb = patchResp.body() != null ? patchResp.body().string() : "";
-                                if (rb.trim().isEmpty() || isCardStateMatchingResponse(rb, targetState)) {
-                                    stateConfirmed = true;
+                        if (!stateConfirmed) {
+                            Response patchResp = null;
+                            try {
+                                Request reqPatch = createAuthRequestBuilder(cardUrl)
+                                        .patch(RequestBody.create(JSON_MEDIA_TYPE, cardObj.toString()))
+                                        .build();
+                                patchResp = httpClient.newCall(reqPatch).execute();
+                                if (patchResp.isSuccessful()) {
+                                    anySuccess = true;
+                                    cardHttpOk = true;
+                                    String rb = patchResp.body() != null ? patchResp.body().string() : "";
+                                    if (rb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(rb, targetState, progress.getPercent())) {
+                                        stateConfirmed = true;
+                                        explicitRejectByServer = false;
+                                    } else {
+                                        explicitRejectByServer = true;
+                                    }
                                 }
-                            }
-                        } catch (Exception ignored) {
-                        } finally {
-                            if (patchResp != null) {
-                                try { patchResp.close(); } catch (Exception ignored) {}
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (patchResp != null) {
+                                    try { patchResp.close(); } catch (Exception ignored) {}
+                                }
                             }
                         }
 
-                        // Если карточка на сервере застряла в "want_to_read" и PUT/PATCH не переключили ее в "reading",
-                        // выполняем создание/актуализацию карточки со статусом "reading" и актуальным прогрессом!
-                        if (!stateConfirmed) {
+                        // Если сервер явно отказал в смене состояния/сбросе 100% (напр. застрявшая карточка "finished" или "want_to_read"),
+                        // безопасно пересоздаем карточку (DELETE + POST + PUT прогресса) — строго при подтверждённом отказе, никогда при сбое сети!
+                        if (!stateConfirmed && explicitRejectByServer && cardHttpOk) {
+                            Response delResp = null;
+                            try {
+                                Request delReq = createAuthRequestBuilder(cardUrl).delete().build();
+                                delResp = httpClient.newCall(delReq).execute();
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (delResp != null) {
+                                    try { delResp.close(); } catch (Exception ignored) {}
+                                }
+                            }
+
+                            Response recreateResp = null;
+                            try {
+                                JSONObject postCreate = new JSONObject();
+                                postCreate.put("book_uuid", bookUuid);
+                                postCreate.put("state", targetState);
+                                Request reqRecreate = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
+                                        .post(RequestBody.create(JSON_MEDIA_TYPE, postCreate.toString()))
+                                        .build();
+                                recreateResp = httpClient.newCall(reqRecreate).execute();
+                                if (recreateResp.isSuccessful()) {
+                                    anySuccess = true;
+                                    String rb = recreateResp.body() != null ? recreateResp.body().string() : "";
+                                    if (!rb.isEmpty()) {
+                                        JSONObject rj = new JSONObject(rb);
+                                        String newCardUuid = extractLibraryCardId(rj, rj.optJSONObject("book"), bookUuid);
+                                        if (!newCardUuid.isEmpty()) {
+                                            cardId = newCardUuid;
+                                            progress.setLibraryCardId(newCardUuid);
+                                            cardObj.put("id", newCardUuid);
+                                            cardObj.put("uuid", newCardUuid);
+                                        }
+                                    }
+                                    Response applyPut = null;
+                                    try {
+                                        String newCardUrl = BASE_URL + "/profile/library_cards/" + cardId;
+                                        Request reqApply = createAuthRequestBuilder(newCardUrl)
+                                                .put(RequestBody.create(JSON_MEDIA_TYPE, cardObj.toString()))
+                                                .build();
+                                        applyPut = httpClient.newCall(reqApply).execute();
+                                        if (applyPut.isSuccessful()) {
+                                            String applyRb = applyPut.body() != null ? applyPut.body().string() : "";
+                                            if (applyRb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(applyRb, targetState, progress.getPercent())) {
+                                                stateConfirmed = true;
+                                                explicitRejectByServer = false;
+                                            }
+                                        }
+                                    } finally {
+                                        if (applyPut != null) {
+                                            try { applyPut.close(); } catch (Exception ignored) {}
+                                        }
+                                    }
+                                    if (!gqlConfirmed) {
+                                        gqlConfirmed = executeProgressUpdatedSync(bookUuid, docUuid, startCfi, endCfi, progress.getTimestamp());
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (recreateResp != null) {
+                                    try { recreateResp.close(); } catch (Exception ignored) {}
+                                }
+                            }
+                        } else if (!stateConfirmed) {
                             Response recreateResp = null;
                             try {
                                 Request reqRecreate = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
@@ -2458,6 +2661,9 @@ public class YandexBooksApiClient {
                                             cardObj.put("id", newCardUuid);
                                             cardObj.put("uuid", newCardUuid);
                                         }
+                                    }
+                                    if (rb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(rb, targetState, progress.getPercent())) {
+                                        stateConfirmed = true;
                                     }
                                 }
                             } catch (Exception ignored) {
@@ -2482,7 +2688,10 @@ public class YandexBooksApiClient {
                         Request requestBulk = createAuthRequestBuilder(endpointBulk).patch(bulkReqBody).build();
                         bulkResp = httpClient.newCall(requestBulk).execute();
                         if (bulkResp.isSuccessful()) {
-                            anySuccess = true;
+                            String brb = bulkResp.body() != null ? bulkResp.body().string() : "";
+                            if (brb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(brb, targetState, progress.getPercent())) {
+                                anySuccess = true;
+                            }
                         }
                     } catch (Exception ignored) {
                     } finally {
@@ -2491,7 +2700,7 @@ public class YandexBooksApiClient {
                         }
                     }
 
-                    if (anySuccess) {
+                    if (gqlConfirmed || stateConfirmed || (anySuccess && !explicitRejectByServer)) {
                         postSuccess(callback, true);
                     } else {
                         sendReadingProgressFallbackPost(progress, cardObj, callback);
