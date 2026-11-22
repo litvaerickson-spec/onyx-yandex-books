@@ -9,7 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **СТАБИЛЬНЫЙ РЕЛИЗ (исправления по результатам проверки `v2.0.7` на реальном устройстве):** Устранено открытие сброшенной книги в самом конце во встроенном режиме Lite и восстановлена мгновенная видимость переключателя «Полный экран» в панели «Формат» на любом масштабе интерфейса.
 
+### Added
+- **Настройка частоты полного обновления экрана E-Ink (`AppSettings`, `activity_reader.xml`, `ReaderActivity`, `DatabaseHelper`)**:
+  - Во вкладку «Вид» панели «Формат» добавлена настройка `row_toggle_epd_refresh` («Обновление экрана» / `btn_toggle_epd_refresh`) с циклическим выбором интервала сброса артефактов E-Ink: `Каждую 1 стр.` → `Каждые 3 стр.` → `Каждые 5 стр.` → `Каждые 8 стр.` (по умолчанию) → `Каждые 12 стр.` → `Каждые 20 стр.` → `Откл`.
+  - Значение `epd_full_refresh_interval` сохраняется в [`AppSettings`](app/src/main/java/com/onyx/yandexbooks/core/storage/AppSettings.java), применяется при каждом старте/листании в `ReaderActivity` и включается в резервное копирование `backup_meta.json`.
+
 ### Fixed
+- **Стабилизация расчёта процента без скачков при чтении и смене шрифта (`ReaderActivity`)**:
+  - В [`ReaderActivity.calculateCurrentGlobalPercent`](app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java) и `calculateStablePercentForChapterPos` процент прочитанного теперь рассчитывается по инвариантному символьному смещению (`precedingChars + charOffset / totalBookLength`), а не по плавающему отношению страниц `globalPageIndex / totalBookPages`, включая 10-мс предпросмотр длинных глав (`firstScreenPage.endCharOffset`) и перетаскивание ползунка `SeekBar`.
+  - Калибровка `updateCalibratedAvgCharsPerPage` выполняется только после достаточного объёма текста (`>= 4000` символов или `>= 6` страниц) в диапазоне `[350, 2200]`, исключая скачки счётчика страниц от коротких заглавных глав.
 - **Открытие сброшенной книги строго с начала (`ReaderActivity`, `DatabaseHelper`, `MainActivity`)**:
   - В [`ReaderActivity.resolveInitialPositionAndOpen`](app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java) при активном флаге ручного сброса (`resetOverrideTs > 0L && p == null`) книга гарантированно открывается на первой странице первой главы, игнорируя устаревшие `Intent`-поля и CFI прошлого прочтения.
   - В [`ReaderActivity.applyCloudProgressIfNewer`](app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java) при активном `resetOverrideTs` блокируется прыжок в конец книги по старому облачному CFI при первом открытии (`local == null`), при `cloudPercent >= 95.0` / последней главе и в 60-секундном окне эха/рассинхрона часов после сброса (`resetOverrideTs + 60000L`, синхронизировано с `DatabaseHelper.saveOrUpdateBookInternal`).
