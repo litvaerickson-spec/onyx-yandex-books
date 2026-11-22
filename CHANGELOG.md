@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.8] - 2026-11-22
+
+**СТАБИЛЬНЫЙ РЕЛИЗ (исправления по результатам проверки `v2.0.7` на реальном устройстве):** Устранено открытие сброшенной книги в самом конце во встроенном режиме Lite и восстановлена мгновенная видимость переключателя «Полный экран» в панели «Формат» на любом масштабе интерфейса.
+
+### Fixed
+- **Открытие сброшенной книги строго с начала (`ReaderActivity`, `DatabaseHelper`, `MainActivity`)**:
+  - В [`ReaderActivity.resolveInitialPositionAndOpen`](app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java) при активном флаге ручного сброса (`resetOverrideTs > 0L && p == null`) книга гарантированно открывается на первой странице первой главы, игнорируя устаревшие `Intent`-поля и CFI прошлого прочтения.
+  - В [`ReaderActivity.applyCloudProgressIfNewer`](app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java) при активном `resetOverrideTs` блокируется прыжок в конец книги по старому облачному CFI при первом открытии (`local == null`), при `cloudPercent >= 95.0` / последней главе и в 60-секундном окне эха/рассинхрона часов после сброса (`resetOverrideTs + 60000L`, синхронизировано с `DatabaseHelper.saveOrUpdateBookInternal`).
+  - В [`MainActivity.resetBookProgressAndMoveToPlans`](app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java) дополнительно очищается поле `book.setCfi("")` в объекте книги в памяти.
+- **Переключатель «Полный экран» и E-Ink навигация в панели «Формат» (`activity_reader.xml`, `ReaderActivity`)**:
+  - Строка `row_toggle_fullscreen` («Полный экран») поднята на 3-ю позицию вкладки «Вид» (сразу после «Размер шрифта» и «Вид шрифта»), чтобы оставаться видимой без прокрутки даже при крупном масштабе интерфейса (`145%–180%`).
+  - Для `reader_format_scroll` отключено автоскрытие полосы прокрутки (`android:fadeScrollbars="false"`, `scrollbarAlwaysDrawVerticalTrack="true"`) и добавлена компактная E-Ink панель `format_scroll_nav_bar` с кнопками `↑ Выше` и `Ещё настройки ↓`, появляющаяся только при переполнении списка настроек (с сохранением зазора живого текста книги `>= 28%` экрана).
+  - При переключении «Полный экран» пересчитывается высота панели `adjustFormatPanelHeight()`.
+
 ## [v2.0.7] - 2026-11-21
 
 **СТАБИЛЬНЫЙ РЕЛИЗ (исправления по реальным устройствам):** Устранены 4 проблемы, выявленные на физических E-Ink ридерах в `v2.0.6`: перекрытие экрана панелью «Формат» (с расширенной областью живого текста книги над панелью), самопроизвольный возврат сброшенных книг на 100% в «Прочитано», зависание и долгая подготовка при загрузке/отмене книги, а также потеря позиции после короткого чтения и повторного открытия книги.
