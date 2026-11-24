@@ -142,6 +142,7 @@ public class ReaderActivity extends Activity {
     // Элементы подвкладки «Формат»
     private Button btnToggleTextAlign; // Выравнивание текста
     private Button btnToggleContrast; // Утолщение текста
+    private Button btnToggleBionicReading; // Бионическое чтение
     private Button btnToggleHyphenation; // Переносы слов
 
     private static final int REQUEST_IMPORT_FONT = 7001;
@@ -325,6 +326,7 @@ public class ReaderActivity extends Activity {
         // Контролы подвкладки «Формат»
         btnToggleTextAlign = (Button) findViewById(R.id.btn_toggle_text_align);
         btnToggleContrast = (Button) findViewById(R.id.btn_toggle_contrast);
+        btnToggleBionicReading = (Button) findViewById(R.id.btn_toggle_bionic_reading);
         btnToggleHyphenation = (Button) findViewById(R.id.btn_toggle_hyphenation);
         btnToggleEinkContrast = (Button) findViewById(R.id.btn_toggle_eink_contrast);
         btnToggleNightMode = (Button) findViewById(R.id.btn_toggle_night_mode);
@@ -352,6 +354,7 @@ public class ReaderActivity extends Activity {
         typographyConfig.setHyphenationEnabled(appSettings.isHyphenationEnabled());
         typographyConfig.setTextAlignMode(appSettings.getTextAlignMode());
         typographyConfig.setBoldText(appSettings.isBoldText());
+        typographyConfig.setBionicReading(appSettings.isBionicReading());
         typographyConfig.setContrastMode(appSettings.getContrastMode());
         typographyConfig.setVerticalMarginMode(appSettings.getVerticalMarginMode());
         typographyConfig.setNightMode(appSettings.isNightMode());
@@ -1058,6 +1061,21 @@ public class ReaderActivity extends Activity {
             });
         }
 
+        updateBionicReadingButtonText();
+        if (btnToggleBionicReading != null) {
+            btnToggleBionicReading.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    boolean enabled = !typographyConfig.isBionicReading();
+                    typographyConfig.setBionicReading(enabled);
+                    appSettings.setBionicReading(enabled);
+                    updateBionicReadingButtonText();
+                    if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
+                    repaginateCurrentChapter();
+                }
+            });
+        }
+
         updateHyphenationButtonText();
         if (btnToggleHyphenation != null) {
             btnToggleHyphenation.setOnClickListener(new View.OnClickListener() {
@@ -1208,6 +1226,7 @@ public class ReaderActivity extends Activity {
         setupRowClick(R.id.row_toggle_audio_sync, btnToggleAudioSync);
         setupRowClick(R.id.row_toggle_text_align, btnToggleTextAlign);
         setupRowClick(R.id.row_toggle_contrast, btnToggleContrast);
+        setupRowClick(R.id.row_toggle_bionic_reading, btnToggleBionicReading);
         setupRowClick(R.id.row_toggle_hyphenation, btnToggleHyphenation);
         setupRowClick(R.id.row_toggle_eink_contrast, btnToggleEinkContrast);
         setupRowClick(R.id.row_toggle_night_mode, btnToggleNightMode);
@@ -2080,6 +2099,11 @@ public class ReaderActivity extends Activity {
         btnToggleContrast.setText(typographyConfig.isBoldText() ? "Жирный" : "Обычный");
     }
 
+    private void updateBionicReadingButtonText() {
+        if (btnToggleBionicReading == null) return;
+        btnToggleBionicReading.setText(typographyConfig.isBionicReading() ? "Включён" : "Выключен");
+    }
+
     private void updateHyphenationButtonText() {
         if (btnToggleHyphenation == null) return;
         btnToggleHyphenation.setText(typographyConfig.isHyphenationEnabled() ? "Включены" : "Отключены");
@@ -2207,6 +2231,7 @@ public class ReaderActivity extends Activity {
         dst.setTextAlignMode(src.getTextAlignMode());
         dst.setJustifyEnabled(src.isJustifyEnabled());
         dst.setBoldText(src.isBoldText());
+        dst.setBionicReading(src.isBionicReading());
         dst.setNightMode(src.isNightMode());
         dst.setTapZoneMode(src.getTapZoneMode());
         dst.setCustomTapZones(src.getCustomTapZones());
@@ -3404,6 +3429,7 @@ public class ReaderActivity extends Activity {
         final double displayPct = (pct > 0.0 || ch > 0) ? pct : fallbackPct;
         final int displayCh = (ch >= 0) ? ch : fallbackCh;
         final ReadingProgress progress = buildCurrentProgressSnapshot(displayPct, System.currentTimeMillis());
+        attachReadingSessionStats(progress, true);
         lastSavedCloudSignature = "";
         if (syncManager == null) {
             saveLocalProgressOnly();
@@ -3576,6 +3602,7 @@ public class ReaderActivity extends Activity {
                 + "|ls=" + String.format(Locale.US, "%.2f", cfg.getLineSpacingMultiplier())
                 + "|in=" + cfg.getParagraphIndentPx()
                 + "|bold=" + (cfg.isBoldText() ? 1 : 0)
+                + "|bionic=" + (cfg.isBionicReading() ? 1 : 0)
                 + "|hyph=" + (cfg.isHyphenationEnabled() ? 1 : 0)
                 + "|align=" + cfg.getTextAlignMode()
                 + "|pl=" + cfg.getPaddingLeftPx()
@@ -6116,6 +6143,7 @@ public class ReaderActivity extends Activity {
                     dbHelper.updateBookShelf(bookUuid, "done");
                 }
                 if (syncManager != null) {
+                    attachReadingSessionStats(progress, true);
                     syncManager.saveAndSyncProgress(progress, true, null);
                 }
                 if (apiClient != null) {
@@ -6215,6 +6243,25 @@ public class ReaderActivity extends Activity {
     }
 
     private long lastCloudPushElapsedMs = 0L;
+    private String readingSessionId = YandexBooksApiClient.generateSessionId();
+    private long readingStatsAnchorElapsedMs = android.os.SystemClock.elapsedRealtime();
+
+    private void attachReadingSessionStats(ReadingProgress progress, boolean consumeWindow) {
+        if (progress == null) return;
+        if (readingSessionId == null || readingSessionId.isEmpty()) {
+            readingSessionId = YandexBooksApiClient.generateSessionId();
+        }
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        long elapsed = (readingStatsAnchorElapsedMs > 0L && nowElapsed >= readingStatsAnchorElapsedMs)
+                ? (nowElapsed - readingStatsAnchorElapsedMs)
+                : 15000L;
+        long boundedMs = Math.max(5000L, Math.min(elapsed, 1800000L));
+        progress.setSessionId(readingSessionId);
+        progress.setTimespentMs(boundedMs);
+        if (consumeWindow) {
+            readingStatsAnchorElapsedMs = nowElapsed;
+        }
+    }
 
     private ReadingProgress buildCurrentProgressSnapshot(double percent, long now) {
         int parIndex = calculateCurrentParagraphIndex();
@@ -6286,6 +6333,7 @@ public class ReaderActivity extends Activity {
                 if (!recentDuplicate) {
                     lastSavedCloudSignature = sig;
                     lastCloudPushElapsedMs = elapsedNow;
+                    attachReadingSessionStats(progress, true);
                     syncManager.saveAndSyncProgress(progress, true, null);
                 }
             }
@@ -6316,6 +6364,7 @@ public class ReaderActivity extends Activity {
         }
         EpdController.enableRegalMode(readerCanvas);
         forceEpdRefresh();
+        readingStatsAnchorElapsedMs = android.os.SystemClock.elapsedRealtime();
     }
 
     @Override

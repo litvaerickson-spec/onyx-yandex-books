@@ -1285,6 +1285,25 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
     time.sleep(0.6)
     dismiss_notices(include_close=False)
 
+    # Verify Bionic reading toggle on subtab [Формат] (API 17+ compatible without resource-id)
+    sub_fmt = find_node(dump_ui(), res_id_contains="btn_subtab_format")
+    if not sub_fmt:
+        # Topmost button labeled "Формат" is the subtab button (bottom tab is at bottom of screen)
+        cands = [a for a in iter_nodes(dump_ui()) if (a.get("text") or "").strip() == "Формат" and parse_rect(a.get("bounds"))]
+        cands.sort(key=lambda a: parse_rect(a.get("bounds"))[1])
+        sub_fmt = cands[0] if cands else None
+    if not sub_fmt:
+        raise AssertionError("Subtab button 'Формат' not found!")
+    tap_node(sub_fmt, "Subtab [Формат]")
+    time.sleep(0.4)
+    bionic_row = find_node(dump_ui(), res_id_contains="row_toggle_bionic_reading") or wait_for_node(text_equals="Бионический текст", timeout=6)[1]
+    tap_node(bionic_row, "Toggle Bionic reading ON")
+    wait_for_node(text_contains="Включён", timeout=6)
+    bionic_btn = find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading") or wait_for_node(text_equals="Включён", clickable_only=True, timeout=6)[1]
+    tap_node(bionic_btn, "Restore Bionic reading OFF")
+    wait_for_node(text_contains="Выключен", timeout=6)
+    print("[format_layout] Bionic reading toggle verified: OK")
+
     # Close Format panel cleanly using dedicated ✕ button (no hardware Back needed!)
     tap_node(wait_for_node(res_id_contains="btn_close_format_panel", timeout=6)[1], "Close Format panel via ✕")
     time.sleep(0.5)

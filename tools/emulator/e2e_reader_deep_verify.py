@@ -639,19 +639,23 @@ def _run_tests(args):
 
     tap_node(find_node(dump_ui(), res_id_contains="btn_prev_chapter"), "Previous chapter <<")
     time.sleep(1.2)
+    _, base_tot, _ = parse_page_counter(find_node(dump_ui(), res_id_contains="reader_page_counter")["text"])
 
-    # 5. Format Panel: Font Size, All 8 Fonts, Tap Zones 3x3, Fullscreen, Night Mode, Line Spacing, Landscape
+    # 5. Format Panel: Font Size, All 9 Fonts, Tap Zones 3x3, Fullscreen, Night Mode, Line Spacing, Landscape
     tap_node(find_node(dump_ui(), res_id_contains="btn_tab_format"), "Tab [Формат]")
     wait_for_node(res_id_contains="btn_font_increase", timeout=8)
     base_fs = int(find_node(dump_ui(), res_id_contains="font_size_label")["text"])
-    _, base_tot, _ = parse_page_counter(find_node(dump_ui(), res_id_contains="reader_page_counter")["text"])
     btn_inc = find_node(dump_ui(), res_id_contains="btn_font_increase")
     for _ in range(5):
         tap_node(btn_inc, "Font +")
         time.sleep(0.4)
     time.sleep(2.0)  # allow prepagination to recompute exact book pages
     inc_fs = int(find_node(dump_ui(), res_id_contains="font_size_label")["text"])
+    tap_node(find_node(dump_ui(), res_id_contains="btn_close_format_panel"), "Collapse Format to read total pages")
+    time.sleep(0.4)
     _, inc_tot, _ = parse_page_counter(find_node(dump_ui(), res_id_contains="reader_page_counter")["text"])
+    tap_node(find_node(dump_ui(), res_id_contains="btn_tab_format"), "Reopen Tab [Формат]")
+    wait_for_node(res_id_contains="btn_font_decrease", timeout=8)
     print(f"[typography] Font size {base_fs}->{inc_fs}: total pages {base_tot}->{inc_tot}")
     if inc_fs != base_fs + 5 or inc_tot <= base_tot:
         raise AssertionError(f"Expected font size {base_fs+5} & increased pages (>{base_tot}), got fs={inc_fs}, tot={inc_tot}")
@@ -661,15 +665,30 @@ def _run_tests(args):
         time.sleep(0.35)
     time.sleep(1.2)
 
-    # Verify all 8 fonts in font dialog
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_font_family"), "Open 8-font dialog")
+    # Verify all 9 fonts in font dialog (scroll-safe check + Merriweather)
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_font_family"), "Open 9-font dialog")
     f_root, _ = wait_for_node(text_contains="Charis SIL", timeout=8)
     f_texts = " | ".join(all_visible_texts(f_root))
-    for fname in ("Literata", "Charis SIL", "PT Serif", "PT Sans", "Inglobal", "Системный Serif", "Системный Sans", "Моноширинный"):
+    for fname in ("Literata", "Charis SIL", "Merriweather", "PT Serif", "PT Sans", "Inglobal", "Системный Serif", "Системный Sans", "Моноширинный"):
+        if fname not in f_texts:
+            # Scroll down slightly if needed when 9 items exceed visible window
+            shell("input swipe 536 900 536 450 250")
+            time.sleep(0.4)
+            f_texts += " | " + " | ".join(all_visible_texts(dump_ui()))
         if fname not in f_texts:
             raise AssertionError(f"Font '{fname}' missing in dialog! visible={f_texts}")
-    print("[check] All 8 E-Ink fonts visible in picker: OK")
-    tap_node(find_node(f_root, text_contains="Моноширинный"), "Select Monospace font")
+    print("[check] All 9 E-Ink fonts (including Merriweather) visible in picker: OK")
+    tap_node(find_node(dump_ui(), text_contains="Merriweather"), "Select Merriweather font")
+    time.sleep(1.0)
+    wait_for_node(res_id_contains="btn_toggle_font_family", text_contains="Merriweather", timeout=8)
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_font_family"), "Reopen font dialog for Mono")
+    f_root2, _ = wait_for_node(text_contains="Literata", timeout=8)
+    mono_node = find_node(f_root2, text_contains="Моноширинный")
+    if not mono_node:
+        shell("input swipe 536 900 536 400 250")
+        time.sleep(0.4)
+        mono_node = find_node(dump_ui(), text_contains="Моноширинный")
+    tap_node(mono_node, "Select Monospace font")
     time.sleep(1.2)
     wait_for_node(res_id_contains="btn_toggle_font_family", text_contains="Моноширинный", timeout=8)
     screencap(os.path.join(args.artifacts, f"{args.tag}_deep_06_format_mono.png"))
@@ -701,10 +720,15 @@ def _run_tests(args):
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_fullscreen"), "Toggle Fullscreen OFF")
     time.sleep(0.8)
 
-    # Subtab [Формат]: Bold, Hyphenation, Contrast, EPUB fonts, Night mode pixel check
+    # Subtab [Формат]: Bold, Bionic, Hyphenation, Contrast, EPUB fonts, Night mode pixel check
     tap_node(find_node(dump_ui(), res_id_contains="btn_subtab_format"), "Subtab [Формат]")
     wait_for_node(res_id_contains="btn_toggle_night_mode", timeout=8)
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_contrast"), "Toggle Bold text")
+    bionic_btn = find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading")
+    if bionic_btn:
+        tap_node(bionic_btn, "Toggle Bionic reading ON")
+        wait_for_node(res_id_contains="btn_toggle_bionic_reading", text_contains="Включён", timeout=6)
+        tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading"), "Toggle Bionic reading OFF")
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_hyphenation"), "Toggle Hyphenation")
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_eink_contrast"), "Toggle E-Ink High Contrast")
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_night_mode"), "Toggle Night Mode ON")

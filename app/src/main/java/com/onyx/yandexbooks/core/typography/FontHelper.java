@@ -65,12 +65,44 @@ public class FontHelper {
     static {
         AVAILABLE_FONTS.add(new FontItem("literata", "Literata", "Специальный книжный шрифт от Google для E-Ink", "В чащах юга жил-был цитрус? Да! 12345", "fonts/literata.ttf"));
         AVAILABLE_FONTS.add(new FontItem("charis_sil", "Charis SIL", "Эталонный шрифт KOReader и AlReader", "В чащах юга жил-был цитрус? Да! 12345", "fonts/charis_sil.ttf"));
+        AVAILABLE_FONTS.add(new FontItem("merriweather", "Merriweather", "Книжный шрифт с высокой читаемостью для E-Ink (SIL OFL)", "В чащах юга жил-был цитрус? Да! 12345", "fonts/merriweather.ttf"));
         AVAILABLE_FONTS.add(new FontItem("pt_serif", "PT Serif", "Классический русский книжный с засечками (ПараТайп)", "В чащах юга жил-был цитрус? Да! 12345", "fonts/pt_serif.ttf"));
         AVAILABLE_FONTS.add(new FontItem("pt_sans", "PT Sans", "Чистый рубленый шрифт без засечек (ПараТайп)", "В чащах юга жил-был цитрус? Да! 12345", "fonts/pt_sans.ttf"));
         AVAILABLE_FONTS.add(new FontItem("inglobal", "Inglobal", "Мягкий рубленый шрифт (Apache 2.0)", "В чащах юга жил-был цитрус? Да! 12345", "fonts/inglobal.ttf"));
         AVAILABLE_FONTS.add(new FontItem("serif", "Системный Serif", "Встроенный системный Android-шрифт с засечками", "В чащах юга жил-был цитрус? Да! 12345", null));
         AVAILABLE_FONTS.add(new FontItem("sans-serif", "Системный Sans", "Стандартный интерфейсный системный шрифт", "В чащах юга жил-был цитрус? Да! 12345", null));
         AVAILABLE_FONTS.add(new FontItem("monospace", "Моноширинный", "Фиксированная ширина символов для кода", "В чащах юга жил-был цитрус? Да! 12345", null));
+    }
+
+    /**
+     * Возвращает нативный вариант встроенного шрифта из assets (Bold / Italic / BoldItalic),
+     * если он включён в сборку (например, семейство Merriweather SIL OFL).
+     */
+    public static synchronized Typeface getBuiltinVariantTypeface(Context context, String fontId, boolean bold, boolean italic) {
+        if (context == null || fontId == null || (!bold && !italic)) return null;
+        String key = fontId.trim().toLowerCase(Locale.US);
+        String variantSuffix = (bold && italic) ? "bold_italic" : (bold ? "bold" : "italic");
+        String cacheKey = "builtin_var:" + key + ":" + variantSuffix;
+        if (TYPEFACE_CACHE.containsKey(cacheKey)) {
+            return TYPEFACE_CACHE.get(cacheKey);
+        }
+        String assetPath = null;
+        if ("merriweather".equals(key)) {
+            assetPath = "fonts/merriweather_" + variantSuffix + ".ttf";
+        }
+        if (assetPath == null) {
+            return null;
+        }
+        try {
+            Typeface tf = Typeface.createFromAsset(context.getAssets(), assetPath);
+            if (tf != null) {
+                TYPEFACE_CACHE.put(cacheKey, tf);
+                return tf;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to load builtin font variant: " + assetPath, t);
+        }
+        return null;
     }
 
     public static List<FontItem> getAvailableFonts() {

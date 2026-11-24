@@ -19,6 +19,8 @@ public class ReadingProgress implements Serializable {
     private String linkedAudioUuid;
     private double audioPercent;
     private long audioUpdatedAt;
+    private long timespentMs;
+    private String sessionId;
 
     public ReadingProgress() {}
 
@@ -70,4 +72,10 @@ public class ReadingProgress implements Serializable {
 
     public long getAudioUpdatedAt() { return audioUpdatedAt; }
     public void setAudioUpdatedAt(long audioUpdatedAt) { this.audioUpdatedAt = audioUpdatedAt; }
+
+    public long getTimespentMs() { return timespentMs; }
+    public void setTimespentMs(long timespentMs) { this.timespentMs = timespentMs; }
+
+    public String getSessionId() { return sessionId; }
+    public void setSessionId(String sessionId) { this.sessionId = sessionId; }
 }

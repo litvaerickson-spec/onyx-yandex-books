@@ -33,7 +33,8 @@ public class TypographyConfig implements Serializable {
     private boolean isJustifyEnabled = true;
     private String textAlignMode = "justify"; // justify, left, book
     private boolean isBoldText = false; // Натуральная четкая отрисовка без искусственного утолщения
-    private String fontFamily = "literata"; // literata, charis_sil, pt_serif, pt_sans, serif, sans-serif, monospace
+    private boolean bionicReading = false; // Бионическое выделение начала слов (легко читается на E-Ink)
+    private String fontFamily = "literata"; // literata, charis_sil, merriweather, pt_serif, pt_sans, inglobal, serif, sans-serif, monospace
     private String contrastMode = "normal"; // normal, high
     private String verticalMarginMode = "normal"; // small, normal, large
     private String customFontPath = null;
@@ -106,6 +107,9 @@ public class TypographyConfig implements Serializable {
 
     public boolean isBoldText() { return isBoldText; }
     public void setBoldText(boolean boldText) { isBoldText = boldText; }
+
+    public boolean isBionicReading() { return bionicReading; }
+    public void setBionicReading(boolean bionicReading) { this.bionicReading = bionicReading; }
 
     public String getFontFamily() { return fontFamily != null ? fontFamily : "literata"; }
     public void setFontFamily(String fontFamily) { this.fontFamily = fontFamily; }

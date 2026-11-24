@@ -167,6 +167,8 @@ public class SyncManager {
             snapshot.setLinkedAudioUuid(localProgress.getLinkedAudioUuid());
             snapshot.setAudioPercent(localProgress.getAudioPercent());
             snapshot.setAudioUpdatedAt(localProgress.getAudioUpdatedAt());
+            snapshot.setTimespentMs(localProgress.getTimespentMs());
+            snapshot.setSessionId(localProgress.getSessionId());
 
             final long authEpoch = currentAuthEpoch();
             onCloudSyncStarted();
@@ -177,6 +179,12 @@ public class SyncManager {
                         if (!isAuthEpochActive(authEpoch)) {
                             Log.d(TAG, "Discarding stale progress sync success from previous auth epoch");
                             return;
+                        }
+                        if (snapshot.getLibraryCardId() != null && !snapshot.getLibraryCardId().isEmpty()) {
+                            dbHelper.updateBookCardId(snapshot.getBookUuid(), snapshot.getLibraryCardId());
+                        }
+                        if (snapshot.getDocumentUuid() != null && !snapshot.getDocumentUuid().isEmpty()) {
+                            dbHelper.updateBookDocumentUuid(snapshot.getBookUuid(), snapshot.getDocumentUuid());
                         }
                         dbHelper.markProgressSynced(snapshot.getBookUuid(), snapshot.getTimestamp());
                         ReadingProgress latest = dbHelper.getProgress(snapshot.getBookUuid());
@@ -324,6 +332,12 @@ public class SyncManager {
                         if (!isAuthEpochActive(authEpoch)) {
                             checkDone();
                             return;
+                        }
+                        if (p.getLibraryCardId() != null && !p.getLibraryCardId().isEmpty()) {
+                            dbHelper.updateBookCardId(p.getBookUuid(), p.getLibraryCardId());
+                        }
+                        if (p.getDocumentUuid() != null && !p.getDocumentUuid().isEmpty()) {
+                            dbHelper.updateBookDocumentUuid(p.getBookUuid(), p.getDocumentUuid());
                         }
                         dbHelper.markProgressSynced(p.getBookUuid(), p.getTimestamp());
                         ReadingProgress latest = dbHelper.getProgress(p.getBookUuid());

@@ -211,6 +211,7 @@ public class AppSettings {
     public static final String KEY_EPD_REFRESH_INTERVAL = "epd_full_refresh_interval";
     public static final int DEFAULT_EPD_REFRESH_INTERVAL = 8;
     public static final int[] EPD_REFRESH_PRESETS = new int[] { 1, 3, 5, 8, 12, 20, 0 };
+    public static final String KEY_BIONIC_READING = "bionic_reading_enabled";
 
     public int getFontSizeSp() { return prefs.getInt(KEY_FONT_SIZE, 18); }
     public void setFontSizeSp(int size) { prefs.edit().putInt(KEY_FONT_SIZE, size).apply(); }
@@ -229,6 +230,9 @@ public class AppSettings {
 
     public boolean isBoldText() { return prefs.getBoolean(KEY_BOLD_TEXT, false); }
     public void setBoldText(boolean bold) { prefs.edit().putBoolean(KEY_BOLD_TEXT, bold).apply(); }
+
+    public boolean isBionicReading() { return prefs.getBoolean(KEY_BIONIC_READING, false); }
+    public void setBionicReading(boolean enabled) { prefs.edit().putBoolean(KEY_BIONIC_READING, enabled).apply(); }
 
     public String getContrastMode() { return prefs.getString(KEY_CONTRAST_MODE, "normal"); }
     public void setContrastMode(String mode) { prefs.edit().putString(KEY_CONTRAST_MODE, mode).apply(); }

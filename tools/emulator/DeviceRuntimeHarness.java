@@ -4,7 +4,10 @@ import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
 import com.onyx.yandexbooks.core.auth.LocalAuthServer;
 import com.onyx.yandexbooks.core.epub.EpubFormatting;
 import com.onyx.yandexbooks.core.epub.EpubParser;
+import com.onyx.yandexbooks.core.typography.FontHelper;
 import com.onyx.yandexbooks.core.typography.TeXHyphenator;
+import com.onyx.yandexbooks.core.typography.TextPaginator;
+import com.onyx.yandexbooks.core.typography.TypographyConfig;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
 
 import org.json.JSONArray;
@@ -227,7 +230,35 @@ public class DeviceRuntimeHarness {
         check("epubcfi(/6/6!/4/10/1:0)".equals(genCfi), "generateCfi must emit epubcfi(...): " + genCfi);
         String genEnd = YandexBooksApiClient.generateCfiEnd(2, 4);
         check("epubcfi(/6/6!/4/10/1:100)".equals(genEnd), "generateCfiEnd must emit epubcfi(...): " + genEnd);
-        System.out.println("[harness] YandexBooksApiClient CFI parse/canonical/end helpers: OK");
+
+        String sid = YandexBooksApiClient.generateSessionId();
+        check(sid != null && sid.length() == 36 && sid.contains("-"), "generateSessionId must be UUID v4: " + sid);
+
+        check(TextPaginator.computeBionicFixationLength(1) == 1
+                && TextPaginator.computeBionicFixationLength(4) == 2
+                && TextPaginator.computeBionicFixationLength(10) == 5,
+                "Bionic fixation formula mismatch");
+
+        TypographyConfig bCfg = new TypographyConfig();
+        bCfg.setBionicReading(true);
+        check(bCfg.isBionicReading(), "TypographyConfig.isBionicReading failed");
+        check(TextPaginator.computeBionicFixationLength(0) == 0
+                && TextPaginator.computeBionicFixationLength(3) == 1
+                && TextPaginator.computeBionicFixationLength(5) == 2
+                && TextPaginator.computeBionicFixationLength(6) == 3
+                && TextPaginator.computeBionicFixationLength(8) == 4,
+                "Bionic fixation table check failed");
+
+        boolean hasMerriweather = false;
+        for (FontHelper.FontItem fi : FontHelper.getAvailableFonts()) {
+            if ("merriweather".equals(fi.id) && "Merriweather".equals(fi.name)) {
+                hasMerriweather = true;
+                break;
+            }
+        }
+        check(hasMerriweather, "FontHelper must register Merriweather out-of-the-box");
+
+        System.out.println("[harness] YandexBooksApiClient CFI/UUID + TextPaginator Bionic + Merriweather: OK");
     }
 
     public static void main(String[] args) throws Exception {

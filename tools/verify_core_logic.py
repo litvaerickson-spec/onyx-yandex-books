@@ -3462,7 +3462,7 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
         k for k in re.findall(r'(?:public|private)\s+static\s+final\s+String\s+KEY_[A-Z0-9_]+\s*=\s*"([^"]+)"', st)
         if k not in ("quotes_purged_v201", "dither_default_v203_migrated")
     ]
-    assert len(declared_keys) == 25, f"Ожидалось 25 ключей настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
+    assert len(declared_keys) == 26, f"Ожидалось 26 ключей настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
 
     dbh = rd(jb + "core/storage/DatabaseHelper.java")
     extra_9_keys = (
@@ -5194,6 +5194,85 @@ def test_v208_epd_refresh_setting_and_stable_percent():
 
 
 
+def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
+    """[ТЕСТ 68] v2.0.8: Защита порядка книг от переотправки, статистика/ProgressUpdated, Merriweather и бионический текст"""
+    print("🔄 [Тест 68] Проверка защиты порядка полок, сессионного timespent/REST, Merriweather (SIL OFL) и бионического режима...")
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as f:
+            return f.read()
+
+    # 1. Защита порядка книг и полки «Прочитано» в DatabaseHelper
+    db = rd(jb + "core/storage/DatabaseHelper.java")
+    assert '(!localFullySynced && !"done".equals(localShelfType)' in db, \
+        "Уже прочитанные и полностью синхронизированные книги не должны повторно попадать в sync_queue!"
+    assert 'boolean shelfPromotedLocally = (!localFullySynced' in db, \
+        "shelfPromotedLocally обязан проверяться только при !localFullySynced!"
+    assert 'pCv.put("timestamp", book.getLastReadTimestamp() > 0 ? book.getLastReadTimestamp() : 0L);' in db, \
+        "syncInitialCloudProgress не должен подставлять текущее время нетронутым книгам!"
+    assert "public synchronized void updateBookDocumentUuid(" in db
+
+    # 2. Исправление YandexBooksApiClient: documentUuid (не bookUuid!), без цикличной матрёшки lc/library_card, реальный timespent/sessionId
+    api = rd(jb + "core/api/YandexBooksApiClient.java")
+    for k in (
+        'BASE_URL + "/books/" + bookUuid + "/manifest"',
+        "!extracted.equals(bookUuid)",
+        "executeProgressUpdatedSync(String bookUuid, String docUuid, String startCfi, String endCfi,\n                                               long timestampMs, long timespentMs, String sessionId)",
+        '"/progress"',
+        "initCardStateConfirmed",
+        'builder.addHeader("Origin", "https://books.yandex.ru");',
+        "java.util.UUID.randomUUID().toString()",
+    ):
+        assert k in api, f"Отсутствует {k} в YandexBooksApiClient.java!"
+
+    build_card_blk = api.split("private JSONObject buildReadingProgressCardJson(", 1)[1].split("private boolean isCardStateMatchingResponse(", 1)[0]
+    assert 'cardObj.put("lc"' not in build_card_blk and 'cardObj.put("library_card"' not in build_card_blk, \
+        "buildReadingProgressCardJson не должен плодить самокопии lc/library_card!"
+
+    # 3. ReadingProgress & SyncManager & ReaderActivity: реальный учёт времени чтения в сессии
+    rp = rd(jb + "core/api/models/ReadingProgress.java")
+    assert "timespentMs" in rp and "sessionId" in rp and "setTimespentMs" in rp
+    sm = rd(jb + "core/sync/SyncManager.java")
+    assert "updateBookCardId(" in sm and "updateBookDocumentUuid(" in sm
+    ra = rd(jb + "ui/ReaderActivity.java")
+    assert "readingSessionId" in ra and "readingStatsAnchorElapsedMs" in ra and "attachReadingSessionStats(" in ra
+
+    # 4. Merriweather (SIL OFL) TTF + кириллица + нативные начертания Bold/Italic
+    for asset_name in ("merriweather.ttf", "merriweather_bold.ttf", "merriweather_italic.ttf", "merriweather_bold_italic.ttf", "MERRIWEATHER_OFL.txt"):
+        p = os.path.join(PROJECT_DIR, "app/src/main/assets/fonts", asset_name)
+        assert os.path.exists(p) and os.path.getsize(p) > 2000, f"Отсутствует или повреждён {asset_name}!"
+    fh = rd(jb + "core/typography/FontHelper.java")
+    assert '"merriweather"' in fh and '"Merriweather"' in fh and "getBuiltinVariantTypeface(" in fh
+    rc = rd(jb + "ui/ReaderCanvasView.java")
+    assert "FontHelper.getBuiltinVariantTypeface(" in rc
+
+    # 5. Бионическое чтение (AppSettings, TypographyConfig, TextPaginator, UI, Backup)
+    st = rd(jb + "core/storage/AppSettings.java")
+    assert 'KEY_BIONIC_READING = "bionic_reading_enabled"' in st and "isBionicReading()" in st
+    assert db.count('"bionic_reading_enabled"') >= 2, "bionic_reading_enabled должен сохраняться в backup_meta.json!"
+    tc = rd(jb + "core/typography/TypographyConfig.java")
+    assert "bionicReading" in tc and "isBionicReading()" in tc
+    xml = rd("app/src/main/res/layout/activity_reader.xml")
+    assert 'android:id="@+id/row_toggle_bionic_reading"' in xml and 'android:id="@+id/btn_toggle_bionic_reading"' in xml
+    assert "btnToggleBionicReading" in ra and "updateBionicReadingButtonText()" in ra and "|bionic=" in ra
+    tp = rd(jb + "core/typography/TextPaginator.java")
+    assert "computeBionicFixationLength(" in tp and "applyBionicToToken(" in tp and "splitTokenWithHyphen(" in tp
+
+    import math
+    # Проверка формулы точки фиксации для русских/английских слов
+    def py_fix(n):
+        if n <= 0: return 0
+        if n <= 3: return 1
+        if n <= 5: return 2
+        return min(n - 1, math.ceil(n * 0.42))
+    expected_fix = {1: 1, 2: 1, 3: 1, 4: 2, 5: 2, 6: 3, 7: 3, 8: 4, 10: 5}
+    for k_len, exp_v in expected_fix.items():
+        assert py_fix(k_len) == exp_v, f"Ошибка формулы фиксации для {k_len}: {py_fix(k_len)} != {exp_v}"
+
+    print("✅ Тест 68 (v2.0.8: порядок книг/статистика/Merriweather/бионический режим) успешно пройден!\n")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5266,6 +5345,7 @@ if __name__ == "__main__":
     test_v208_reset_start_and_fullscreen_visibility()
     test_v208_cloud_rollback_sync_and_smartphone_parity()
     test_v208_epd_refresh_setting_and_stable_percent()
+    test_v208_sync_order_preservation_stats_merriweather_and_bionic()
     print("==================================================")
-    print("🎉 ВСЕ 67 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 68 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

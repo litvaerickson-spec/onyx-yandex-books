@@ -320,6 +320,13 @@ public class ReaderCanvasView extends View {
                 customBoldItalicTf = loadTypefaceFromPath(sibs.get("bold_italic"));
             }
             return new TextPaginator.StyleMeasurer(basePaint, customBoldTf, customItalicTf, customBoldItalicTf);
+        } else if (ff != null) {
+            Typeface bTf = FontHelper.getBuiltinVariantTypeface(getContext(), ff, true, false);
+            Typeface iTf = FontHelper.getBuiltinVariantTypeface(getContext(), ff, false, true);
+            Typeface biTf = FontHelper.getBuiltinVariantTypeface(getContext(), ff, true, true);
+            if (bTf != null || iTf != null || biTf != null) {
+                return new TextPaginator.StyleMeasurer(basePaint, bTf, iTf, biTf);
+            }
         }
         return new TextPaginator.StyleMeasurer(basePaint);
     }
@@ -352,9 +359,9 @@ public class ReaderCanvasView extends View {
                 }
             } else {
                 customFontsSignature = "";
-                customBoldTf = null;
-                customItalicTf = null;
-                customBoldItalicTf = null;
+                customBoldTf = FontHelper.getBuiltinVariantTypeface(getContext(), ff, true, false);
+                customItalicTf = FontHelper.getBuiltinVariantTypeface(getContext(), ff, false, true);
+                customBoldItalicTf = FontHelper.getBuiltinVariantTypeface(getContext(), ff, true, true);
             }
         }
         textPaint.setTypeface(baseTf);
@@ -904,7 +911,7 @@ public class ReaderCanvasView extends View {
             }
         }
 
-        if (!useEpub && customFontsSignature != null && !customFontsSignature.isEmpty()) {
+        if (!useEpub && (customBoldTf != null || customItalicTf != null || customBoldItalicTf != null)) {
             if (bold && italic && customBoldItalicTf != null) {
                 runPaint.setTypeface(customBoldItalicTf);
                 return;

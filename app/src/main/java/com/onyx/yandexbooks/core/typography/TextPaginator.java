@@ -692,7 +692,7 @@ public class TextPaginator {
                 int idxBody = rawParagraph.indexOf(header.bodyText);
                 if (idxBody >= 0) bodyOffsetInParagraph = idxBody;
             }
-            List<WordToken> words = tokenizeStyledWords(header.bodyText, baseBlockStyle, globalCharOffset + bodyOffsetInParagraph);
+            List<WordToken> words = tokenizeStyledWords(header.bodyText, baseBlockStyle, globalCharOffset + bodyOffsetInParagraph, config.isBionicReading());
             if (words.isEmpty()) {
                 globalCharOffset += rawParagraph.length() + 1;
                 continue;
@@ -717,23 +717,11 @@ public class TextPaginator {
                     } else {
                         WordToken splitFirst = null;
                         WordToken splitRest = null;
-                        if (config.isHyphenationEnabled() && token.pieces.size() == 1) {
-                            WordPiece single = token.pieces.get(0);
-                            measurer.prepare(single.style, fontScale);
-                            float spaceLeft = effectiveAvailableWidth - currentLineWidth;
-                            String[] split = hyphenator.splitWordForWidth(single.text, spaceLeft, measurer);
-                            if (split != null) {
-                                int baseStart = token.rawStart >= 0 ? token.rawStart : globalCharOffset;
-                                int origSpan = Math.max(1, (token.rawEnd > baseStart) ? (token.rawEnd - baseStart) : single.text.length());
-                                int consumedChars = Math.min(origSpan, Math.max(1, split[0].endsWith("-") ? split[0].length() - 1 : split[0].length()));
-                                splitFirst = new WordToken();
-                                splitFirst.rawStart = baseStart;
-                                splitFirst.rawEnd = baseStart + consumedChars;
-                                splitFirst.addPiece(split[0], single.style, single.linkTarget, single.linkLabel);
-                                splitRest = new WordToken();
-                                splitRest.rawStart = splitFirst.rawEnd;
-                                splitRest.rawEnd = Math.max(splitRest.rawStart, baseStart + origSpan);
-                                splitRest.addPiece(split[1], single.style, single.linkTarget, single.linkLabel);
+                        if (config.isHyphenationEnabled()) {
+                            WordToken[] hyphenSplit = splitTokenWithHyphen(token, effectiveAvailableWidth - currentLineWidth, fontScale, measurer, config.isBionicReading());
+                            if (hyphenSplit != null) {
+                                splitFirst = hyphenSplit[0];
+                                splitRest = hyphenSplit[1];
                             }
                         }
                         if (splitFirst != null) {
@@ -815,25 +803,13 @@ public class TextPaginator {
                         currentLineWidth = candidateWidth;
                     } else {
                         WordToken remainderWord = token;
-                        if (config.isHyphenationEnabled() && token.pieces.size() == 1) {
+                        if (config.isHyphenationEnabled()) {
                             float spaceLeft = effectiveAvailableWidth - currentLineWidth - spaceWidth;
                             if (spaceLeft > 0f) {
-                                WordPiece single = token.pieces.get(0);
-                                measurer.prepare(single.style, fontScale);
-                                String[] split = hyphenator.splitWordForWidth(single.text, spaceLeft, measurer);
-                                if (split != null) {
-                                    int baseStart = token.rawStart >= 0 ? token.rawStart : globalCharOffset;
-                                    int origSpan = Math.max(1, (token.rawEnd > baseStart) ? (token.rawEnd - baseStart) : single.text.length());
-                                    int consumedChars = Math.min(origSpan, Math.max(1, split[0].endsWith("-") ? split[0].length() - 1 : split[0].length()));
-                                    WordToken headTok = new WordToken();
-                                    headTok.rawStart = baseStart;
-                                    headTok.rawEnd = baseStart + consumedChars;
-                                    headTok.addPiece(split[0], single.style, single.linkTarget, single.linkLabel);
-                                    lineWords.add(headTok);
-                                    remainderWord = new WordToken();
-                                    remainderWord.rawStart = headTok.rawEnd;
-                                    remainderWord.rawEnd = Math.max(remainderWord.rawStart, baseStart + origSpan);
-                                    remainderWord.addPiece(split[1], single.style, single.linkTarget, single.linkLabel);
+                                WordToken[] hyphenSplit = splitTokenWithHyphen(token, spaceLeft, fontScale, measurer, config.isBionicReading());
+                                if (hyphenSplit != null) {
+                                    lineWords.add(hyphenSplit[0]);
+                                    remainderWord = hyphenSplit[1];
                                 }
                             }
                         }
@@ -1049,6 +1025,10 @@ public class TextPaginator {
     }
 
     private List<WordToken> tokenizeStyledWords(String bodyText, int baseBlockStyle, int bodyBaseRawOffset) {
+        return tokenizeStyledWords(bodyText, baseBlockStyle, bodyBaseRawOffset, false);
+    }
+
+    private List<WordToken> tokenizeStyledWords(String bodyText, int baseBlockStyle, int bodyBaseRawOffset, boolean bionicReading) {
         List<WordToken> tokens = new ArrayList<>();
         if (bodyText == null || bodyText.isEmpty()) return tokens;
 
@@ -1107,7 +1087,7 @@ public class TextPaginator {
                 int effectiveStyle = activeLinkTarget != null ? (curStyle | STYLE_UNDERLINE) : curStyle;
                 flushSegmentToToken(currentToken, segBuf, effectiveStyle, activeLinkTarget, activeLinkLabel);
                 if (!currentToken.isEmpty()) {
-                    finalizeAndAddToken(tokens, currentToken);
+                    finalizeAndAddToken(tokens, currentToken, bionicReading);
                     currentToken = new WordToken();
                 }
             } else {
@@ -1122,7 +1102,7 @@ public class TextPaginator {
         int effectiveStyle = activeLinkTarget != null ? (curStyle | STYLE_UNDERLINE) : curStyle;
         flushSegmentToToken(currentToken, segBuf, effectiveStyle, activeLinkTarget, activeLinkLabel);
         if (!currentToken.isEmpty()) {
-            finalizeAndAddToken(tokens, currentToken);
+            finalizeAndAddToken(tokens, currentToken, bionicReading);
         }
 
         return tokens;
@@ -1134,7 +1114,7 @@ public class TextPaginator {
         buf.setLength(0);
     }
 
-    private void finalizeAndAddToken(List<WordToken> out, WordToken rawToken) {
+    private void finalizeAndAddToken(List<WordToken> out, WordToken rawToken, boolean bionicReading) {
         // Автоматически распознаём голые URL (https://...) вне явных <a href> и делаем их кликабельными
         boolean hasLinkAlready = false;
         for (int i = 0; i < rawToken.pieces.size(); i++) {
@@ -1144,6 +1124,7 @@ public class TextPaginator {
             }
         }
         String plain = rawToken.getPlainText();
+        WordToken ready = rawToken;
         if (!hasLinkAlready && (plain.contains("http://") || plain.contains("https://"))) {
             Matcher m = BARE_URL_PATTERN.matcher(plain);
             if (m.find()) {
@@ -1177,10 +1158,117 @@ public class TextPaginator {
                 if (pos < plain.length()) {
                     enriched.addPiece(plain.substring(pos), style, null, null);
                 }
-                out.add(enriched);
-                return;
+                ready = enriched;
             }
         }
-        out.add(rawToken);
+        if (bionicReading) {
+            ready = applyBionicToToken(ready);
+        }
+        out.add(ready);
+    }
+
+    /**
+     * Количество начальных букв слова для точки фиксации при бионическом чтении.
+     */
+    public static int computeBionicFixationLength(int letterCount) {
+        if (letterCount <= 0) return 0;
+        if (letterCount <= 3) return 1;
+        if (letterCount <= 5) return 2;
+        return Math.min(letterCount - 1, (int) Math.ceil(letterCount * 0.42));
+    }
+
+    private static WordToken applyBionicToToken(WordToken src) {
+        if (src == null || src.pieces.isEmpty()) return src;
+        for (int i = 0; i < src.pieces.size(); i++) {
+            WordPiece p = src.pieces.get(i);
+            if (p.linkTarget != null) {
+                // Ссылки не дробим ради сохранения цельного подчёркивания и области нажатия
+                return src;
+            }
+        }
+        WordToken out = new WordToken();
+        out.rawStart = src.rawStart;
+        out.rawEnd = src.rawEnd;
+        for (int i = 0; i < src.pieces.size(); i++) {
+            WordPiece p = src.pieces.get(i);
+            if ((p.style & (STYLE_BOLD | STYLE_MONO)) != 0 || p.text.isEmpty()) {
+                out.addPiece(p.text, p.style, p.linkTarget, p.linkLabel);
+            } else {
+                appendBionicPiece(out, p.text, p.style, p.linkTarget, p.linkLabel);
+            }
+        }
+        return out;
+    }
+
+    private static void appendBionicPiece(WordToken dst, String text, int style, String linkTarget, String linkLabel) {
+        int len = text.length();
+        int idx = 0;
+        while (idx < len) {
+            if (!Character.isLetterOrDigit(text.charAt(idx))) {
+                int nonEnd = idx + 1;
+                while (nonEnd < len && !Character.isLetterOrDigit(text.charAt(nonEnd))) {
+                    nonEnd++;
+                }
+                dst.addPiece(text.substring(idx, nonEnd), style, linkTarget, linkLabel);
+                idx = nonEnd;
+            } else {
+                int wordEnd = idx + 1;
+                while (wordEnd < len && Character.isLetterOrDigit(text.charAt(wordEnd))) {
+                    wordEnd++;
+                }
+                int segLen = wordEnd - idx;
+                int fixLen = computeBionicFixationLength(segLen);
+                if (fixLen > 0) {
+                    dst.addPiece(text.substring(idx, idx + fixLen), style | STYLE_BOLD, linkTarget, linkLabel);
+                }
+                if (fixLen < segLen) {
+                    dst.addPiece(text.substring(idx + fixLen, wordEnd), style, linkTarget, linkLabel);
+                }
+                idx = wordEnd;
+            }
+        }
+    }
+
+    private WordToken[] splitTokenWithHyphen(WordToken token, float spaceLeft, float fontScale, StyleMeasurer measurer, boolean bionicReading) {
+        if (token == null || token.pieces.isEmpty() || spaceLeft <= 0f) return null;
+        if (!bionicReading && token.pieces.size() != 1) return null;
+
+        int baseStyle = token.pieces.get(0).style;
+        String linkTarget = token.pieces.get(0).linkTarget;
+        String linkLabel = token.pieces.get(0).linkLabel;
+        if (linkTarget != null || (baseStyle & STYLE_MONO) != 0) return null;
+
+        if (bionicReading && token.pieces.size() > 1) {
+            baseStyle = baseStyle & ~STYLE_BOLD;
+            for (int i = 0; i < token.pieces.size(); i++) {
+                WordPiece p = token.pieces.get(i);
+                if (p.linkTarget != null || (p.style & STYLE_MONO) != 0) return null;
+                if ((p.style & ~STYLE_BOLD) != baseStyle) return null;
+            }
+        }
+
+        String plain = token.getPlainText();
+        measurer.prepare(bionicReading ? (baseStyle | STYLE_BOLD) : baseStyle, fontScale);
+        String[] split = hyphenator.splitWordForWidth(plain, spaceLeft, measurer);
+        if (split == null) return null;
+
+        int baseStart = token.rawStart >= 0 ? token.rawStart : 0;
+        int origSpan = Math.max(1, (token.rawEnd > baseStart) ? (token.rawEnd - baseStart) : plain.length());
+        int consumedChars = Math.min(origSpan, Math.max(1, split[0].endsWith("-") ? split[0].length() - 1 : split[0].length()));
+
+        WordToken headTok = new WordToken();
+        headTok.rawStart = baseStart;
+        headTok.rawEnd = baseStart + consumedChars;
+        headTok.addPiece(split[0], baseStyle, linkTarget, linkLabel);
+        if (bionicReading) {
+            headTok = applyBionicToToken(headTok);
+        }
+
+        WordToken restTok = new WordToken();
+        restTok.rawStart = headTok.rawEnd;
+        restTok.rawEnd = Math.max(restTok.rawStart, baseStart + origSpan);
+        restTok.addPiece(split[1], baseStyle, linkTarget, linkLabel);
+
+        return new WordToken[]{headTok, restTok};
     }
 }

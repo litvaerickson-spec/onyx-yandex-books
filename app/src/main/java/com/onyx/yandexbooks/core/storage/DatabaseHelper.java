@@ -629,21 +629,33 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     effectivePercent = bestLocalPercent;
                     effectiveChapter = bestLocalCh;
                     effectiveParagraph = bestLocalPar;
-                    effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
+                    if (!localFullySynced || cloudTimestamp <= 0L) {
+                        effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
+                    } else if (!localReadAfterReset && !cloudDoneBlockedByReset) {
+                        effectiveTimestamp = cloudTimestamp;
+                    } else {
+                        effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
+                    }
 
-                    // Если локальный прогресс новее, перенесён назад после сброса с 100% или переведён в «Читаю»
-                    // вразрез со старой облачной карточкой, гарантированно ставим его в очередь на отправку в облако!
-                    boolean shelfPromotedLocally = ("reading".equals(localShelfType) && "to_read".equals(book.getShelfType()) && (bestLocalTs >= cloudTimestamp || cloudTimestamp <= 0));
+                    // Ставим книгу в sync_queue ТОЛЬКО если есть несинхронизированные локальные изменения
+                    // (или подтверждённый отказ от старого облачного конца/откат).
+                    // Это полностью исключает повторную отправку нетронутых книг и сдвиг порядка на полке «Прочитано»!
+                    boolean shelfPromotedLocally = (!localFullySynced
+                            && "reading".equals(localShelfType)
+                            && "to_read".equals(book.getShelfType())
+                            && (bestLocalTs >= cloudTimestamp || cloudTimestamp <= 0));
                     boolean localRollbackOverCloudEnd = (resetOverrideTs > 0L)
                             && "reading".equals(localShelfType)
                             && bestLocalPercent > 0.0 && bestLocalPercent < 99.0
                             && ("done".equals(book.getShelfType()) || book.getPercent() >= 99.0);
-                    boolean localStrictlyNewerRollback = (bestProgressTs > 0L && cloudTimestamp > 0L
+                    boolean localStrictlyNewerRollback = (!localFullySynced
+                            && bestProgressTs > 0L && cloudTimestamp > 0L
                             && bestProgressTs > (cloudTimestamp + 5000L)
                             && !"done".equals(localShelfType)
                             && bestLocalPercent > 0.0
                             && Math.abs(bestLocalPercent - book.getPercent()) > 5.0);
-                    if ((bestProgressTs > 0 && bestLocalPercent > 0.0 && bestLocalPercent > (book.getPercent() + 0.01))
+                    if ((!localFullySynced && !"done".equals(localShelfType)
+                            && bestProgressTs > 0 && bestLocalPercent > 0.0 && bestLocalPercent > (book.getPercent() + 0.01))
                             || shelfPromotedLocally
                             || localRollbackOverCloudEnd
                             || localStrictlyNewerRollback) {
@@ -850,7 +862,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
                 pCv.put("audio_percent", book.getAudioPercent());
                 pCv.put("audio_updated_at", book.getAudioUpdatedAt());
-                pCv.put("timestamp", book.getLastReadTimestamp() > 0 ? book.getLastReadTimestamp() : System.currentTimeMillis());
+                pCv.put("timestamp", book.getLastReadTimestamp() > 0 ? book.getLastReadTimestamp() : 0L);
                 pCv.put("is_synced", 1);
                 db.insertWithOnConflict("progress", null, pCv, SQLiteDatabase.CONFLICT_REPLACE);
 
@@ -959,7 +971,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public synchronized void updateBookDocumentUuid(String uuid, String docUuid) {
-        if (uuid == null || uuid.isEmpty() || docUuid == null || docUuid.isEmpty()) return;
+        if (uuid == null || uuid.isEmpty() || docUuid == null || docUuid.isEmpty() || docUuid.equals(uuid)) return;
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put("document_uuid", docUuid);
@@ -1279,7 +1291,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         bookCv.put("percent", progress.getPercent());
         bookCv.put("current_chapter", progress.getChapterIndex());
         bookCv.put("current_paragraph", progress.getParagraphIndex());
-        bookCv.put("last_read_timestamp", progress.getTimestamp());
+        if (progress.getTimestamp() > 0L) {
+            bookCv.put("last_read_timestamp", progress.getTimestamp());
+        } else if (!progress.isSyncedWithServer()) {
+            bookCv.put("last_read_timestamp", System.currentTimeMillis());
+        }
         if ("user_books".equals(existingShelf)) {
             bookCv.put("shelf_type", "user_books");
         } else if (progress.getPercent() >= 99.0 && (progress.getChapterIndex() > 0 || progress.getPercent() >= 99.9)) {
@@ -1910,6 +1926,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             meta.put("paragraph_indent_px", settings.getParagraphIndentPx());
             meta.put("hyphenation_enabled", settings.isHyphenationEnabled());
             meta.put("bold_text_enabled", settings.isBoldText());
+            meta.put("bionic_reading_enabled", settings.isBionicReading());
             meta.put("contrast_mode", settings.getContrastMode());
             meta.put("vertical_margin_mode", settings.getVerticalMarginMode());
             meta.put("night_mode_enabled", settings.isNightMode());
@@ -2046,6 +2063,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if (meta.has("paragraph_indent_px")) settings.setParagraphIndentPx(meta.optInt("paragraph_indent_px", 20));
                     if (meta.has("hyphenation_enabled")) settings.setHyphenationEnabled(meta.optBoolean("hyphenation_enabled", true));
                     if (meta.has("bold_text_enabled")) settings.setBoldText(meta.optBoolean("bold_text_enabled", false));
+                    if (meta.has("bionic_reading_enabled")) settings.setBionicReading(meta.optBoolean("bionic_reading_enabled", false));
                     if (meta.has("contrast_mode")) settings.setContrastMode(meta.optString("contrast_mode", "normal"));
                     if (meta.has("vertical_margin_mode")) settings.setVerticalMarginMode(meta.optString("vertical_margin_mode", "normal"));
                     if (meta.has("night_mode_enabled")) settings.setNightMode(meta.optBoolean("night_mode_enabled", false));

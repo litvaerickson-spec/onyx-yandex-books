@@ -217,7 +217,9 @@ public class YandexBooksApiClient {
             builder.addHeader("X-App-Version", "6.83.0");
             builder.addHeader("User-Agent", "okhttp/3.12.13");
         } else {
-            builder.addHeader("User-Agent", "Mozilla/5.0");
+            builder.addHeader("Origin", "https://books.yandex.ru");
+            builder.addHeader("Referer", "https://books.yandex.ru/");
+            builder.addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36");
         }
         return builder;
     }
@@ -576,12 +578,7 @@ public class YandexBooksApiClient {
     }
 
     public static String generateSessionId() {
-        Random r = new Random();
-        StringBuilder sb = new StringBuilder(16);
-        for (int i = 0; i < 16; i++) {
-            sb.append(Integer.toHexString(r.nextInt(16)));
-        }
-        return sb.toString();
+        return java.util.UUID.randomUUID().toString();
     }
 
     private static String extractDocumentUuidFromJson(JSONObject obj) {
@@ -607,7 +604,34 @@ public class YandexBooksApiClient {
 
     public String fetchDocumentUuidSync(String bookUuid) {
         if (bookUuid == null || bookUuid.isEmpty()) return "";
-        // 1. Точный запрос document.uuid через GraphQL textBook (для корректной работы ProgressUpdated на смартфоне)
+        // 1. Получаем реальный document_uuid из REST-эндпоинтов Bookmate v5 (не подменяя его на bookUuid)
+        String[] docEndpoints = new String[] {
+                BASE_URL + "/books/" + bookUuid + "/metadata/v4",
+                BASE_URL + "/books/" + bookUuid + "/manifest",
+                BASE_URL + "/books/" + bookUuid
+        };
+        for (String url : docEndpoints) {
+            Response response = null;
+            try {
+                Request req = createAuthRequestBuilder(url).get().build();
+                response = httpClient.newCall(req).execute();
+                if (response.isSuccessful() && response.body() != null) {
+                    String body = response.body().string();
+                    JSONObject json = new JSONObject(body);
+                    String extracted = extractDocumentUuidFromJson(json);
+                    if (!extracted.isEmpty() && !extracted.equals(bookUuid)) {
+                        return extracted;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (response != null) {
+                    try { response.close(); } catch (Exception ignored) {}
+                }
+            }
+        }
+
+        // 2. Fallback через GraphQL (если бэкенд разрешает GQL_GET_DOC_UUID для конкретного клиента)
         try {
             JSONObject gqlBody = new JSONObject();
             gqlBody.put("operationName", "GetTextbookDocUuid");
@@ -624,36 +648,13 @@ public class YandexBooksApiClient {
                     JSONObject tb = data != null ? data.optJSONObject("textBook") : null;
                     JSONObject doc = tb != null ? tb.optJSONObject("document") : null;
                     String docUuid = doc != null ? doc.optString("uuid", "") : "";
-                    if (!docUuid.isEmpty() && !"null".equalsIgnoreCase(docUuid)) {
+                    if (!docUuid.isEmpty() && !"null".equalsIgnoreCase(docUuid) && !docUuid.equals(bookUuid)) {
                         return docUuid;
                     }
                 }
             }
         } catch (Exception ignored) {}
 
-        // 2. Fallback на /books/{bookUuid}/metadata/v4 с разбором вложенных полей
-        Response response = null;
-        try {
-            Request req = createAuthRequestBuilder(BASE_URL + "/books/" + bookUuid + "/metadata/v4").get().build();
-            response = httpClient.newCall(req).execute();
-            if (response.isSuccessful() && response.body() != null) {
-                String body = response.body().string();
-                JSONObject json = new JSONObject(body);
-                String extracted = extractDocumentUuidFromJson(json);
-                if (!extracted.isEmpty()) {
-                    return extracted;
-                }
-                String topUuid = json.optString("uuid", "");
-                if (!topUuid.isEmpty() && !"null".equalsIgnoreCase(topUuid)) {
-                    return topUuid;
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (response != null) {
-                try { response.close(); } catch (Exception ignored) {}
-            }
-        }
         return bookUuid;
     }
 
@@ -2314,10 +2315,6 @@ public class YandexBooksApiClient {
         cardObj.put("reading_position", posObj);
         cardObj.put("last_reading_position", posObj);
 
-        JSONObject lcInner = new JSONObject(cardObj.toString());
-        cardObj.put("lc", lcInner);
-        cardObj.put("library_card", new JSONObject(lcInner.toString()));
-
         return cardObj;
     }
 
@@ -2368,6 +2365,11 @@ public class YandexBooksApiClient {
     }
 
     private boolean executeProgressUpdatedSync(String bookUuid, String docUuid, String startCfi, String endCfi, long timestampMs) {
+        return executeProgressUpdatedSync(bookUuid, docUuid, startCfi, endCfi, timestampMs, 15000L, null);
+    }
+
+    private boolean executeProgressUpdatedSync(String bookUuid, String docUuid, String startCfi, String endCfi,
+                                               long timestampMs, long timespentMs, String sessionId) {
         try {
             JSONObject gqlBody = new JSONObject();
             gqlBody.put("operationName", "ProgressUpdated");
@@ -2386,8 +2388,13 @@ public class YandexBooksApiClient {
             long nowTs = timestampMs > 0 ? timestampMs : System.currentTimeMillis();
             item.put("readAt", formatIsoWithTimezone(nowTs));
             item.put("timezoneId", TimeZone.getDefault().getID());
-            item.put("sessionId", generateSessionId());
-            item.put("timespent", 15000);
+            String effectiveSid = (sessionId != null && !sessionId.trim().isEmpty())
+                    ? sessionId.trim() : generateSessionId();
+            item.put("sessionId", effectiveSid);
+            long safeTimespent = (timespentMs > 0L)
+                    ? Math.max(3000L, Math.min(timespentMs, 1800000L))
+                    : 15000L;
+            item.put("timespent", safeTimespent);
 
             JSONArray progArr = new JSONArray();
             progArr.put(item);
@@ -2411,8 +2418,12 @@ public class YandexBooksApiClient {
                 } else if (hasErr) {
                     Log.w(TAG, "GraphQL ProgressUpdated returned errors: " + errs);
                 }
+            } else {
+                Log.w(TAG, "GraphQL ProgressUpdated returned null response");
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            Log.w(TAG, "GraphQL ProgressUpdated exception: " + e.getMessage());
+        }
         return false;
     }
 
@@ -2460,6 +2471,7 @@ public class YandexBooksApiClient {
                     }
 
                     // Если карточка еще не создана в облаке, создаем ее через POST /profile/library_cards
+                    boolean initCardStateConfirmed = false;
                     if (cardId == null || cardId.isEmpty() || cardId.equals(bookUuid)) {
                         Response postInitResp = null;
                         try {
@@ -2470,16 +2482,22 @@ public class YandexBooksApiClient {
                                     .post(RequestBody.create(JSON_MEDIA_TYPE, initBody.toString()))
                                     .build();
                             postInitResp = httpClient.newCall(reqInit).execute();
-                            if (postInitResp.body() != null) {
-                                String initStr = postInitResp.body().string();
+                            String initStr = (postInitResp.body() != null) ? postInitResp.body().string() : "";
+                            if (postInitResp.isSuccessful() && !initStr.isEmpty()) {
                                 JSONObject initJson = new JSONObject(initStr);
                                 String extracted = extractLibraryCardId(initJson, initJson.optJSONObject("book"), bookUuid);
                                 if (!extracted.isEmpty()) {
                                     cardId = extracted;
                                     progress.setLibraryCardId(cardId);
                                 }
+                                if (isCardStateMatchingResponse(initStr, targetState)) {
+                                    initCardStateConfirmed = true;
+                                }
+                            } else if (!postInitResp.isSuccessful()) {
+                                Log.w(TAG, "POST /profile/library_cards init HTTP " + postInitResp.code() + " for " + bookUuid);
                             }
-                        } catch (Exception ignored) {
+                        } catch (Exception e) {
+                            Log.w(TAG, "POST /profile/library_cards init exception: " + e.getMessage());
                         } finally {
                             if (postInitResp != null) {
                                 try { postInitResp.close(); } catch (Exception ignored) {}
@@ -2487,7 +2505,7 @@ public class YandexBooksApiClient {
                         }
                     }
 
-                    // 1. Официальный GraphQL-запрос ProgressUpdated с каноническим epubcfi и documentUuid для смартфона
+                    // 1. Официальный GraphQL-запрос ProgressUpdated с каноническим epubcfi, documentUuid и реальным временем чтения
                     String docUuid = progress.getDocumentUuid();
                     if (docUuid == null || docUuid.isEmpty() || docUuid.equals(bookUuid)) {
                         String fetchedDoc = fetchDocumentUuidSync(bookUuid);
@@ -2515,11 +2533,14 @@ public class YandexBooksApiClient {
                     }
 
                     final JSONObject cardObj = buildReadingProgressCardJson(progress, targetState);
-                    boolean anySuccess = false;
-                    boolean stateConfirmed = false;
+                    boolean anySuccess = initCardStateConfirmed;
+                    boolean stateConfirmed = initCardStateConfirmed;
                     boolean explicitRejectByServer = false;
 
-                    boolean gqlConfirmed = executeProgressUpdatedSync(bookUuid, docUuid, startCfi, endCfi, progress.getTimestamp());
+                    boolean gqlConfirmed = executeProgressUpdatedSync(
+                            bookUuid, docUuid, startCfi, endCfi,
+                            progress.getTimestamp(), progress.getTimespentMs(), progress.getSessionId()
+                    );
                     if (gqlConfirmed) {
                         anySuccess = true;
                     }
@@ -2633,7 +2654,10 @@ public class YandexBooksApiClient {
                                         }
                                     }
                                     if (!gqlConfirmed) {
-                                        gqlConfirmed = executeProgressUpdatedSync(bookUuid, docUuid, startCfi, endCfi, progress.getTimestamp());
+                                        gqlConfirmed = executeProgressUpdatedSync(
+                                                bookUuid, docUuid, startCfi, endCfi,
+                                                progress.getTimestamp(), progress.getTimespentMs(), progress.getSessionId()
+                                        );
                                     }
                                 }
                             } catch (Exception ignored) {
@@ -2699,6 +2723,37 @@ public class YandexBooksApiClient {
                             try { bulkResp.close(); } catch (Exception ignored) {}
                         }
                     }
+
+                    // 3b. Дополнительная отправка на /books/{bookUuid}/progress, если полка/позиция еще не подтверждены сервером
+                    if (!stateConfirmed || !gqlConfirmed) {
+                        Response bookProgResp = null;
+                        try {
+                            JSONObject progPayload = new JSONObject();
+                            progPayload.put("percent", progress.getPercent());
+                            progPayload.put("reading_progress", Math.max(0.0, Math.min(1.0, progress.getPercent() / 100.0)));
+                            progPayload.put("chapter_index", progress.getChapterIndex());
+                            progPayload.put("paragraph_index", progress.getParagraphIndex());
+                            progPayload.put("cfi", startCfi);
+                            progPayload.put("document_uuid", docUuid);
+                            progPayload.put("timestamp", progress.getTimestamp() > 0 ? progress.getTimestamp() / 1000L : System.currentTimeMillis() / 1000L);
+                            Request bookProgReq = createAuthRequestBuilder(BASE_URL + "/books/" + bookUuid + "/progress")
+                                    .post(RequestBody.create(JSON_MEDIA_TYPE, progPayload.toString()))
+                                    .build();
+                            bookProgResp = httpClient.newCall(bookProgReq).execute();
+                            if (bookProgResp.isSuccessful()) {
+                                anySuccess = true;
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (bookProgResp != null) {
+                                try { bookProgResp.close(); } catch (Exception ignored) {}
+                            }
+                        }
+                    }
+
+                    Log.i(TAG, "sendReadingProgress[" + bookUuid + "] target=" + targetState
+                            + " cardId=" + cardId + " docUuid=" + docUuid
+                            + " gql=" + gqlConfirmed + " stateConfirmed=" + stateConfirmed + " anySuccess=" + anySuccess);
 
                     if (gqlConfirmed || stateConfirmed || (anySuccess && !explicitRejectByServer)) {
                         postSuccess(callback, true);
@@ -3466,19 +3521,6 @@ public class YandexBooksApiClient {
                         bodyJson.put("reading_progress", 0.0);
                         bodyJson.put("percent", 0.0);
                     }
-                    JSONObject innerLc = new JSONObject();
-                    if (resolvedCardId != null && !resolvedCardId.isEmpty()) {
-                        innerLc.put("id", resolvedCardId);
-                        innerLc.put("uuid", resolvedCardId);
-                    }
-                    innerLc.put("book_uuid", bookUuid);
-                    innerLc.put("state", apiState);
-                    if ("want_to_read".equals(apiState)) {
-                        innerLc.put("reading_progress", 0.0);
-                        innerLc.put("percent", 0.0);
-                    }
-                    bodyJson.put("lc", innerLc);
-                    bodyJson.put("library_card", new JSONObject(innerLc.toString()));
 
                     boolean stateConfirmed = false;
                     boolean anyHttpSuccess = false;
