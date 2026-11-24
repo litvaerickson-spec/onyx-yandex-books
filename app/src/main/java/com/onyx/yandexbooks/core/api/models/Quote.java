@@ -6,6 +6,7 @@ import java.io.Serializable;
  * Модель выделенной цитаты и заметки к ней.
  */
 public class Quote implements Serializable {
+    private static final long serialVersionUID = 1L;
     public long id;
     public String bookUuid;
     public String quoteUuid;

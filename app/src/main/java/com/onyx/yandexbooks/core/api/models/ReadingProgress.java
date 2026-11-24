@@ -6,6 +6,7 @@ import java.io.Serializable;
  * Модель позиции и прогресса чтения.
  */
 public class ReadingProgress implements Serializable {
+    private static final long serialVersionUID = 1L;
     private String bookUuid;
     private double percent;
     private int chapterIndex;

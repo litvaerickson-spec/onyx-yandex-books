@@ -8,7 +8,7 @@ import java.io.Serializable;
  * и глубоким черным контрастом.
  */
 public class TypographyConfig implements Serializable {
-
+    private static final long serialVersionUID = 1L;
     private int fontSizeSp = 18;
     private float lineSpacingMultiplier = 1.25f;
     private int paragraphIndentPx = 20;

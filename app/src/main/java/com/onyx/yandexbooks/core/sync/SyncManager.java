@@ -94,11 +94,11 @@ public class SyncManager {
     }
 
     private long currentAuthEpoch() {
-        return tokenStorage != null ? tokenStorage.getCurrentAuthEpoch() : 0L;
+        return tokenStorage != null ? TokenStorage.getCurrentAuthEpoch() : 0L;
     }
 
     private boolean isAuthEpochActive(long expectedEpoch) {
-        return tokenStorage == null || tokenStorage.getCurrentAuthEpoch() == expectedEpoch;
+        return tokenStorage == null || TokenStorage.getCurrentAuthEpoch() == expectedEpoch;
     }
 
     private static long normalizeEpochMs(long ts) {

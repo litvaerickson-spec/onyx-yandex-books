@@ -711,7 +711,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     } else {
                         targetShelf = "to_read";
                     }
-                } else if ("to_read".equals(book.getShelfType()) && ("reading".equals(localShelfType) && (localReadingIsNewer || hasLocalProgress))) {
+                } else if ("to_read".equals(book.getShelfType()) && ("reading".equals(localShelfType) && (localReadingIsNewer || !localFullySynced))) {
                     targetShelf = "reading";
                 } else if ("reading".equals(book.getShelfType()) && localToReadIsNewer) {
                     targetShelf = "to_read";
@@ -2057,7 +2057,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if (meta.has("fullscreen_reader")) settings.setFullscreenReader(meta.optBoolean("fullscreen_reader", false));
                     if (meta.has("margin_mode")) settings.setMarginMode(meta.optString("margin_mode", AppSettings.MARGIN_NARROW));
                     if (meta.has("reader_orientation")) settings.setReaderOrientation(meta.optString("reader_orientation", AppSettings.ORIENTATION_PORTRAIT));
-                    if (meta.has("font_size_sp")) settings.setFontSizeSp((int) meta.optInt("font_size_sp", 18));
+                    if (meta.has("font_size_sp")) settings.setFontSizeSp(meta.optInt("font_size_sp", 18));
                     if (meta.has("font_family")) settings.setFontFamily(meta.optString("font_family", "literata"));
                     if (meta.has("line_spacing_mult")) settings.setLineSpacingMultiplier((float) meta.optDouble("line_spacing_mult", 1.25));
                     if (meta.has("paragraph_indent_px")) settings.setParagraphIndentPx(meta.optInt("paragraph_indent_px", 20));

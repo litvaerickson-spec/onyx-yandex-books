@@ -6,6 +6,7 @@ import java.io.Serializable;
  * Модель отдельной главы книги.
  */
 public class Chapter implements Serializable {
+    private static final long serialVersionUID = 1L;
     private String id;
     private String bookUuid;
     private int chapterIndex;

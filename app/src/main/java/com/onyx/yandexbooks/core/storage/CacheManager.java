@@ -236,9 +236,9 @@ public class CacheManager {
         }
         try {
             JSONObject obj = new JSONObject(raw);
-            Iterator<String> keys = obj.keys();
+            Iterator<?> keys = obj.keys();
             while (keys.hasNext()) {
-                String k = keys.next();
+                String k = String.valueOf(keys.next());
                 String v = obj.optString(k, "");
                 if (!k.isEmpty() && !v.isEmpty() && new File(v).exists()) {
                     map.put(k, v);
@@ -347,9 +347,9 @@ public class CacheManager {
                 sb.append(line);
             }
             JSONObject obj = new JSONObject(sb.toString());
-            Iterator<String> keys = obj.keys();
+            Iterator<?> keys = obj.keys();
             while (keys.hasNext()) {
-                String k = keys.next();
+                String k = String.valueOf(keys.next());
                 String v = obj.optString(k, "");
                 if (!k.isEmpty() && !v.isEmpty()) {
                     map.put(k, v);

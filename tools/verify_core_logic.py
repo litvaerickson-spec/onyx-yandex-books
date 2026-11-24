@@ -5270,6 +5270,23 @@ def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
     for k_len, exp_v in expected_fix.items():
         assert py_fix(k_len) == exp_v, f"Ошибка формулы фиксации для {k_len}: {py_fix(k_len)} != {exp_v}"
 
+    # 6. Финальные QA-исправления v2.0.8 (явный bold/italic без fakeBold, числа без бионического разбиения, откат полки to_read, serialVersionUID)
+    assert "hasExplicitBold" in tp and "hasExplicitItalic" in tp, \
+        "StyleMeasurer.prepare должен проверять явные начертания (Merriweather-Bold/Italic)!"
+    bionic_piece_blk = tp.split("private static void appendBionicPiece(", 1)[1].split("private WordToken[] splitTokenWithHyphen(", 1)[0]
+    assert "Character.isLetter(" in bionic_piece_blk and "Character.isLetterOrDigit(" not in bionic_piece_blk, \
+        "appendBionicPiece должен разбивать только буквы (Character.isLetter), не затрагивая числа и даты!"
+    assert "localReadingIsNewer || !localFullySynced" in db, \
+        "При откате полностью синхронизированной книги на «В планах» в облаке локальная полка должна обновляться!"
+    for ser_cls in (
+        jb + "core/api/models/Book.java",
+        jb + "core/api/models/Chapter.java",
+        jb + "core/api/models/Quote.java",
+        jb + "core/api/models/ReadingProgress.java",
+        jb + "core/typography/TypographyConfig.java",
+    ):
+        assert "serialVersionUID = 1L;" in rd(ser_cls), f"Отсутствует serialVersionUID в {ser_cls}!"
+
     print("✅ Тест 68 (v2.0.8: порядок книг/статистика/Merriweather/бионический режим) успешно пройден!\n")
 
 

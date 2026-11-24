@@ -137,11 +137,11 @@ public class YandexBooksApiClient {
     }
 
     private long currentAuthEpoch() {
-        return tokenStorage != null ? tokenStorage.getCurrentAuthEpoch() : 0L;
+        return tokenStorage != null ? TokenStorage.getCurrentAuthEpoch() : 0L;
     }
 
     private boolean isEpochActive(long requestEpoch) {
-        return tokenStorage == null || tokenStorage.getCurrentAuthEpoch() == requestEpoch;
+        return tokenStorage == null || TokenStorage.getCurrentAuthEpoch() == requestEpoch;
     }
 
     private <T> void postSuccessIfEpoch(final ApiCallback<T> callback, final T result, final long requestEpoch) {

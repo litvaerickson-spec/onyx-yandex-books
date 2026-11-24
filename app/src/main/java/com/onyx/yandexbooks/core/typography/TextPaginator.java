@@ -330,10 +330,12 @@ public class TextPaginator {
                 Typeface derived = getCachedTypeface(bold, italic, mono);
                 workPaint.setTypeface(derived);
                 if (!mono && baseTypeface != null && derived != null) {
-                    if (bold && !derived.isBold()) {
+                    boolean hasExplicitBold = (derived == explicitBoldTf || derived == explicitBoldItalicTf);
+                    boolean hasExplicitItalic = (derived == explicitItalicTf || derived == explicitBoldItalicTf);
+                    if (bold && !hasExplicitBold && !derived.isBold()) {
                         workPaint.setFakeBoldText(true);
                     }
-                    if (italic && !derived.isItalic()) {
+                    if (italic && !hasExplicitItalic && !derived.isItalic()) {
                         workPaint.setTextSkewX(-0.22f);
                     }
                 }
@@ -1204,16 +1206,16 @@ public class TextPaginator {
         int len = text.length();
         int idx = 0;
         while (idx < len) {
-            if (!Character.isLetterOrDigit(text.charAt(idx))) {
+            if (!Character.isLetter(text.charAt(idx))) {
                 int nonEnd = idx + 1;
-                while (nonEnd < len && !Character.isLetterOrDigit(text.charAt(nonEnd))) {
+                while (nonEnd < len && !Character.isLetter(text.charAt(nonEnd))) {
                     nonEnd++;
                 }
                 dst.addPiece(text.substring(idx, nonEnd), style, linkTarget, linkLabel);
                 idx = nonEnd;
             } else {
                 int wordEnd = idx + 1;
-                while (wordEnd < len && Character.isLetterOrDigit(text.charAt(wordEnd))) {
+                while (wordEnd < len && Character.isLetter(text.charAt(wordEnd))) {
                     wordEnd++;
                 }
                 int segLen = wordEnd - idx;
