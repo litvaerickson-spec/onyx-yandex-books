@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Упрощённый макет: Яндекс Книги Lite — О программе и обратная связь</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .eink-paper {
+      background-color: #f7f7f2;
+      color: #111111;
+    }
+    .eink-card-bg {
+      background-color: #ffffff;
+      color: #111111;
+    }
+    .eink-dialog-box {
+      background-color: #ffffff;
+      border: 2.5px solid #000000;
+      border-radius: 3px;
+      color: #000000;
+    }
+    .eink-btn {
+      background-color: #ffffff;
+      border: 2px solid #000000;
+      border-radius: 2px;
+      color: #000000;
+      transition: background-color 0.08s ease, color 0.08s ease;
+    }
+    .eink-btn:hover {
+      background-color: #ecece6;
+    }
+    .eink-btn-solid {
+      background-color: #000000;
+      border: 2px solid #000000;
+      border-radius: 2px;
+      color: #ffffff;
+    }
+    .eink-btn-solid:hover {
+      background-color: #262626;
+    }
+    .eink-tab-active {
+      background-color: #ffffff;
+      border: 2.5px solid #000000;
+      border-radius: 3px;
+      color: #000000;
+      font-weight: 700;
+    }
+    .eink-tab-inactive {
+      background-color: #ffffff;
+      border: 1px solid #888888;
+      border-radius: 3px;
+      color: #444444;
+      font-weight: 600;
+    }
+    .eink-chip-active {
+      background-color: #000000;
+      border: 2px solid #000000;
+      border-radius: 2px;
+      color: #ffffff;
+      font-weight: 700;
+    }
+    .eink-chip-inactive {
+      background-color: #ffffff;
+      border: 1.5px solid #666666;
+      border-radius: 2px;
+      color: #111111;
+      font-weight: 600;
+    }
+    .eink-chip-inactive:hover {
+      border-color: #000000;
+    }
+    .eink-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .eink-scroll::-webkit-scrollbar-track {
+      background: #ecece6;
+    }
+    .eink-scroll::-webkit-scrollbar-thumb {
+      background: #444444;
+      border-radius: 2px;
+    }
+    @keyframes einkFlash {
+      0% { filter: invert(0); }
+      35% { filter: invert(0.85); }
+      100% { filter: invert(0); }
+    }
+    .eink-refreshing {
+      animation: einkFlash 0.18s linear;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 md:p-6">
+  <div class="max-w-6xl mx-auto space-y-5">
+
+    <!-- Панель управления прототипом -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 shadow-sm space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-base font-semibold text-[var(--foreground)]">
+            Упрощённый макет: минимум экранов и кнопок
+          </h1>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+            Без лишних вкладок и переходов. Постоянный технический пакет отправляется автоматически. Код проекта не изменялся.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="toggleScale()" id="btn-scale"
+            class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer">
+            Масштаб: 100% (6" Darwin)
+          </button>
+          <button type="button" onclick="triggerEinkFlash()"
+            class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer">
+            Обновить экран (GC16)
+          </button>
+        </div>
+      </div>
+
+      <!-- Быстрый переход -->
+      <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border)]">
+        <span class="text-xs text-[var(--muted-foreground)] mr-1">Экран:</span>
+        <button type="button" onclick="setScreen('shelf')" id="nav-shelf"
+          class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] cursor-pointer">
+          1. Полка
+        </button>
+        <button type="button" onclick="setScreen('menu')" id="nav-menu"
+          class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] cursor-pointer">
+          2. Меню
+        </button>
+        <button type="button" onclick="setScreen('about')" id="nav-about"
+          class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] cursor-pointer">
+          3. О программе / Сообщить об ошибке
+        </button>
+        <button type="button" onclick="openReportForm()" id="nav-report"
+          class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] cursor-pointer">
+          4. Сообщить об ошибке (1 экран)
+        </button>
+        <button type="button" onclick="setScreen('crash')" id="nav-crash"
+          class="px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] cursor-pointer">
+          5. Авто-окно после сбоя
+        </button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- Корпус Onyx Boox -->
+      <div class="lg:col-span-6 flex justify-center">
+        <div class="bg-[#232528] p-4 sm:p-5 rounded-2xl shadow-xl border border-[#3a3d42] w-full max-w-[440px]">
+          <div class="flex items-center justify-between text-[#a1a6ad] text-xs mb-2.5 px-1">
+            <span>ONYX BOOX · E-Ink Carta</span>
+            <span id="device-res-label">758 × 1024</span>
+          </div>
+
+          <div id="eink-screen"
+            class="eink-paper relative border-2 border-[#111111] rounded-sm overflow-hidden flex flex-col justify-between"
+            style="height: 600px;">
+
+            <!-- ЭКРАН 1: Главная полка -->
+            <div class="flex flex-col flex-1 min-h-0">
+              <div class="flex items-center justify-between px-2.5 py-2 bg-white border-b border-black">
+                <span class="font-bold text-sm text-black truncate">Яндекс Книги Lite</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" class="eink-btn px-2.5 py-1 text-xs font-bold cursor-pointer">
+                    Onyx
+                  </button>
+                  <button type="button" onclick="setScreen('menu')"
+                    class="eink-btn px-3 py-1 text-xs font-bold cursor-pointer">
+                    Меню
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-5 gap-1 px-1.5 py-1.5 bg-white border-b border-[#cccccc]">
+                <div class="eink-tab-active text-center py-1 text-xs truncate">Читаю (4)</div>
+                <div class="eink-tab-inactive text-center py-1 text-xs truncate">Планы (9)</div>
+                <div class="eink-tab-inactive text-center py-1 text-xs truncate">Прочит.</div>
+                <div class="eink-tab-inactive text-center py-1 text-xs truncate">Каталог</div>
+                <div class="eink-tab-inactive text-center py-1 text-xs truncate">Файлы</div>
+              </div>
+
+              <div class="flex-1 p-2.5 space-y-2.5 overflow-hidden">
+                <div class="eink-card-bg border border-[#999999] rounded-sm p-2.5 flex gap-2.5 items-center">
+                  <div class="w-11 h-16 border border-black bg-[#e5e5df] flex items-center justify-center text-xs font-bold text-black shrink-0">
+                    EPUB
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-bold text-sm text-black truncate">Пикник на обочине</div>
+                    <div class="text-xs text-[#444444] truncate">Аркадий и Борис Стругацкие</div>
+                    <div class="mt-1.5 h-1.5 w-full border border-black bg-white">
+                      <div class="h-full bg-black" style="width: 42%;"></div>
+                    </div>
+                    <div class="text-xs text-[#333333] mt-1">Прогресс: 42% · В памяти</div>
+                  </div>
+                </div>
+
+                <div class="eink-card-bg border border-[#999999] rounded-sm p-2.5 flex gap-2.5 items-center">
+                  <div class="w-11 h-16 border border-black bg-[#dcdcd4] flex items-center justify-center text-xs font-bold text-black shrink-0">
+                    EPUB
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-bold text-sm text-black truncate">Задача трёх тел</div>
+                    <div class="text-xs text-[#444444] truncate">Лю Цысинь</div>
+                    <div class="mt-1.5 h-1.5 w-full border border-black bg-white">
+                      <div class="h-full bg-black" style="width: 15%;"></div>
+                    </div>
+                    <div class="text-xs text-[#333333] mt-1">Прогресс: 15% · В памяти</div>
+                  </div>
+                </div>
+
+                <div class="eink-card-bg border border-[#999999] rounded-sm p-2.5 flex gap-2.5 items-center">
+                  <div class="w-11 h-16 border border-black bg-[#e9e9e2] flex items-center justify-center text-xs font-bold text-black shrink-0">
+                    EPUB
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-bold text-sm text-black truncate">Дюна</div>
+                    <div class="text-xs text-[#444444] truncate">Фрэнк Герберт</div>
+                    <div class="mt-1.5 h-1.5 w-full border border-black bg-white">
+                      <div class="h-full bg-black" style="width: 78%;"></div>
+                    </div>
+                    <div class="text-xs text-[#333333] mt-1">Прогресс: 78% · В памяти</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="px-2.5 py-1.5 bg-white border-t border-black flex items-center justify-between text-xs text-black">
+              <span>Книг: 4 · Синхр. OK</span>
+              <span class="font-bold">v2.0.9</span>
+            </div>
+
+            <!-- ЭКРАН 2: Меню приложения (два прямых понятных пункта) -->
+            <div id="overlay-menu"
+              class="hidden absolute inset-0 bg-black/15 flex items-center justify-center p-4">
+              <div class="eink-dialog-box w-full h-full max-h-[550px] flex flex-col p-3 shadow-lg">
+                <div class="flex items-center justify-between pb-2 border-b border-black">
+                  <span class="w-7"></span>
+                  <span class="font-bold text-sm text-black">Меню приложения</span>
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn w-7 h-7 text-xs font-bold flex items-center justify-center cursor-pointer">
+                    X
+                  </button>
+                </div>
+
+                <div class="text-center text-xs font-bold py-1.5 text-black">
+                  Аккаунт: reader_onyx
+                </div>
+
+                <div class="eink-scroll flex-1 overflow-y-auto space-y-1.5 pr-1 my-1">
+                  <button type="button" onclick="setScreen('shelf')" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Прочитано (12)
+                  </button>
+                  <button type="button" onclick="setScreen('shelf')" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Мои файлы (3)
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Скачать полку
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Синхронизация
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Внешний вид и интерфейс ПО
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Обновление ПО
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Архив версий и откат ПО
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Очистить экран
+                  </button>
+                  <button type="button" onclick="setScreen('about')"
+                    class="w-full py-2 px-3 text-xs font-bold text-left cursor-pointer bg-[#efefef] border-[2.5px] border-black rounded-sm leading-tight hover:bg-black hover:text-white transition-colors">
+                    О программе / Сообщить об ошибке
+                  </button>
+                  <button type="button" class="eink-btn w-full py-2 px-3 text-xs font-bold text-left cursor-pointer">
+                    Выйти из аккаунта
+                  </button>
+                </div>
+
+                <div class="text-center text-xs font-bold py-1 text-black">
+                  Яндекс Книги Lite v2.0.9
+                </div>
+
+                <div class="grid grid-cols-2 gap-1.5 pt-1">
+                  <button type="button" onclick="setScreen('shelf')" class="eink-btn py-2 text-xs font-bold cursor-pointer">
+                    Свернуть меню
+                  </button>
+                  <button type="button" onclick="setScreen('shelf')" class="eink-btn py-2 text-xs font-bold cursor-pointer">
+                    Выйти из ПО
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ЭКРАН 3: «О программе» (ОДИН простой экран БЕЗ вкладок) -->
+            <div id="overlay-about"
+              class="hidden absolute inset-0 bg-black/15 flex items-center justify-center p-4">
+              <div class="eink-dialog-box w-full h-full max-h-[550px] flex flex-col p-3 shadow-lg">
+
+                <div class="flex items-center justify-between pb-2 border-b border-black">
+                  <button type="button" onclick="setScreen('menu')"
+                    class="eink-btn px-2 h-7 text-xs font-bold flex items-center justify-center cursor-pointer">
+                    ← Меню
+                  </button>
+                  <span class="font-bold text-sm text-black">О программе</span>
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn w-7 h-7 text-xs font-bold flex items-center justify-center cursor-pointer">
+                    X
+                  </button>
+                </div>
+
+                <div class="eink-scroll flex-1 overflow-y-auto pr-1 py-2 space-y-2 text-black">
+                  <!-- Тёплый человечный блок «О программе» + «Руководство читателя (PDF)» -->
+                  <div class="border border-black rounded-sm p-2.5 bg-[#fafaf6] text-xs space-y-2 leading-snug">
+                    <div>
+                      <div class="font-bold">Яндекс Книги Lite v2.0.9 · Лицензия MIT</div>
+                      <p class="text-[#222222] mt-1">
+                        Сделал это приложение для себя: чтобы удобно читать на E-Ink, быстро находить и добавлять книги, синхронизировать прогресс и заметки. Работает через ваш Яндекс ID — без рекламы и скрытых ограничений.
+                      </p>
+                    </div>
+                    <button type="button" onclick="openPdfPreview()"
+                      class="eink-btn w-full py-1.5 px-2.5 text-xs font-bold text-center cursor-pointer">
+                      Руководство читателя (PDF)
+                    </button>
+                  </div>
+
+                  <!-- Блок: QR слева + 3 полнотекстовые кнопки справа (ничего не обрезается) -->
+                  <div class="border-2 border-black rounded-sm p-2.5 bg-white space-y-2">
+                    <div class="flex items-stretch gap-2.5">
+                      <canvas id="qr-about" width="114" height="114" class="border border-black bg-white shrink-0 self-center"></canvas>
+                      <div class="flex-1 flex flex-col justify-between gap-1.5 min-w-0">
+                        <button type="button" onclick="setAboutQr('share')" id="about-qr-share"
+                          class="eink-tab-active flex-1 py-1.5 px-2 text-xs text-left cursor-pointer leading-tight">
+                          Поделиться с друзьями
+                        </button>
+                        <button type="button" onclick="setAboutQr('repo')" id="about-qr-repo"
+                          class="eink-tab-inactive flex-1 py-1.5 px-2 text-xs text-left cursor-pointer leading-tight">
+                          Отзывы и GitHub
+                        </button>
+                        <button type="button" onclick="setAboutQr('support')" id="about-qr-support"
+                          class="eink-tab-inactive flex-1 py-1.5 px-2 text-xs text-left cursor-pointer leading-tight">
+                          Угостить автора кофе
+                        </button>
+                      </div>
+                    </div>
+
+                    <div id="about-qr-url" class="w-full text-xs font-mono bg-[#f2f2ec] px-2 py-1 border border-[#888888] break-all leading-tight text-center">
+                      github.com/litvaerickson-spec/onyx-yandex-books/releases/latest
+                    </div>
+                    <p id="about-qr-caption" class="text-xs text-[#222222] leading-snug text-center">
+                      Нравится быстрый поиск книг, синхронизация и удобное чтение на E-Ink? Покажите этот QR-код друзьям с Onyx Boox или Bigme — по нему можно сразу скачать приложение. (Официально — только на GitHub и 4PDA).
+                    </p>
+                  </div>
+                </div>
+
+                <div class="pt-2 border-t border-black grid grid-cols-2 gap-1.5">
+                  <button type="button" onclick="openReportForm()"
+                    class="eink-btn-solid py-2 text-xs font-bold cursor-pointer">
+                    Сообщить об ошибке
+                  </button>
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn py-2 text-xs font-bold cursor-pointer">
+                    Закрыть
+                  </button>
+                </div>
+
+              </div>
+            </div>
+
+            <!-- ЭКРАН 4: «Сообщить об ошибке» (ОДИН предельно простой экран) -->
+            <div id="overlay-report"
+              class="hidden absolute inset-0 bg-black/15 flex items-center justify-center p-4">
+              <div class="eink-dialog-box w-full h-full max-h-[550px] flex flex-col p-3 shadow-lg">
+
+                <div class="flex items-center justify-between pb-2 border-b border-black">
+                  <button type="button" onclick="setScreen('about')"
+                    class="eink-btn px-2 h-7 text-xs font-bold flex items-center justify-center cursor-pointer">
+                    ← Назад
+                  </button>
+                  <span class="font-bold text-sm text-black">Сообщить об ошибке</span>
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn w-7 h-7 text-xs font-bold flex items-center justify-center cursor-pointer">
+                    X
+                  </button>
+                </div>
+
+                <div id="report-form-view" class="flex-1 flex flex-col justify-between min-h-0 pt-2">
+                  <div class="eink-scroll flex-1 overflow-y-auto pr-1 space-y-2.5 text-black">
+
+                    <!-- 1. Простой выбор в 1 нажатие -->
+                    <div class="space-y-1.5">
+                      <div class="text-xs font-bold">Что пошло не так?</div>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <button type="button" onclick="selectCategory('Вылет / зависание', this)"
+                          class="cat-chip eink-chip-active py-1.5 px-2 text-xs text-center cursor-pointer">
+                          Вылет / зависание
+                        </button>
+                        <button type="button" onclick="selectCategory('Синхронизация / вход', this)"
+                          class="cat-chip eink-chip-inactive py-1.5 px-2 text-xs text-center cursor-pointer">
+                          Синхронизация / вход
+                        </button>
+                        <button type="button" onclick="selectCategory('Книга / текст / сноски', this)"
+                          class="cat-chip eink-chip-inactive py-1.5 px-2 text-xs text-center cursor-pointer">
+                          Книга / текст
+                        </button>
+                        <button type="button" onclick="selectCategory('Кнопки / экран / другое', this)"
+                          class="cat-chip eink-chip-inactive py-1.5 px-2 text-xs text-center cursor-pointer">
+                          Кнопки / другое
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- 2. Необязательное поле -->
+                    <div class="space-y-1">
+                      <label for="report-comment" class="block text-xs font-bold">
+                        Комментарий (по желанию):
+                      </label>
+                      <textarea id="report-comment" rows="2" oninput="updatePreview()"
+                        placeholder="Коротко: что делали перед ошибкой..."
+                        class="w-full border-2 border-black rounded-sm bg-white p-2 text-xs text-black placeholder-[#777777] focus:outline-none"></textarea>
+                    </div>
+
+                    <!-- 3. Ясная гарантия приватности + постоянный тех-пакет -->
+                    <div class="border-2 border-black rounded-sm p-2.5 bg-[#fafaf6] text-xs space-y-1.5 leading-snug">
+                      <div class="font-bold">Анонимность и состав отчёта:</div>
+                      <p class="text-[#111111]">
+                        Никакие личные данные не отправляются (без логина Яндекса, паролей, списка ваших книг и цитат). Передаётся только обезличенный технический лог, чтобы найти и исправить ошибку:
+                      </p>
+                      <div class="font-mono text-[#111111] bg-white border border-[#999999] p-1.5">
+                        ONYX Darwin 7 · Android 9.0 (API 28)<br/>
+                        Lite v2.0.9 · RAM 38/256 MB · Лог сбоя
+                      </div>
+                    </div>
+
+                  </div>
+
+                  <!-- Одна понятная кнопка отправки + отмена -->
+                  <div class="pt-2.5 border-t border-black grid grid-cols-3 gap-1.5">
+                    <button type="button" onclick="setScreen('shelf')"
+                      class="eink-btn py-2.5 text-xs font-bold cursor-pointer">
+                      Отмена
+                    </button>
+                    <button type="button" onclick="submitReport()"
+                      class="eink-btn-solid col-span-2 py-2.5 text-xs font-bold cursor-pointer">
+                      Отправить
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Результат отправки -->
+                <div id="report-sent-view" class="hidden flex-1 flex flex-col justify-between py-3">
+                  <div class="border-2 border-black rounded-sm p-3.5 bg-[#fafaf6] space-y-2.5 text-center my-auto">
+                    <div class="font-bold text-sm">Спасибо, отчёт отправлен</div>
+                    <div class="inline-block border-2 border-black bg-white px-3 py-1 font-mono text-sm font-bold">
+                      #RPT-7F3A
+                    </div>
+                    <p class="text-xs text-[#222222] leading-snug">
+                      Технический отчёт доставлен разработчику анонимно. Личные данные не передавались.
+                    </p>
+                  </div>
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn w-full py-2.5 text-xs font-bold cursor-pointer">
+                    Закрыть
+                  </button>
+                </div>
+
+              </div>
+            </div>
+
+            <!-- ЭКРАН 5: Авто-окно после неожиданного вылета (всего 2 кнопки) -->
+            <div id="overlay-crash"
+              class="hidden absolute inset-0 bg-black/25 flex items-center justify-center p-5">
+              <div class="eink-dialog-box w-full flex flex-col p-3.5 shadow-xl space-y-3">
+                <div class="flex items-center justify-between pb-2 border-b border-black">
+                  <span class="font-bold text-sm text-black">Ошибка в прошлом запуске</span>
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn w-7 h-7 text-xs font-bold flex items-center justify-center cursor-pointer">
+                    X
+                  </button>
+                </div>
+
+                <div class="space-y-2 text-xs text-black leading-snug">
+                  <p>
+                    В прошлый раз программа закрылась с ошибкой. Отправить разработчику анонимный отчёт?
+                  </p>
+                  <div class="border border-black bg-[#fafaf6] p-2 font-mono text-xs break-all">
+                    ONYX Darwin 7 · Android 9 · Lite v2.0.9<br/>
+                    NullPointerException (TextPaginator.java:418)
+                  </div>
+                  <p class="text-[#333333]">
+                    Без логина Яндекса и списка ваших книг.
+                  </p>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 pt-1">
+                  <button type="button" onclick="setScreen('shelf')"
+                    class="eink-btn py-2 text-xs font-bold cursor-pointer">
+                    Не отправлять
+                  </button>
+                  <button type="button" onclick="sendCrashQuick()"
+                    class="eink-btn-solid py-2 text-xs font-bold cursor-pointer">
+                    Отправить
+                  </button>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="mt-3 flex items-center justify-center">
+            <button type="button" onclick="setScreen('shelf')"
+              class="w-14 h-5 rounded-full border border-[#52565e] bg-[#2e3136] text-xs text-[#9ea4ad] flex items-center justify-center hover:border-[#8a9099] cursor-pointer"
+              title="Кнопка Назад / Домой">
+              ◁
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Правая колонка: Превью письма на Яндекс Почту + пояснение архитектуры -->
+      <div class="lg:col-span-6 space-y-4">
+
+        <!-- Карточка входящего уведомления на Email -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-[var(--foreground)]">
+              Как это приходит вам (Email через Yandex Cloud → Push)
+            </h2>
+            <span class="px-2 py-0.5 text-xs rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)] font-mono">
+              smtp.yandex.ru:465
+            </span>
+          </div>
+
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--background)] p-3.5 space-y-2.5 text-xs">
+            <div class="border-b border-[var(--border)] pb-2 space-y-1">
+              <div class="font-semibold text-[var(--foreground)]" id="mail-subject">
+                [YBooks Bug] ONYX Darwin 7 · Android 9 · v2.0.9 · Вылет / зависание
+              </div>
+              <div class="text-[var(--muted-foreground)]">
+                От: YBooks Relay · Кому: ваш-тех-ящик@yandex.ru · Папка: Баги
+              </div>
+            </div>
+
+            <div class="space-y-1 text-[var(--foreground)] leading-relaxed font-mono">
+              <div>ID: #RPT-7F3A</div>
+              <div>Категория: <span id="mail-category">Вылет / зависание</span></div>
+              <div>Устройство: ONYX / Darwin7 (arm64-v8a)</div>
+              <div>Система: Android 9.0 (API 28) · 1072x1448</div>
+              <div>Приложение: v2.0.9 (build 72) · Conscrypt OK</div>
+              <div>Память: 38 / 256 MB · Полки: 4/9/12/3 · Очередь: 0</div>
+              <div>Комментарий: <span id="mail-comment">(не указан)</span></div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--card)]">
+              <div>
+                <div class="font-mono font-medium text-[var(--foreground)]">diag_RPT-7F3A.txt</div>
+                <div class="text-xs text-[var(--muted-foreground)]">Лог последних ошибок (180 строк) + StackTrace · 5.8 КБ</div>
+              </div>
+              <span class="px-2 py-1 text-xs rounded border border-[var(--border)] text-[var(--muted-foreground)]">TXT</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Карточка: Что учтено для простоты и доверия -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <h3 class="text-sm font-semibold text-[var(--foreground)]">
+            Компоновка «QR слева + 3 полные кнопки справа»
+          </h3>
+          <div class="space-y-2 text-xs text-[var(--muted-foreground)] leading-relaxed">
+            <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <span class="font-semibold text-[var(--foreground)]">1. Все кнопки читаются полностью:</span> за счёт вертикальной стопки справа от QR ширина каждой кнопки ~185 dp — туда свободно помещаются человеческие формулировки («Поделиться с друзьями», «Отзывы и GitHub», «Угостить автора кофе»).
+            </div>
+            <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <span class="font-semibold text-[var(--foreground)]">2. Понятный пункт в меню:</span> сохранено точное название «О программе / Сообщить об ошибке» (в коде отключим ограничение в 1 строку, чтобы не обрезалось на крупном масштабе).
+            </div>
+            <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <span class="font-semibold text-[var(--foreground)]">3. Вместо 1-строчной шпаргалки — PDF:</span> добавлена кнопка «Руководство читателя (PDF)», которая открывает ваше готовое руководство <span class="font-mono text-[var(--foreground)]">YandexBooksLite_UserGuide.pdf</span> (752 КБ) прямо в NeoReader на ридере.
+            </div>
+            <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <span class="font-semibold text-[var(--foreground)]">4. Доверие и антифишинг:</span> под QR виден точный домен и заверение об отсутствии подписок и скрытых платежей.
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    const QR_DATA = {
+      share: {
+        size: 41,
+        bits: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001111111000101000110111010011111110000000010000010101000110010100000100000100000000101110100000101110001110101011101000000001011101011101110010100111010111010000000010111010010000001011000100101110100000000100000101101100110100000101000001000000001111111010101010101010101011111110000000000000000011100111000011110000000000000000111110111101011101011010010101010000000000101100110101010111111110010001110000000000100110101001010100100000011101000000000010001000000101000100110011010100000000001001111001101111110110101101110000000000011000100100000001011100100110001100000000011011111101101110000010011110010000000001110010100110010101111101111001000000000000111011010111100101001011011001000000000100000000110101000111001001001011000000001100011001101101100010101110010100000000011000000010000100001110101000010000000000000001110110010111010000000010010000000001100100000110100110110010010010110000000010000111010001111010111011110101000000000100001010001101000111110011111100000000001000101100100110011100101111100010000000000000000101101001111011110001110100000000111111101000001110001001101011010000000001000001001000000100101111000111110000000010111010110011100100001011111001000000000101110101101000010111111110110000000000001011101011001001111011000010011100000000010000010100000101010110001110110000000000111111101100011001000011100001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      repo: {
+        size: 41,
+        bits: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001111111000101111010111010011111110000000010000010101001111010100000100000100000000101110100000110100001110101011101000000001011101011101011010100111010111010000000010111010010000011011000100101110100000000100000101101100000100000101000001000000001111111010101010101010101011111110000000000000000011100101000011110000000000000000111110111101000011011010010101010000000001101100110101111011111110010001110000000010101111001001111100100000011101000000000111100011000110100100110011010100000000001001011001101011010110101101110000000000010100000000000011011100100110001100000000101001110101100000000010011110010000000001010110111010010101111101111001000000000010000011101100000101001011011001000000000001001000100111100111001001001011000000000110111101100111100010101110010100000000011110001010011000001110101000010000000000100000100000101111010000000010010000000001011100110000000110110010010010110000000010101111000110011010111011110101000000000100110011011001000111110011111100000000001000001010010000011100101111100010000000000000000100011101111011110001110100000000111111101000011110001001101011010000000001000001000001100100101111000111110000000010111010111010100100001011111001000000000101110101010000010111111110110011000000001011101011111001111011000010011000000000010000010110100101010110001110110000000000111111101111000001000011100001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      support: {
+        size: 37,
+        bits: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011111110100001101000001111111000000001000001010011111011110100000100000000101110101100101001011010111010000000010111010111010001011001011101000000001011101001101000000010101110100000000100000101110000010010010000010000000011111110101010101010101111111000000000000000000110100111100000000000000000110011100010110011110001011110000000001001001100001110110001111111000000001001011001100001101001111000100000000001010000100101001100000110110000000001110011100101101101010000010000000001110010001101001000000101111100000000001000111101111111001000011010000000011111101101101010100011110011000000001100011100101100011011010001000000000110001010000011111100011110110000000000110011000000011010000000101000000000001110001101011011010010001100000000110010101011011011011111110010000000000000000100010010010100010001000000001111111001111111111110101110100000000100000101011010111111000100000000000010111010110011001111111111000000000001011101000100111010111000000100000000101110100110000101010000011110000000010000010110010111110101101011000000001111111010010110111011001001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    };
+
+    function drawQr(canvasId, key) {
+      const canvas = document.getElementById(canvasId);
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const data = QR_DATA[key || 'share'];
+      const n = data.size;
+      const w = canvas.width;
+      const cell = w / n;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, w);
+      ctx.fillStyle = '#000000';
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          if (data.bits[y * n + x] === '1') {
+            ctx.fillRect(Math.floor(x * cell), Math.floor(y * cell), Math.ceil(cell), Math.ceil(cell));
+          }
+        }
+      }
+    }
+
+    const ABOUT_QR_INFO = {
+      share: {
+        url: 'github.com/litvaerickson-spec/onyx-yandex-books/releases/latest',
+        caption: 'Нравится быстрый поиск книг, синхронизация и удобное чтение на E-Ink? Покажите этот QR-код друзьям с Onyx Boox или Bigme — по нему можно сразу скачать приложение. (Официально — только на GitHub и 4PDA).'
+      },
+      repo: {
+        url: 'github.com/litvaerickson-spec/onyx-yandex-books',
+        caption: 'Займёт 30 секунд, а поможет многим: напишите модель вашего устройства и впечатления от работы. Другие узнают, как приложение ведёт себя на их модели, а звезда (Star) очень мотивирует развивать проект дальше.'
+      },
+      support: {
+        url: 'pay.cloudtips.ru/p/e9104d63',
+        caption: 'Развиваю проект один в свободное время, и он всегда будет бесплатным. Если приложение сэкономило вам время и сделало чтение удобнее — можете угостить меня кофе. Разовый безопасный перевод без подписок и скрытых списаний (всё строго по желанию).'
+      }
+    };
+
+    function setAboutQr(mode) {
+      triggerEinkFlash();
+      ['share', 'repo', 'support'].forEach((m) => {
+        const btn = document.getElementById('about-qr-' + m);
+        btn.className = (m === mode ? 'eink-tab-active' : 'eink-tab-inactive') +
+          ' flex-1 py-1.5 px-2 text-xs text-left cursor-pointer leading-tight';
+      });
+      document.getElementById('about-qr-url').textContent = ABOUT_QR_INFO[mode].url;
+      document.getElementById('about-qr-caption').textContent = ABOUT_QR_INFO[mode].caption;
+      drawQr('qr-about', mode);
+    }
+
+    function openPdfPreview() {
+      alert('В приложении откроется встроенное руководство YandexBooksLite_UserGuide.pdf (752 КБ) через NeoReader или системный просмотрщик PDF под E-Ink экран.');
+    }
+
+    let currentScaleLarge = false;
+    let selectedCategory = 'Вылет / зависание';
+
+    function triggerEinkFlash() {
+      const screen = document.getElementById('eink-screen');
+      screen.classList.remove('eink-refreshing');
+      void screen.offsetWidth;
+      screen.classList.add('eink-refreshing');
+    }
+
+    function setScreen(name) {
+      triggerEinkFlash();
+      document.getElementById('overlay-menu').classList.toggle('hidden', name !== 'menu');
+      document.getElementById('overlay-about').classList.toggle('hidden', name !== 'about');
+      document.getElementById('overlay-report').classList.toggle('hidden', name !== 'report');
+      document.getElementById('overlay-crash').classList.toggle('hidden', name !== 'crash');
+
+      ['shelf', 'menu', 'about', 'report', 'crash'].forEach((id) => {
+        const btn = document.getElementById('nav-' + id);
+        if (!btn) return;
+        if (id === name) {
+          btn.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+        } else {
+          btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:opacity-80 cursor-pointer';
+        }
+      });
+    }
+
+    function openReportForm() {
+      document.getElementById('report-form-view').classList.remove('hidden');
+      document.getElementById('report-sent-view').classList.add('hidden');
+      updatePreview();
+      setScreen('report');
+    }
+
+    function selectCategory(label, btnEl) {
+      selectedCategory = label;
+      document.querySelectorAll('.cat-chip').forEach((el) => {
+        el.className = el.className.replace('eink-chip-active', 'eink-chip-inactive');
+      });
+      btnEl.className = btnEl.className.replace('eink-chip-inactive', 'eink-chip-active');
+      updatePreview();
+    }
+
+    function updatePreview() {
+      const comment = (document.getElementById('report-comment').value || '').trim();
+      document.getElementById('mail-subject').textContent =
+        '[YBooks Bug] ONYX Darwin 7 · Android 9 · v2.0.9 · ' + selectedCategory;
+      document.getElementById('mail-category').textContent = selectedCategory;
+      document.getElementById('mail-comment').textContent = comment || '(не указан)';
+    }
+
+    function submitReport() {
+      triggerEinkFlash();
+      document.getElementById('report-form-view').classList.add('hidden');
+      document.getElementById('report-sent-view').classList.remove('hidden');
+      updatePreview();
+    }
+
+    function sendCrashQuick() {
+      selectedCategory = 'Вылет / зависание';
+      document.getElementById('report-comment').value = '';
+      openReportForm();
+      submitReport();
+    }
+
+    function toggleScale() {
+      currentScaleLarge = !currentScaleLarge;
+      const btn = document.getElementById('btn-scale');
+      const label = document.getElementById('device-res-label');
+      const screen = document.getElementById('eink-screen');
+      if (currentScaleLarge) {
+        btn.textContent = 'Масштаб: 120% (10.3" Go)';
+        label.textContent = '1860 × 2480 · 120%';
+        screen.style.fontSize = '15px';
+      } else {
+        btn.textContent = 'Масштаб: 100% (6" Darwin)';
+        label.textContent = '758 × 1024';
+        screen.style.fontSize = '14px';
+      }
+      triggerEinkFlash();
+    }
+
+    setAboutQr('share');
+    updatePreview();
+    setScreen('about');
+  </script>
+</body>
+</html>
