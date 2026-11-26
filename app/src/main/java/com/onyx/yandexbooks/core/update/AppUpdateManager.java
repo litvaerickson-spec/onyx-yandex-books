@@ -99,6 +99,13 @@ public class AppUpdateManager {
         public String apkDownloadUrl;// Direct download URL
         public String apkFileName;   // e.g. "yandex-books-lite-v1.3.0.apk"
         public long apkSize;         // bytes
+        public boolean prerelease;   // true для тестовых сборок (pre-release / beta / alpha / rc)
+    }
+
+    public static boolean isPrereleaseTag(String tag) {
+        if (TextUtils.isEmpty(tag)) return false;
+        String lower = tag.trim().toLowerCase(java.util.Locale.US);
+        return lower.matches(".*-(alpha|beta|rc|pre|dev|preview)([0-9._-]*)?$");
     }
 
     public interface UpdateCheckCallback {
@@ -226,6 +233,7 @@ public class AppUpdateManager {
         if (TextUtils.isEmpty(release.body)) {
             release.body = json.optString("changelog", "");
         }
+        release.prerelease = json.optBoolean("prerelease", false) || isPrereleaseTag(release.tagName);
 
         // 1. Проверяем прямые поля (например, из version.json)
         String directApkUrl = json.optString("apkUrl", "");
@@ -259,21 +267,51 @@ public class AppUpdateManager {
     }
 
     /**
+     * Выбирает самую свежую версию из массива релизов GitHub API с учётом флага includePrereleases.
+     * Если includePrereleases == false, тестовые сборки (prerelease == true или тег -beta/-alpha/-rc) пропускаются.
+     */
+    public static ReleaseInfo selectLatestReleaseFromList(JSONArray array, boolean includePrereleases) {
+        if (array == null) return null;
+        ReleaseInfo foundRelease = null;
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject relObj = array.optJSONObject(i);
+            ReleaseInfo rel = parseReleaseFromJson(relObj);
+            if (rel == null) continue;
+            if (!includePrereleases && rel.prerelease) continue;
+            if (foundRelease == null || isVersionNewer(rel.tagName, foundRelease.tagName)) {
+                foundRelease = rel;
+            }
+        }
+        return foundRelease;
+    }
+
+    /**
+     * Мульти-стратегический запрос последней версии с GitHub с учётом настройки пользователя:
+     * получать ли тестовые версии (pre-release).
+     */
+    public void fetchLatestRelease(final Context context, final UpdateCheckCallback callback) {
+        boolean includePrereleases = context != null
+                && new com.onyx.yandexbooks.core.storage.AppSettings(context).isIncludePrereleasesEnabled();
+        fetchLatestRelease(context, includePrereleases, callback);
+    }
+
+    /**
      * Мульти-стратегический запрос последней версии с GitHub.
-     * 1) Сначала запрашивает список релизов (находит новейшие версии, включая предрелизы и бета).
+     * 1) Сначала запрашивает список релизов (для стабильного канала берёт только release, при opt-in — и pre-release).
      * 2) В случае сбоя или лимитов обращается к CDN version.json на raw.githubusercontent.com.
      * 3) В крайнем случае делает fallback на /releases/latest.
      */
-    public void fetchLatestRelease(final Context context, final UpdateCheckCallback callback) {
+    public void fetchLatestRelease(final Context context, final boolean includePrereleases, final UpdateCheckCallback callback) {
         checkExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 ReleaseInfo foundRelease = null;
                 String lastError = null;
+                boolean anyHttp200 = false;
                 OkHttpClient client = HttpClientFactory.getClient();
                 String currentVer = getCurrentVersionName(context);
 
-                // Стратегия 1: GitHub Releases List (находит свежайшие версии, включая пре-релизы и бета)
+                // Стратегия 1: GitHub Releases List
                 Response response1 = null;
                 try {
                     Request request = new Request.Builder()
@@ -285,17 +323,10 @@ public class AppUpdateManager {
 
                     response1 = client.newCall(request).execute();
                     if (response1.isSuccessful() && response1.body() != null) {
+                        anyHttp200 = true;
                         String jsonStr = response1.body().string();
                         JSONArray array = new JSONArray(jsonStr);
-                        for (int i = 0; i < array.length(); i++) {
-                            JSONObject relObj = array.optJSONObject(i);
-                            ReleaseInfo rel = parseReleaseFromJson(relObj);
-                            if (rel != null) {
-                                if (foundRelease == null || isVersionNewer(rel.tagName, foundRelease.tagName)) {
-                                    foundRelease = rel;
-                                }
-                            }
-                        }
+                        foundRelease = selectLatestReleaseFromList(array, includePrereleases);
                     } else {
                         lastError = "GitHub API: HTTP " + (response1 != null ? response1.code() : "null");
                     }
@@ -320,10 +351,14 @@ public class AppUpdateManager {
                                 .build();
                         response2 = client.newCall(request).execute();
                         if (response2.isSuccessful() && response2.body() != null) {
+                            anyHttp200 = true;
                             String jsonStr = response2.body().string();
                             JSONObject json = new JSONObject(jsonStr);
                             syncRemoteConfigFromVersionJson(context, json);
-                            foundRelease = parseReleaseFromJson(json);
+                            ReleaseInfo candidate = parseReleaseFromJson(json);
+                            if (candidate != null && (includePrereleases || !candidate.prerelease)) {
+                                foundRelease = candidate;
+                            }
                         }
                     } catch (Exception e) {
                         Log.w(TAG, "Raw version.json fallback failed", e);
@@ -347,9 +382,13 @@ public class AppUpdateManager {
                                 .build();
                         response3 = client.newCall(request).execute();
                         if (response3.isSuccessful() && response3.body() != null) {
+                            anyHttp200 = true;
                             String jsonStr = response3.body().string();
                             JSONObject json = new JSONObject(jsonStr);
-                            foundRelease = parseReleaseFromJson(json);
+                            ReleaseInfo candidate = parseReleaseFromJson(json);
+                            if (candidate != null && (includePrereleases || !candidate.prerelease)) {
+                                foundRelease = candidate;
+                            }
                         }
                     } catch (Exception e) {
                         Log.w(TAG, "Releases latest fallback failed", e);
@@ -361,6 +400,10 @@ public class AppUpdateManager {
                 }
 
                 if (foundRelease == null) {
+                    if (anyHttp200) {
+                        postResult(callback, false, null, "У вас последняя версия");
+                        return;
+                    }
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Update check failed: " + (lastError != null ? lastError : "offline"));
                     postResult(callback, false, null, "Не удалось проверить обновления: " + (lastError != null ? lastError : "нет связи"));
                     return;
@@ -631,7 +674,7 @@ public class AppUpdateManager {
 
         // Заголовок
         TextView titleView = new TextView(activity);
-        titleView.setText("Вышла новая версия: " + release.tagName);
+        titleView.setText((release.prerelease ? "Вышла тестовая версия: " : "Вышла новая версия: ") + release.tagName);
         titleView.setTextSize(15);
         titleView.setTypeface(null, Typeface.BOLD);
         titleView.setTextColor(Color.BLACK);
@@ -643,7 +686,8 @@ public class AppUpdateManager {
         String currentVer = getCurrentVersionName(activity);
         String sizeMb = String.format(java.util.Locale.US, "%.1f МБ", release.apkSize / (1024.0 * 1024.0));
         TextView infoView = new TextView(activity);
-        infoView.setText("Текущая: v" + currentVer + "  •  Новая: " + release.tagName + " (" + sizeMb + ")");
+        infoView.setText("Текущая: v" + currentVer + "  •  Новая: " + release.tagName + " (" + sizeMb + ")"
+                + (release.prerelease ? " [ТЕСТ]" : ""));
         infoView.setTextSize(12);
         infoView.setTypeface(null, Typeface.BOLD);
         infoView.setTextColor(Color.BLACK);

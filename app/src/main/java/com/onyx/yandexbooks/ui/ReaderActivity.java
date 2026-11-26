@@ -188,6 +188,14 @@ public class ReaderActivity extends Activity {
     private final ExecutorService prepaginationExecutor = Executors.newSingleThreadExecutor();
     private final AtomicLong paginationTaskId = new AtomicLong(0);
     private final AtomicLong prepaginationTaskId = new AtomicLong(0);
+
+    private void submitExecutorTask(ExecutorService executor, Runnable task) {
+        if (executor == null || task == null || executor.isShutdown() || isFinishing()) return;
+        if (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed()) return;
+        try {
+            executor.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+    }
     private String currentPrepagConfigSig = "";
     private volatile boolean isPaginating = false;
     private int lastPaginatedWidth = 0;
@@ -1747,7 +1755,8 @@ public class ReaderActivity extends Activity {
             dialog.getWindow().setWindowAnimations(0);
         }
 
-        float density = getResources().getDisplayMetrics().density;
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float density = dm.density;
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (14 * density);
@@ -1765,6 +1774,11 @@ public class ReaderActivity extends Activity {
         titleView.setTextColor(Color.BLACK);
         titleView.setPadding(0, 0, 0, (int) (8 * density));
         root.addView(titleView);
+
+        final com.onyx.yandexbooks.core.eink.EinkScrollView scroll = new com.onyx.yandexbooks.core.eink.EinkScrollView(this);
+        scroll.setVerticalScrollBarEnabled(true);
+        LinearLayout listContent = new LinearLayout(this);
+        listContent.setOrientation(LinearLayout.VERTICAL);
 
         String cur = typographyConfig.getTapZoneMode();
         final String[] modes = new String[]{
@@ -1790,11 +1804,14 @@ public class ReaderActivity extends Activity {
             btn.setTextColor(Color.BLACK);
             btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             btn.setBackgroundResource(selected ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (42 * density));
+            btn.setMinHeight((int) (42 * density));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.setMargins(0, (int) (4 * density), 0, (int) (4 * density));
             btn.setLayoutParams(lp);
             int pH = (int) (10 * density);
-            btn.setPadding(pH, 0, pH, 0);
+            int pV = (int) (6 * density);
+            btn.setPadding(pH, pV, pH, pV);
             btn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1805,8 +1822,12 @@ public class ReaderActivity extends Activity {
                     }
                 }
             });
-            root.addView(btn);
+            listContent.addView(btn);
         }
+
+        scroll.addView(listContent);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1849,11 +1870,37 @@ public class ReaderActivity extends Activity {
         root.addView(bottomRow);
 
         dialog.setContentView(root);
-        if (dialog.getWindow() != null) {
-            int maxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.90f);
-            dialog.getWindow().setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        final int maxW = (int) (dm.widthPixels * 0.90f);
+        final int maxH = (int) (dm.heightPixels * 0.90f);
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxH * 2, View.MeasureSpec.AT_MOST)
+        );
+        final boolean needScroll = root.getMeasuredHeight() > maxH;
+        if (needScroll) {
+            scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
         }
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        scroll.pageScrollEink(down);
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
         dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
         EpdController.requestFullRefresh(ReaderActivity.this, root);
     }
 
@@ -1879,7 +1926,8 @@ public class ReaderActivity extends Activity {
         final String[] zones = appSettings.getCustomTapZones();
         final Button[] cellButtons = new Button[9];
 
-        float density = getResources().getDisplayMetrics().density;
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float density = dm.density;
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (14 * density);
@@ -1903,6 +1951,11 @@ public class ReaderActivity extends Activity {
         subView.setTextColor(Color.DKGRAY);
         subView.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
         root.addView(subView);
+
+        final com.onyx.yandexbooks.core.eink.EinkScrollView scroll = new com.onyx.yandexbooks.core.eink.EinkScrollView(this);
+        scroll.setVerticalScrollBarEnabled(true);
+        LinearLayout gridContent = new LinearLayout(this);
+        gridContent.setOrientation(LinearLayout.VERTICAL);
 
         for (int r = 0; r < 3; r++) {
             LinearLayout rowLayout = new LinearLayout(this);
@@ -1933,7 +1986,7 @@ public class ReaderActivity extends Activity {
                 });
                 rowLayout.addView(cellBtn);
             }
-            root.addView(rowLayout);
+            gridContent.addView(rowLayout);
         }
 
         LinearLayout presetRow = new LinearLayout(this);
@@ -1987,7 +2040,11 @@ public class ReaderActivity extends Activity {
             }
         });
         presetRow.addView(btnPresetLeft);
-        root.addView(presetRow);
+        gridContent.addView(presetRow);
+
+        scroll.addView(gridContent);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2030,11 +2087,37 @@ public class ReaderActivity extends Activity {
         root.addView(actionRow);
 
         dialog.setContentView(root);
-        if (dialog.getWindow() != null) {
-            int maxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.90f);
-            dialog.getWindow().setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        final int maxW = (int) (dm.widthPixels * 0.90f);
+        final int maxH = (int) (dm.heightPixels * 0.90f);
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxH * 2, View.MeasureSpec.AT_MOST)
+        );
+        final boolean needScroll = root.getMeasuredHeight() > maxH;
+        if (needScroll) {
+            scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
         }
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        scroll.pageScrollEink(down);
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
         dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
         EpdController.requestFullRefresh(ReaderActivity.this, root);
     }
 
@@ -3265,7 +3348,7 @@ public class ReaderActivity extends Activity {
                 apiClient.getReadingProgress(bookUuid, new YandexBooksApiClient.ApiCallback<ReadingProgress>() {
                     @Override
                     public void onSuccess(final ReadingProgress cloud) {
-                        paginationExecutor.execute(new Runnable() {
+                        submitExecutorTask(paginationExecutor, new Runnable() {
                             @Override
                             public void run() {
                                 final int[] resolved = (cloud != null && cloud.getCfi() != null && !cloud.getCfi().isEmpty())
@@ -3623,7 +3706,7 @@ public class ReaderActivity extends Activity {
         final Paint basePaint = readerCanvas.buildPaintForConfig(cfgCopy);
         final String bookId = bookUuid;
 
-        prepaginationExecutor.execute(new Runnable() {
+        submitExecutorTask(prepaginationExecutor, new Runnable() {
             @Override
             public void run() {
                 int oldPriority = Thread.currentThread().getPriority();
@@ -3824,7 +3907,7 @@ public class ReaderActivity extends Activity {
         final String fallbackTitle = (rawLabel != null && !rawLabel.trim().isEmpty())
                 ? "Ссылка: " + rawLabel.trim()
                 : "Внутренняя ссылка";
-        prepaginationExecutor.execute(new Runnable() {
+        submitExecutorTask(prepaginationExecutor, new Runnable() {
             @Override
             public void run() {
                 String[] preview = null;
@@ -4001,7 +4084,7 @@ public class ReaderActivity extends Activity {
             }
             resolveInitialPositionAndOpen();
             // Загружаем дерево оглавления и прогреваем размеры изображений в фоне (название главы уже доступно)
-            prepaginationExecutor.execute(new Runnable() {
+            submitExecutorTask(prepaginationExecutor, new Runnable() {
                 @Override
                 public void run() {
                     try {
@@ -4024,7 +4107,7 @@ public class ReaderActivity extends Activity {
                         readerCanvas.setEpubFontPaths(cacheManager.loadBookEpubFonts(bookUuid));
                         readerCanvas.setTypographyConfig(typographyConfig);
                     }
-                    prepaginationExecutor.execute(new Runnable() {
+                    submitExecutorTask(prepaginationExecutor, new Runnable() {
                         @Override
                         public void run() {
                             try {
@@ -4123,7 +4206,7 @@ public class ReaderActivity extends Activity {
             }
             return;
         }
-        paginationExecutor.execute(new Runnable() {
+        submitExecutorTask(paginationExecutor, new Runnable() {
             @Override
             public void run() {
                 if (cloudProgress.getCfi() != null && !cloudProgress.getCfi().isEmpty()) {
@@ -5160,7 +5243,7 @@ public class ReaderActivity extends Activity {
 
     private void loadBookFootnotesAsync() {
         if (bookUuid == null || bookUuid.isEmpty() || cacheManager == null) return;
-        prepaginationExecutor.execute(new Runnable() {
+        submitExecutorTask(prepaginationExecutor, new Runnable() {
             @Override
             public void run() {
                 final Map<String, String> notes = cacheManager.ensureFootnotesExtractedSync(bookUuid);
@@ -5330,7 +5413,7 @@ public class ReaderActivity extends Activity {
 
         final long taskId = paginationTaskId.incrementAndGet();
 
-        paginationExecutor.execute(new Runnable() {
+        submitExecutorTask(paginationExecutor, new Runnable() {
             @Override
             public void run() {
                 try {
@@ -5602,7 +5685,7 @@ public class ReaderActivity extends Activity {
                     final String chTitle = ch.getTitle();
                     final int opfSpine = ch.getOriginalOpfSpineIndex();
                     final String opfItemId = ch.getOpfItemId();
-                    paginationExecutor.execute(new Runnable() {
+                    submitExecutorTask(paginationExecutor, new Runnable() {
                         @Override
                         public void run() {
                             try {
@@ -5694,7 +5777,7 @@ public class ReaderActivity extends Activity {
 
         final long taskId = paginationTaskId.incrementAndGet();
 
-        paginationExecutor.execute(new Runnable() {
+        submitExecutorTask(paginationExecutor, new Runnable() {
             @Override
             public void run() {
                 final List<TextPaginator.Page> pages = paginator.paginate(

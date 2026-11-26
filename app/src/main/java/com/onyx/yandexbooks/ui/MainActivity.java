@@ -1023,6 +1023,48 @@ public class MainActivity extends Activity {
         }, density);
         content.addView(btnGlobalScale);
 
+        // 5. Канал обновлений приложения (тестовые pre-release версии)
+        addAppearanceSectionLabel(content, "5. Обновления приложения (тестовые версии):", density);
+        final android.widget.CheckBox cbPrerelease = new android.widget.CheckBox(this);
+        boolean includePre = appSettings.isIncludePrereleasesEnabled();
+        cbPrerelease.setText("Получать тестовые версии (pre-release)");
+        cbPrerelease.setTextSize(12);
+        cbPrerelease.setTypeface(null, Typeface.BOLD);
+        cbPrerelease.setTextColor(Color.BLACK);
+        cbPrerelease.setChecked(includePre);
+        cbPrerelease.setBackgroundResource(includePre ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+        int cbPadH = (int) (10 * density);
+        int cbPadV = (int) (8 * density);
+        cbPrerelease.setPadding(cbPadH, cbPadV, cbPadH, cbPadV);
+        cbPrerelease.setMinHeight((int) (40 * density));
+        LinearLayout.LayoutParams lpCb = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpCb.setMargins(0, 0, 0, (int) (4 * density));
+        cbPrerelease.setLayoutParams(lpCb);
+        cbPrerelease.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                appSettings.setIncludePrereleasesEnabled(isChecked);
+                cbPrerelease.setBackgroundResource(isChecked ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+                sUpdateCheckedSuccessfully = false;
+                sUpdateNotifiedThisSession = false;
+                if (btnCheckUpdate != null) {
+                    btnCheckUpdate.setVisibility(View.GONE);
+                }
+                if (isChecked) {
+                    checkAppUpdate(false);
+                }
+            }
+        });
+        content.addView(cbPrerelease);
+
+        TextView preHintView = new TextView(this);
+        preHintView.setText("По умолчанию выключено: приходят только стабильные релизы (release).");
+        preHintView.setTextSize(11);
+        preHintView.setTextColor(Color.DKGRAY);
+        preHintView.setPadding(0, 0, 0, (int) (6 * density));
+        content.addView(preHintView);
+
         Button btnResetVisual = createMenuButton("Сбросить визуал по умолчанию (Darwin)", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1064,7 +1106,21 @@ public class MainActivity extends Activity {
 
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         final int targetW = (int) (dm.widthPixels * 0.92);
-        final int targetH = Math.min((int) (dm.heightPixels * 0.86), (int) (490 * density));
+        final int targetH = Math.min((int) (dm.heightPixels * 0.88), (int) (540 * density));
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        scroll.pageScrollEink(down);
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
         dialog.setOnShowListener(new DialogInterface.OnShowListener() {
             @Override
             public void onShow(DialogInterface d) {
@@ -1270,8 +1326,15 @@ public class MainActivity extends Activity {
         dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
             @Override
             public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
-                return (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP);
+                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        scaleScroll.pageScrollEink(down);
+                    }
+                    return true;
+                }
+                return false;
             }
         });
 
@@ -1833,7 +1896,13 @@ public class MainActivity extends Activity {
                             EinkNotice.show(MainActivity.this, "Обновление ПО", "Не удалось проверить обновления.\n" + message);
                         } else {
                             String cur = AppUpdateManager.getInstance().getCurrentVersionName(MainActivity.this);
-                            EinkNotice.show(MainActivity.this, "Обновление ПО", "У вас установлена последняя версия (v" + cur + ").\nОбновлений на GitHub не требуется.");
+                            String channelDesc = appSettings.isIncludePrereleasesEnabled()
+                                    ? "тестовые и стабильные (pre-release + release)"
+                                    : "только стабильные (release)";
+                            EinkNotice.show(MainActivity.this, "Обновление ПО",
+                                    "У вас установлена последняя версия (v" + cur + ").\n"
+                                    + "Канал обновлений: " + channelDesc + ".\n"
+                                    + "Включить тестовые версии можно в меню «Внешний вид и интерфейс ПО».");
                         }
                     }
                 }

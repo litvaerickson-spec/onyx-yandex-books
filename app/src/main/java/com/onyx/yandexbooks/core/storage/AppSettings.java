@@ -214,6 +214,7 @@ public class AppSettings {
     public static final int DEFAULT_EPD_REFRESH_INTERVAL = 8;
     public static final int[] EPD_REFRESH_PRESETS = new int[] { 1, 3, 5, 8, 12, 20, 0 };
     public static final String KEY_BIONIC_READING = "bionic_reading_enabled";
+    public static final String KEY_INCLUDE_PRERELEASES = "include_prerelease_updates";
 
     public int getFontSizeSp() { return prefs.getInt(KEY_FONT_SIZE, 18); }
     public void setFontSizeSp(int size) { prefs.edit().putInt(KEY_FONT_SIZE, size).apply(); }
@@ -362,5 +363,13 @@ public class AppSettings {
 
     public void setSupportUrl(String url) {
         prefs.edit().putString(REMOTE_CACHE_SUPPORT_URL, url != null ? url.trim() : "").apply();
+    }
+
+    public boolean isIncludePrereleasesEnabled() {
+        return prefs.getBoolean(KEY_INCLUDE_PRERELEASES, false);
+    }
+
+    public void setIncludePrereleasesEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_INCLUDE_PRERELEASES, enabled).apply();
     }
 }

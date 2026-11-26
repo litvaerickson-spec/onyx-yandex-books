@@ -1943,6 +1943,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             meta.put("card_density_mode", settings.getCardDensityMode());
             meta.put("reader_footer_offset_dp", settings.getReaderFooterOffsetDp());
             meta.put("epd_full_refresh_interval", settings.getEpdFullRefreshInterval());
+            meta.put("include_prerelease_updates", settings.isIncludePrereleasesEnabled());
             meta.put("books_count", summary.booksCount);
             meta.put("quotes_count", summary.quotesCount);
             meta.put("backup_timestamp", System.currentTimeMillis());
@@ -2080,6 +2081,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if (meta.has("card_density_mode")) settings.setCardDensityMode(meta.optString("card_density_mode", AppSettings.CARD_DENSITY_NORMAL));
                     if (meta.has("reader_footer_offset_dp")) settings.setReaderFooterOffsetDp(meta.optInt("reader_footer_offset_dp", AppSettings.DEFAULT_FOOTER_OFFSET_DP));
                     if (meta.has("epd_full_refresh_interval")) settings.setEpdFullRefreshInterval(meta.optInt("epd_full_refresh_interval", AppSettings.DEFAULT_EPD_REFRESH_INTERVAL));
+                    if (meta.has("include_prerelease_updates")) settings.setIncludePrereleasesEnabled(meta.optBoolean("include_prerelease_updates", false));
                     restoredAny = true;
                 }
             }
