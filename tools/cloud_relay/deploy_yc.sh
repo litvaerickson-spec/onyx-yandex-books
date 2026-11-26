@@ -268,11 +268,14 @@ prompt_app_password_with_check() {
         printf '  2. Нажмите «Создать пароль приложения» -> выберите пункт «Почта».\n'
         printf '  3. Задайте любое название (например: YBooks Relay) и нажмите «Создать».\n'
         printf '  4. Скопируйте выданный код (обычно 16 латинских букв).\n'
+        printf '  5. Откройте почту https://mail.yandex.ru/#setup/client под ящиком %s,\n' "$SMTP_USER"
+        printf '     перейдите в Настройки -> Все настройки -> Почтовые программы\n'
+        printf '     и включите «С сервера imap.yandex.ru по протоколу IMAP» и «Пароли приложений и OAuth-токены».\n'
         printf '\nПри вводе пароль на экране не отображается — просто вставьте его и нажмите Enter.\n'
         printf 'Вставьте пароль приложения для %s: ' "$SMTP_USER"
         read -r -s SMTP_APP_PASSWORD
         printf '\n'
-        SMTP_APP_PASSWORD="$(trim_ws "$SMTP_APP_PASSWORD")"
+        SMTP_APP_PASSWORD="$(printf '%s' "$SMTP_APP_PASSWORD" | tr -d '[:space:]')"
 
         if [[ ${#SMTP_APP_PASSWORD} -lt 8 ]]; then
             printf '[Подсказка] Пароль слишком короткий (%s симв.). Попробуйте вставить еще раз.\n' "${#SMTP_APP_PASSWORD}"
@@ -286,25 +289,32 @@ prompt_app_password_with_check() {
 
         printf '    Проверяю вход на smtp.yandex.ru:465...\n'
         local rc=0
-        set +e
-        test_smtp_login "$SMTP_USER" "$SMTP_APP_PASSWORD" 2>"$TMP_DIR/smtp_err.txt"
-        rc=$?
-        set -e
+        if test_smtp_login "$SMTP_USER" "$SMTP_APP_PASSWORD" 2>"$TMP_DIR/smtp_err.txt"; then
+            rc=0
+        else
+            rc=$?
+        fi
 
         if [[ "$rc" -eq 0 ]]; then
             log_info "Отлично: Яндекс Почта приняла логин и пароль приложения!"
             break
         elif [[ "$rc" -eq 2 ]]; then
             printf '[Ошибка] Яндекс Почта отклонила логин или пароль.\n'
-            printf 'Частая причина: введен обычный пароль от Яндекса вместо пароля ПРИЛОЖЕНИЯ («Почта»)\n'
-            printf 'или пароль создан не для ящика %s.\n' "$SMTP_USER"
+            if [[ -s "$TMP_DIR/smtp_err.txt" ]]; then
+                printf '    Ответ сервера: %s\n' "$(head -n 1 "$TMP_DIR/smtp_err.txt")"
+            fi
+            printf 'Проверьте 3 частые причины:\n'
+            printf '  1) В https://mail.yandex.ru/#setup/client (Настройки -> Почтовые программы) для %s\n' "$SMTP_USER"
+            printf '     НЕ включена галочка «С сервера imap.yandex.ru по протоколу IMAP» и «Пароли приложений».\n'
+            printf '  2) На https://id.yandex.ru/security/app-passwords пароль создан под ДРУГИМ аккаунтом Яндекса.\n'
+            printf '  3) Введен обычный пароль от аккаунта вместо пароля приложения для «Почты».\n'
             read -r -p "Хотите поменять и почту-отправитель тоже? [y/N]: " change_email
             if [[ "${change_email:-N}" =~ ^[YyДд]$ ]]; then
                 prompt_sender_email
                 prompt_target_email
             fi
         else
-            printf '[Предупреждение] Не удалось соединиться с smtp.yandex.ru:465 с этого ПК.\n'
+            printf '[Предупреждение] Не удалось соединиться с smtp.yandex.ru:465 с этого ПК (%s).\n' "$(head -n 1 "$TMP_DIR/smtp_err.txt" 2>/dev/null || true)"
             read -r -p "Продолжить деплой в облако без локальной проверки SMTP? [Y/n]: " cont
             if [[ "${cont:-Y}" =~ ^[NnНн]$ ]]; then
                 continue
