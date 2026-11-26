@@ -631,10 +631,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     effectiveParagraph = bestLocalPar;
                     if (!localFullySynced || cloudTimestamp <= 0L) {
                         effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
-                    } else if (!localReadAfterReset && !cloudDoneBlockedByReset) {
-                        effectiveTimestamp = cloudTimestamp;
+                    } else if (!localReadAfterReset && !cloudDoneBlockedByReset
+                            && Math.abs(book.getPercent() - bestLocalPercent) <= 3.5) {
+                        effectiveTimestamp = Math.max(bestLocalTs, cloudTimestamp);
                     } else {
-                        effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
+                        effectiveTimestamp = Math.max(bestLocalTs, bestProgressTs);
                     }
 
                     // Ставим книгу в sync_queue ТОЛЬКО если есть несинхронизированные локальные изменения
@@ -751,10 +752,24 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (effectiveDocUuid != null && !effectiveDocUuid.isEmpty()) {
                 cv.put("document_uuid", effectiveDocUuid);
             }
-            if (book.getCfi() != null && !book.getCfi().isEmpty()) {
-                cv.put("cfi", book.getCfi());
-            } else if (!serverIsNewerAndFurther && bestLocalCfi != null && !bestLocalCfi.isEmpty()) {
-                cv.put("cfi", bestLocalCfi);
+            String effectiveCfi = "";
+            if (serverIsNewerAndFurther) {
+                if (book.getCfi() != null && !book.getCfi().isEmpty()) {
+                    effectiveCfi = book.getCfi();
+                } else if (bestLocalCfi != null && !bestLocalCfi.isEmpty() && effectiveChapter == bestLocalCh) {
+                    effectiveCfi = bestLocalCfi;
+                }
+            } else {
+                // Локальный прогресс приоритетнее: категорически не затираем books.cfi облачным "/6/2" (1-я страница)!
+                if (bestLocalCfi != null && !bestLocalCfi.isEmpty()) {
+                    effectiveCfi = bestLocalCfi;
+                } else if (book.getCfi() != null && !book.getCfi().isEmpty()
+                        && !wasJustResetLocally && (book.getPercent() > 0.05 || effectivePercent <= 0.05)) {
+                    effectiveCfi = book.getCfi();
+                }
+            }
+            if (!effectiveCfi.isEmpty()) {
+                cv.put("cfi", effectiveCfi);
             }
             String effectiveFileUrl = book.getFileUrl();
             if ((effectiveFileUrl == null || effectiveFileUrl.isEmpty()) && localFileUrl != null && !localFileUrl.isEmpty()) {
@@ -801,6 +816,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 book.setPercent(effectivePercent);
                 book.setCurrentChapterIndex(effectiveChapter);
                 book.setCurrentParagraphIndex(effectiveParagraph);
+                book.setCfi(effectiveCfi);
+                book.setLastReadTimestamp(effectiveTimestamp);
                 syncInitialCloudProgress(db, book, serverIsNewerAndFurther);
             }
         } catch (Exception ignored) {}

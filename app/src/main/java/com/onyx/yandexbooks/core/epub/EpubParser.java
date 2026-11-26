@@ -1972,12 +1972,25 @@ public class EpubParser {
                 || (tagName.length() == 2 && tagName.charAt(0) == 'h' && tagName.charAt(1) >= '1' && tagName.charAt(1) <= '6');
     }
 
+    public static String normalizeForCfiMatch(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String plain = EpubFormatting.stripFormattingTokens(text);
+        return plain.replace('\u00A0', ' ')
+                .replace("\u00AD", "")
+                .replace("\u200B", "")
+                .replace("\uFEFF", "")
+                .replace('«', '"').replace('»', '"').replace('“', '"').replace('”', '"').replace('„', '"')
+                .replace('’', '\'').replace('‘', '\'')
+                .replace('—', '-').replace('–', '-')
+                .replaceAll("\\[IMG:[^\\]]+\\]", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
     private static String normalizeSnippetText(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         String cleaned = cleanHtmlText(raw, "");
-        return cleaned.replaceAll("\\[IMG:[^\\]]+\\]", " ")
-                .replaceAll("\\s+", " ")
-                .trim();
+        return normalizeForCfiMatch(cleaned);
     }
 
     private static int findBodyInnerStart(String html) {
@@ -2119,11 +2132,25 @@ public class EpubParser {
             if (html == null || html.isEmpty()) return null;
 
             int charOff = 0;
-            String elemPath = elemPart;
-            int colonIdx = elemPart.indexOf(':');
+            String normalizedElem = elemPart.trim();
+            if (normalizedElem.endsWith(")")) {
+                normalizedElem = normalizedElem.substring(0, normalizedElem.length() - 1).trim();
+            }
+            // Поддержка range-CFI формата Bookmate v5: "/6/14!,/4/6/1:0,/4/6/1:100" или "/6/14!/,/4/6/1:0,/4/6/1:100"
+            if (normalizedElem.startsWith("/,")) {
+                normalizedElem = normalizedElem.substring(2);
+            } else if (normalizedElem.startsWith(",")) {
+                normalizedElem = normalizedElem.substring(1);
+            }
+            int rangeComma = normalizedElem.indexOf(',');
+            if (rangeComma > 0) {
+                normalizedElem = normalizedElem.substring(0, rangeComma);
+            }
+            String elemPath = normalizedElem;
+            int colonIdx = normalizedElem.indexOf(':');
             if (colonIdx >= 0) {
-                elemPath = elemPart.substring(0, colonIdx);
-                String offDigits = elemPart.substring(colonIdx + 1).replaceAll("[^0-9]", "");
+                elemPath = normalizedElem.substring(0, colonIdx);
+                String offDigits = normalizedElem.substring(colonIdx + 1).replaceAll("[^0-9]", "");
                 if (!offDigits.isEmpty()) {
                     try { charOff = Integer.parseInt(offDigits); } catch (Exception ignored) {}
                 }
@@ -2474,10 +2501,10 @@ public class EpubParser {
             return -1;
         }
         String probe = !domLoc.blockSnippet.isEmpty() ? domLoc.blockSnippet : domLoc.inlineSnippet;
-        String probeNorm = probe.replaceAll("\\s+", " ").trim();
+        String probeNorm = normalizeForCfiMatch(probe);
         if (probeNorm.length() < 4) return -1;
         String probeHead = probeNorm.length() > 42 ? probeNorm.substring(0, 42).trim() : probeNorm;
-        String inlineNorm = domLoc.inlineSnippet != null ? domLoc.inlineSnippet.replaceAll("\\s+", " ").trim() : "";
+        String inlineNorm = domLoc.inlineSnippet != null ? normalizeForCfiMatch(domLoc.inlineSnippet) : "";
         String inlineHead = inlineNorm.length() > 32 ? inlineNorm.substring(0, 32).trim() : inlineNorm;
 
         int pos = 0;
@@ -2486,7 +2513,7 @@ public class EpubParser {
             int nl = rawText.indexOf('\n', pos);
             int lineEnd = (nl >= 0) ? nl : len;
             String rawLine = rawText.substring(pos, lineEnd);
-            String plainLine = EpubFormatting.stripFormattingTokens(rawLine).replaceAll("\\s+", " ").trim();
+            String plainLine = normalizeForCfiMatch(rawLine);
             if (!plainLine.isEmpty()) {
                 boolean matchedBlock = plainLine.startsWith(probeHead)
                         || probeHead.startsWith(plainLine) && plainLine.length() >= 12

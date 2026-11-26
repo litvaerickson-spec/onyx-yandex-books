@@ -527,7 +527,7 @@ public class YandexBooksApiClient {
             return String.format(Locale.US, "epubcfi(/6/%d[%s]!/4/%d/1:%d)",
                     spineCfiIndex, opfItemId, pCfiIndex, safeChar);
         }
-        return String.format(Locale.US, "epubcfi(/6/%d!/4/%d:%d)",
+        return String.format(Locale.US, "epubcfi(/6/%d!/4/%d/1:%d)",
                 spineCfiIndex, pCfiIndex, safeChar);
     }
 
@@ -577,8 +577,10 @@ public class YandexBooksApiClient {
     }
 
     /**
-     * Снимает обёртку epubcfi(...) для нативного GraphQL ProgressUpdated и REST Bookmate v5:
-     * живой сервер Яндекс Книг принимает именно путь вида "/6/8!/4/2/1:0" без "epubcfi(...)".
+     * Нормализует CFI для нативного GraphQL ProgressUpdated и REST Bookmate v5:
+     * живой сервер Яндекс Книг принимает чистый путь вида "/6/8!/4/2/1:0" без обёртки "epubcfi(...)",
+     * без ID-утверждений в квадратных скобках "[opfItemId]" (с ними ProgressUpdated молча игнорирует позицию!)
+     * и без range-суффикса "!,start,end".
      */
     public static String stripEpubCfiWrapper(String cfi) {
         if (cfi == null) return "";
@@ -586,14 +588,43 @@ public class YandexBooksApiClient {
         if (s.startsWith("epubcfi(") && s.endsWith(")") && s.length() > 9) {
             s = s.substring(8, s.length() - 1).trim();
         }
-        // Если пришёл Bookmate range-CFI "/6/8!,/4/2/1:0,/4/2/1:1", берём стартовую позицию "/6/8!/4/2/1:0"
-        int bangComma = s.indexOf("!,");
-        if (bangComma > 0) {
-            String prefix = s.substring(0, bangComma + 1);
-            String tail = s.substring(bangComma + 2);
+        // Если пришёл Bookmate range-CFI "/6/8!,/4/2/1:0,/4/2/1:1" или "/6/8!/,/4/2/1:0,/4/2/1:1",
+        // берём стартовую позицию "/6/8!/4/2/1:0"
+        int bangIdx = s.indexOf('!');
+        if (bangIdx > 0 && bangIdx + 1 < s.length()) {
+            String prefix = s.substring(0, bangIdx + 1);
+            String tail = s.substring(bangIdx + 1);
+            if (tail.startsWith("/,")) {
+                tail = tail.substring(2);
+            } else if (tail.startsWith(",")) {
+                tail = tail.substring(1);
+            }
             int nextComma = tail.indexOf(',');
-            String firstSeg = (nextComma > 0) ? tail.substring(0, nextComma) : tail;
-            return prefix + firstSeg;
+            if (nextComma > 0) {
+                tail = tail.substring(0, nextComma);
+            }
+            s = prefix + tail;
+        }
+        // КРИТИЧНО: живой сервер Bookmate/Яндекс Книг в ProgressUpdated молча отбрасывает CFI с [id]
+        // (возвращает HTTP 200 {"data":{"progressUpdated":null}}, но оставляет позицию на 1-й странице /6/2!).
+        // Удаляем все утверждения в квадратных скобках [opfItemId] / [domId].
+        if (s.indexOf('[') >= 0) {
+            s = s.replaceAll("\\[[^\\]]*\\]", "");
+        }
+        // Восстанавливаем пропущенный текстовый узел /1 перед :offset (например /4/10:0 -> /4/10/1:0)
+        int colonIdx = s.lastIndexOf(':');
+        if (colonIdx > 0) {
+            String beforeColon = s.substring(0, colonIdx);
+            int lastSlash = beforeColon.lastIndexOf('/');
+            if (lastSlash >= 0 && lastSlash + 1 < beforeColon.length()) {
+                String lastStepStr = beforeColon.substring(lastSlash + 1);
+                try {
+                    int lastStep = Integer.parseInt(lastStepStr);
+                    if (lastStep >= 2 && (lastStep % 2 == 0)) {
+                        s = beforeColon + "/1" + s.substring(colonIdx);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
         }
         return s;
     }
@@ -875,6 +906,29 @@ public class YandexBooksApiClient {
                 String docStr = obj.optString("document_uuid", obj.optString("documentUuid", ""));
                 if (docStr != null && !docStr.trim().isEmpty() && !"null".equalsIgnoreCase(docStr.trim())) {
                     result.documentUuid = docStr.trim();
+                }
+            }
+            // В Bookmate v5 карточка часто содержит поле fragment вида "d=<documentUuid>&i=<fragId>:<percent>"
+            if (obj.has("fragment") && !obj.isNull("fragment")) {
+                String frag = obj.optString("fragment", "").trim();
+                if (!frag.isEmpty() && !"null".equalsIgnoreCase(frag)) {
+                    if (result.documentUuid.isEmpty()) {
+                        Matcher dm = Pattern.compile("(?:^|&)d=([A-Za-z0-9_-]+)").matcher(frag);
+                        if (dm.find()) {
+                            result.documentUuid = dm.group(1);
+                        }
+                    }
+                    if (result.percent <= 0.0 && !isPlannedOnly) {
+                        int colon = frag.lastIndexOf(':');
+                        if (colon > 0 && colon + 1 < frag.length()) {
+                            try {
+                                double fp = Double.parseDouble(frag.substring(colon + 1).trim());
+                                if (!Double.isNaN(fp) && fp > 0.0 && fp <= 100.0) {
+                                    result.percent = fp;
+                                }
+                            } catch (NumberFormatException ignored) {}
+                        }
+                    }
                 }
             }
         }
@@ -2355,8 +2409,9 @@ public class YandexBooksApiClient {
         posObj.put("last_read_at", isoDate);
 
         if (progress.getCfi() != null && !progress.getCfi().isEmpty()) {
-            cardObj.put("cfi", progress.getCfi());
-            posObj.put("cfi", progress.getCfi());
+            String cleanCardCfi = stripEpubCfiWrapper(progress.getCfi());
+            cardObj.put("cfi", cleanCardCfi);
+            posObj.put("cfi", cleanCardCfi);
         }
         if (progress.getDocumentUuid() != null && !progress.getDocumentUuid().isEmpty()) {
             cardObj.put("document_uuid", progress.getDocumentUuid());
@@ -2384,15 +2439,16 @@ public class YandexBooksApiClient {
     private static JSONObject buildLcPutPayload(String apiState, double percent, String unwrappedCfi, long timestampMs) throws Exception {
         JSONObject lc = new JSONObject();
         lc.put("state", apiState);
-        int intProgress = (int) Math.round(Math.max(0.0, Math.min(100.0, percent)));
         if (isPlannedShelfState(apiState)) {
-            intProgress = 0;
+            lc.put("progress", 0);
         } else if ("finished".equalsIgnoreCase(apiState)) {
-            intProgress = 100;
+            lc.put("progress", 100);
+        } else if (percent >= 0.0) {
+            int intProgress = (int) Math.round(Math.max(0.0, Math.min(100.0, percent)));
+            lc.put("progress", intProgress);
         }
-        lc.put("progress", intProgress);
         if (unwrappedCfi != null && !unwrappedCfi.isEmpty()) {
-            lc.put("cfi", unwrappedCfi);
+            lc.put("cfi", stripEpubCfiWrapper(unwrappedCfi));
         }
         long tsSec = (timestampMs > 0L ? timestampMs : System.currentTimeMillis()) / 1000L;
         lc.put("accessed_at", tsSec);
@@ -2436,6 +2492,12 @@ public class YandexBooksApiClient {
                 if (card.has("percent") && !card.isNull("percent")) {
                     double p = card.optDouble("percent", -1.0);
                     if (!Double.isNaN(p) && p >= 98.0) {
+                        return false;
+                    }
+                }
+                if (card.has("progress") && !card.isNull("progress")) {
+                    double pr = card.optDouble("progress", -1.0);
+                    if (!Double.isNaN(pr) && (pr >= 98.0 || (pr >= 0.98 && pr <= 1.0))) {
                         return false;
                     }
                 }
@@ -2609,7 +2671,12 @@ public class YandexBooksApiClient {
                     String startCfi = normalizeOutgoingCfi(progress.getCfi(), progress.getChapterIndex(), progress.getParagraphIndex());
                     progress.setCfi(startCfi);
                     String endCfi;
-                    if (startCfi.startsWith("epubcfi(")) {
+                    if ("pending".equals(targetState) && progress.getPercent() <= 0.05) {
+                        // При сбросе книги фиксируем канонический диапазон первой страницы ("/6/2!/4/2/1:0" .. "/6/2!/4/2/1:1")
+                        startCfi = "epubcfi(/6/2!/4/2/1:0)";
+                        endCfi = "epubcfi(/6/2!/4/2/1:1)";
+                        progress.setCfi(startCfi);
+                    } else if (startCfi.startsWith("epubcfi(")) {
                         CfiPosition parsedStart = parseCfiPosition(startCfi);
                         int cIdx = (parsedStart != null && parsedStart.chapterIndex >= 0) ? parsedStart.chapterIndex : progress.getChapterIndex();
                         String itemId = (parsedStart != null) ? parsedStart.opfItemId : "";
@@ -2620,23 +2687,17 @@ public class YandexBooksApiClient {
                         endCfi = generateCfiEnd(progress.getChapterIndex(), progress.getParagraphIndex());
                     }
 
+                    final String cleanStartCfi = stripEpubCfiWrapper(startCfi);
                     final JSONObject cardObj = buildReadingProgressCardJson(progress, targetState);
                     boolean anySuccess = initCardStateConfirmed;
                     boolean stateConfirmed = initCardStateConfirmed;
                     boolean explicitRejectByServer = false;
 
-                    boolean gqlConfirmed = executeProgressUpdatedSync(
-                            bookUuid, docUuid, startCfi, endCfi,
-                            progress.getTimestamp(), progress.getTimespentMs(), progress.getSessionId()
-                    );
-                    if (gqlConfirmed) {
-                        anySuccess = true;
-                    }
-
-                    // 2. Обновление конкретной карточки по ее настоящему UUID (PUT и PATCH /profile/library_cards/{cardUuid} в обёртке {"lc": ...})
+                    // 1. Сначала обновляем статус и accessed_at конкретной карточки библиотеки (PUT /profile/library_cards/{cardUuid}),
+                    // чтобы к моменту GraphQL ProgressUpdated карточка уже была в актуальном состоянии (reading/pending/finished)
                     if (cardId != null && !cardId.isEmpty() && !cardId.equals(bookUuid)) {
                         String cardUrl = BASE_URL + "/profile/library_cards/" + cardId;
-                        JSONObject lcPutPayload = buildLcPutPayload(targetState, progress.getPercent(), stripEpubCfiWrapper(startCfi), progress.getTimestamp());
+                        JSONObject lcPutPayload = buildLcPutPayload(targetState, progress.getPercent(), cleanStartCfi, progress.getTimestamp());
                         boolean cardHttpOk = false;
                         Response putResp = null;
                         try {
@@ -2726,7 +2787,7 @@ public class YandexBooksApiClient {
                                     Response applyPut = null;
                                     try {
                                         String newCardUrl = BASE_URL + "/profile/library_cards/" + cardId;
-                                        JSONObject recreateLcPayload = buildLcPutPayload(targetState, progress.getPercent(), stripEpubCfiWrapper(startCfi), progress.getTimestamp());
+                                        JSONObject recreateLcPayload = buildLcPutPayload(targetState, progress.getPercent(), cleanStartCfi, progress.getTimestamp());
                                         Request reqApply = createAuthRequestBuilder(newCardUrl)
                                                 .put(RequestBody.create(JSON_MEDIA_TYPE, recreateLcPayload.toString()))
                                                 .build();
@@ -2742,12 +2803,6 @@ public class YandexBooksApiClient {
                                         if (applyPut != null) {
                                             try { applyPut.close(); } catch (Exception ignored) {}
                                         }
-                                    }
-                                    if (!gqlConfirmed) {
-                                        gqlConfirmed = executeProgressUpdatedSync(
-                                                bookUuid, docUuid, startCfi, endCfi,
-                                                progress.getTimestamp(), progress.getTimespentMs(), progress.getSessionId()
-                                        );
                                     }
                                 }
                             } catch (Exception ignored) {
@@ -2789,33 +2844,42 @@ public class YandexBooksApiClient {
                         }
                     }
 
-                    // 3. Официальный эндпоинт Bookmate API v5: bulk PATCH
-                    String endpointBulk = BASE_URL + "/profile/library_cards/bulk";
-                    JSONObject bulkBody = new JSONObject();
-                    JSONArray cardsArray = new JSONArray();
-                    cardsArray.put(cardObj);
-                    bulkBody.put("library_cards", cardsArray);
-
-                    Response bulkResp = null;
-                    try {
-                        RequestBody bulkReqBody = RequestBody.create(JSON_MEDIA_TYPE, bulkBody.toString());
-                        Request requestBulk = createAuthRequestBuilder(endpointBulk).patch(bulkReqBody).build();
-                        bulkResp = httpClient.newCall(requestBulk).execute();
-                        if (bulkResp.isSuccessful()) {
-                            String brb = bulkResp.body() != null ? bulkResp.body().string() : "";
-                            if (brb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(brb, targetState, progress.getPercent())) {
-                                anySuccess = true;
-                            }
-                        }
-                    } catch (Exception ignored) {
-                    } finally {
-                        if (bulkResp != null) {
-                            try { bulkResp.close(); } catch (Exception ignored) {}
-                        }
+                    // 2. Авторитетная запись позиции чтения в Reading Engine Яндекс Книг (GraphQL ProgressUpdated)
+                    // с чистым CFI без epubcfi(...) и без [opfItemId] — именно её читает официальное мобильное приложение.
+                    boolean gqlConfirmed = executeProgressUpdatedSync(
+                            bookUuid, docUuid, startCfi, endCfi,
+                            progress.getTimestamp(), progress.getTimespentMs(), progress.getSessionId()
+                    );
+                    if (gqlConfirmed) {
+                        anySuccess = true;
                     }
 
-                    // 3b. Дополнительная отправка на /books/{bookUuid}/progress, если полка/позиция еще не подтверждены сервером
+                    // 3. Fallback: bulk PATCH и /books/{uuid}/progress вызываем только если карточка или GraphQL не подтверждены
                     if (!stateConfirmed || !gqlConfirmed) {
+                        String endpointBulk = BASE_URL + "/profile/library_cards/bulk";
+                        JSONObject bulkBody = new JSONObject();
+                        JSONArray cardsArray = new JSONArray();
+                        cardsArray.put(cardObj);
+                        bulkBody.put("library_cards", cardsArray);
+
+                        Response bulkResp = null;
+                        try {
+                            RequestBody bulkReqBody = RequestBody.create(JSON_MEDIA_TYPE, bulkBody.toString());
+                            Request requestBulk = createAuthRequestBuilder(endpointBulk).patch(bulkReqBody).build();
+                            bulkResp = httpClient.newCall(requestBulk).execute();
+                            if (bulkResp.isSuccessful()) {
+                                String brb = bulkResp.body() != null ? bulkResp.body().string() : "";
+                                if (brb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(brb, targetState, progress.getPercent())) {
+                                    anySuccess = true;
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (bulkResp != null) {
+                                try { bulkResp.close(); } catch (Exception ignored) {}
+                            }
+                        }
+
                         Response bookProgResp = null;
                         try {
                             JSONObject progPayload = new JSONObject();
@@ -2823,7 +2887,7 @@ public class YandexBooksApiClient {
                             progPayload.put("reading_progress", Math.max(0.0, Math.min(1.0, progress.getPercent() / 100.0)));
                             progPayload.put("chapter_index", progress.getChapterIndex());
                             progPayload.put("paragraph_index", progress.getParagraphIndex());
-                            progPayload.put("cfi", startCfi);
+                            progPayload.put("cfi", cleanStartCfi);
                             progPayload.put("document_uuid", docUuid);
                             progPayload.put("timestamp", progress.getTimestamp() > 0 ? progress.getTimestamp() / 1000L : System.currentTimeMillis() / 1000L);
                             Request bookProgReq = createAuthRequestBuilder(BASE_URL + "/books/" + bookUuid + "/progress")
@@ -3573,7 +3637,7 @@ public class YandexBooksApiClient {
 
                     JSONObject lcPutBody = buildLcPutPayload(
                             apiState,
-                            "finished".equals(apiState) ? 100.0 : 0.0,
+                            "finished".equals(apiState) ? 100.0 : ("pending".equals(apiState) ? 0.0 : -1.0),
                             null,
                             System.currentTimeMillis()
                     );
