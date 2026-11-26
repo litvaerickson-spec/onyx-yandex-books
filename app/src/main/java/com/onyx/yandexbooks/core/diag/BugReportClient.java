@@ -36,7 +36,7 @@ public final class BugReportClient {
     /**
      * Резервный URL Yandex Cloud Functions (переопределяется полем reportUrl в version.json).
      */
-    public static final String DEFAULT_REPORT_URL = "";
+    public static final String DEFAULT_REPORT_URL = "https://functions.yandexcloud.net/d4edrj1nusj5icj144c6";
     public static final String DEFAULT_SUPPORT_URL = "https://pay.cloudtips.ru/p/e9104d63";
     private static final String REMOTE_VERSION_JSON_URL =
             "https://raw.githubusercontent.com/litvaerickson-spec/onyx-yandex-books/main/version.json";
