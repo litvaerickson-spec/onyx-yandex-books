@@ -163,7 +163,73 @@ public class DeviceRuntimeHarness {
         check(withBeta != null && "v2.1.0-rc1".equals(withBeta.tagName) && withBeta.prerelease,
                 "Prerelease channel must pick v2.1.0-rc1, got: " + (withBeta != null ? withBeta.tagName : "null"));
 
-        System.out.println("[harness] AppUpdateManager SemVer 2.0.0 & Pre-release opt-in filtering: OK");
+        // Проверка детектора и автоочистки устаревших установочных APK (с защитой чужих файлов)
+        check(AppUpdateManager.isAppInstallerArtifact("yandex-books-lite-v1.5.10.apk"), "old v1.5.10 apk must match");
+        check(AppUpdateManager.isAppInstallerArtifact("yandex-books-lite-v2.0.7 (1).apk"), "browser duplicate apk must match");
+        check(AppUpdateManager.isAppInstallerArtifact("yandex-books-update.apk.tmp"), "tmp update apk must match");
+        check(AppUpdateManager.isAppInstallerArtifact("yandex_books_lite_v2.0.apk.part"), "part apk must match");
+        check(!AppUpdateManager.isAppInstallerArtifact("alreader-3.0.apk"), "foreign apk must NOT match");
+        check(!AppUpdateManager.isAppInstallerArtifact("yandex-books-lite-v2.0.8.pdf"), "pdf must NOT match");
+        check(!AppUpdateManager.isAppInstallerArtifact("../yandex-books-lite-v2.0.8.apk"), "path traversal must NOT match");
+        check(!AppUpdateManager.isAppInstallerArtifact(null), "null must NOT match");
+
+        File tmpCleanupDir = new File("/data/local/tmp/harness_apk_cleanup");
+        if (tmpCleanupDir.exists()) {
+            File[] prev = tmpCleanupDir.listFiles();
+            if (prev != null) {
+                for (File pf : prev) pf.delete();
+            }
+        } else {
+            tmpCleanupDir.mkdirs();
+        }
+        String[] obsoleteNames = new String[] {
+                "yandex-books-lite-v1.5.10.apk",
+                "yandex-books-lite-v2.0.3-beta.apk",
+                "yandex-books-lite-v2.0.7 (1).apk",
+                "yandex-books-update.apk.tmp"
+        };
+        String protectedName = "yandex-books-lite-v1.6.1-beta.apk";
+        String[] foreignNames = new String[] {
+                "alreader-3.0.apk",
+                "book_sample.epub",
+                "backup_meta.json"
+        };
+        byte[] dummy = new byte[128];
+        for (String n : obsoleteNames) {
+            FileOutputStream fos = new FileOutputStream(new File(tmpCleanupDir, n));
+            fos.write(dummy);
+            fos.close();
+        }
+        {
+            FileOutputStream fos = new FileOutputStream(new File(tmpCleanupDir, protectedName));
+            fos.write(dummy);
+            fos.close();
+        }
+        for (String n : foreignNames) {
+            FileOutputStream fos = new FileOutputStream(new File(tmpCleanupDir, n));
+            fos.write(dummy);
+            fos.close();
+        }
+
+        AppUpdateManager.ApkCleanupResult pass1 = AppUpdateManager.cleanupApksInDirectory(tmpCleanupDir, protectedName);
+        check(pass1.deletedFiles == 4 && pass1.freedBytes == 512L,
+                "Pass1 cleanup mismatch: deleted=" + pass1.deletedFiles + ", bytes=" + pass1.freedBytes);
+        check(new File(tmpCleanupDir, protectedName).exists(), "Protected rollback APK must survive pass1");
+        for (String n : foreignNames) {
+            check(new File(tmpCleanupDir, n).exists(), "Foreign file must NOT be deleted: " + n);
+        }
+
+        AppUpdateManager.ApkCleanupResult pass2 = AppUpdateManager.cleanupApksInDirectory(tmpCleanupDir, null);
+        check(pass2.deletedFiles == 1 && pass2.freedBytes == 128L,
+                "Pass2 cleanup mismatch: deleted=" + pass2.deletedFiles + ", bytes=" + pass2.freedBytes);
+        check(!new File(tmpCleanupDir, protectedName).exists(), "Unprotected APK must be deleted in pass2");
+        for (String n : foreignNames) {
+            check(new File(tmpCleanupDir, n).exists(), "Foreign file must survive pass2: " + n);
+            new File(tmpCleanupDir, n).delete();
+        }
+        tmpCleanupDir.delete();
+
+        System.out.println("[harness] AppUpdateManager SemVer 2.0.0, Pre-release filter & Obsolete APK cleanup: OK");
     }
 
     private static File buildTrickyEpub() throws Exception {

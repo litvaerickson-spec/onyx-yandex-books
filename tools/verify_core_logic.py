@@ -5564,6 +5564,48 @@ def test_v208_prerelease_opt_in_and_multi_res_dialog_bounds():
     print("✅ Тест 71 успешно пройден!")
 
 
+def test_v208_obsolete_apk_auto_cleanup():
+    print("--- [ТЕСТ 72] v2.0.8: автоочистка устаревших APK при старте/обновлении и защита отката/чужих файлов ---")
+
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as fh:
+            return fh.read()
+
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+    upd = rd(jb + "core/update/AppUpdateManager.java")
+    for k in (
+        "public static boolean isAppInstallerArtifact(",
+        "private static File resolveOtaStagingDir(",
+        "public void cleanupObsoleteApksAsync(",
+        "public static ApkCleanupResult cleanupApksInDirectory(",
+        "public static ApkCleanupResult cleanupObsoleteApksSync(",
+        "markPendingDowngrade(",
+        "clearPendingDowngrade(",
+        "resolveProtectedDowngradeFileName(",
+        "removeApkFromDownloadManager(",
+        "MediaScannerConnection.scanFile(",
+    ):
+        assert k in upd, f"В AppUpdateManager.java отсутствует {k}"
+
+    # Прямое OTA-обновление должно чистить старые APK и сохранять во временный кэш, не засоряя /sdcard/Download
+    ota_blk = upd.split("public void downloadAndInstallApk(", 1)[1].split("public static class ApkCleanupResult", 1)[0]
+    assert "clearPendingDowngrade(activity);" in ota_blk
+    assert "cleanupObsoleteApksSync(activity, fname);" in ota_blk
+    assert "resolveOtaStagingDir(activity)" in ota_blk
+
+    # Откат должен чистить все остальные APK, сохраняя целевой файл и ставя защиту pending_downgrade
+    dg_blk = upd.split("private void downloadAndInstallDowngradeApk(", 1)[1].split("private static boolean queryDownloadManagerHasFile(", 1)[0]
+    assert "cleanupObsoleteApksSync(activity, fname);" in dg_blk
+    assert "markPendingDowngrade(activity, fname, release.versionName);" in dg_blk
+
+    # MainActivity обязан запускать фоновую очистку при старте и после выдачи прав памяти
+    mn = rd(jb + "ui/MainActivity.java")
+    assert mn.count("AppUpdateManager.getInstance().cleanupObsoleteApksAsync(this);") >= 2, \
+        "MainActivity должен вызывать cleanupObsoleteApksAsync и в onCreate, и в onRequestPermissionsResult"
+
+    print("✅ Тест 72 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5640,6 +5682,7 @@ if __name__ == "__main__":
     test_v208_about_support_diagnostics_and_cloud_relay()
     test_v208_live_bookmate_v5_protocol_fixes()
     test_v208_prerelease_opt_in_and_multi_res_dialog_bounds()
+    test_v208_obsolete_apk_auto_cleanup()
     print("==================================================")
-    print("🎉 ВСЕ 71 ТЕСТ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 72 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")
