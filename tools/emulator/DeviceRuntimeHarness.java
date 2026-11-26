@@ -374,6 +374,26 @@ public class DeviceRuntimeHarness {
                 "stripEpubCfiWrapper must unwrap epubcfi(...) for GraphQL ProgressUpdated");
         check("/6/8!/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("/6/8!,/4/2/1:0,/4/2/1:1")),
                 "stripEpubCfiWrapper must extract start segment from Bookmate range-CFI");
+        check("/6/14!/4/2/16/1:24".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/14[item_ch7]!/4/2[sec1]/16/1:24)")),
+                "stripEpubCfiWrapper must strip [opfItemId] and [domId] bracket assertions for live Bookmate ProgressUpdated");
+        check("/6/10!/4/10/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/10!/4/10:0)")),
+                "stripEpubCfiWrapper must repair missing /1 text-node step before :offset");
+        check("epubcfi(/6/10!/4/2/1:0)".equals(YandexBooksApiClient.buildCanonicalCfi(4, "", 0, 0)),
+                "buildCanonicalCfi without opfItemId must emit valid /1:offset step");
+
+        // Verify fragment parsing fallback (documentUuid + percent from Bookmate v5 fragment string)
+        org.json.JSONObject fragCard = new org.json.JSONObject(
+                "{\"accessed_at\":1795726160,\"cfi\":\"/6/14!,/4/6/1:0,/4/6/1:100\","
+                        + "\"fragment\":\"d=Vb0Y5lPq&i=oy86nu1s:31.0\",\"state\":\"reading\",\"uuid\":\"sH6ty6DQ\","
+                        + "\"book\":{\"uuid\":\"AAWMSh89\",\"title\":\"Капитанская дочка\"}}");
+        YandexBooksApiClient.ParsedProgress fragPr = YandexBooksApiClient.extractProgress(fragCard, fragCard.getJSONObject("book"));
+        check("Vb0Y5lPq".equals(fragPr.documentUuid), "fragment documentUuid expected Vb0Y5lPq, got " + fragPr.documentUuid);
+        check(Math.abs(fragPr.percent - 31.0) < 0.01, "fragment percent expected 31.0, got " + fragPr.percent);
+
+        // Verify normalizeForCfiMatch unifies NBSP, soft hyphen, quotes, dashes
+        String normA = com.onyx.yandexbooks.core.epub.EpubParser.normalizeForCfiMatch("«Важные\u00A040+» — со\u00ADветы");
+        String normB = com.onyx.yandexbooks.core.epub.EpubParser.normalizeForCfiMatch("\"Важные 40+\" - советы");
+        check(normA.equals(normB), "normalizeForCfiMatch mismatch: '" + normA + "' vs '" + normB + "'");
 
         YandexBooksApiClient.CfiPosition rangePos = YandexBooksApiClient.parseCfiPosition("/6/8!,/4/2/1:0,/4/2/1:1");
         check(rangePos.chapterIndex == 3 && rangePos.paragraphIndex == 0 && rangePos.charOffset == 0,

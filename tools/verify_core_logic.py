@@ -2714,7 +2714,7 @@ def test_v1515_beta_graphql_cfi_bidirectional_sync():
         "ReaderActivity обязан находить символьное смещение абзаца!"
     assert "loadChapterAtParagraph(" in reader_code, \
         "ReaderActivity обязан поддерживать переход к указанному абзацу!"
-    assert "generateCfi(spineIndex, parIndex)" in reader_code, \
+    assert "buildOutgoingCfiForOffset(" in reader_code and "chapterIndexToSpineIndex(" in reader_code, \
         "saveProgress обязан генерировать EPUB CFI с учетом корректного индекса spineIndex!"
     assert "hasCoverChapter()" in reader_code and "spineIndexToChapterIndex(" in reader_code, \
         "ReaderActivity обязан корректировать смещение глав при наличии искусственной обложки ch_0_cover!"
@@ -5082,7 +5082,7 @@ def test_v208_reset_start_and_fullscreen_visibility():
     init_blk = ra.split("private void resolveInitialPositionAndOpen()", 1)[1].split("private void loadChapterWithFraction", 1)[0]
     assert "resetOverrideTs > 0L && p == null" in init_blk, "resolveInitialPositionAndOpen обязан открывать главу 0 при активном сбросе!"
     cloud_blk = ra.split("private void applyCloudProgressIfNewer(", 1)[1].split("private int cachedQuotesChapterIndex", 1)[0]
-    assert "cloudAtBookEnd" in cloud_blk and "local == null || cloudAtBookEnd" in cloud_blk and "resetOverrideTs + 60000L" in cloud_blk,         "applyCloudProgressIfNewer обязан блокировать старый CFI конца книги после сброса!"
+    assert "cloudAtBookEnd" in cloud_blk and "(local == null && !freshCloudReadAfterReset)" in cloud_blk and "resetOverrideTs + 60000L" in cloud_blk, "applyCloudProgressIfNewer обязан блокировать старый CFI конца книги после сброса!"
     ma = rd(jb + "ui/MainActivity.java")
     reset_blk = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
     assert 'book.setCfi("")' in reset_blk, "resetBookProgressAndMoveToPlans обязан очищать book.setCfi в памяти!"
@@ -5606,6 +5606,100 @@ def test_v208_obsolete_apk_auto_cleanup():
     print("✅ Тест 72 успешно пройден!")
 
 
+def test_v208_sync_cfi_brackets_dom_fallback_and_format_nav():
+    print("=== Тест 73: Чистый Bookmate CFI (без [id] и /4/200), защита локального CFI от /6/2 и симметричная навигация меню «Формат» ===")
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+
+    def rd(p):
+        with open(p, "r", encoding="utf-8") as f:
+            return f.read()
+
+    # 1. YandexBooksApiClient: stripEpubCfiWrapper обязан удалять [opfItemId], чинить пропущенный /1 перед :offset и снимать range-CFI
+    api = rd(jb + "core/api/YandexBooksApiClient.java")
+    assert 's.replaceAll("\\\\[[^\\\\]]*\\\\]", "")' in api, \
+        "stripEpubCfiWrapper обязан удалять [opfItemId] для живого GraphQL ProgressUpdated!"
+    assert 'return String.format(Locale.US, "epubcfi(/6/%d!/4/%d/1:%d)"' in api, \
+        "buildCanonicalCfi без opfItemId обязан включать текстовый шаг /1 перед :offset!"
+    assert 'd=([A-Za-z0-9_-]+)' in api, \
+        "extractProgress должен уметь извлекать documentUuid и процент из поля fragment Bookmate v5!"
+    assert 'if (card.has("progress") && !card.isNull("progress"))' in api, \
+        "isCardProgressAndStateMatchingResponse обязан проверять целочисленное поле progress!"
+    assert '"finished".equals(apiState) ? 100.0 : ("pending".equals(apiState) ? 0.0 : -1.0)' in api, \
+        "updateBookShelfState(reading) не должен затирать progress нулём!"
+
+    # Порядок в sendReadingProgress: сначала PUT /profile/library_cards/{cardId}, затем GraphQL ProgressUpdated,
+    # а bulk PATCH только как fallback при !stateConfirmed || !gqlConfirmed
+    send_start = api.find("public void sendReadingProgress(final ReadingProgress progress, final String desiredShelfState")
+    send_end = api.find("private void sendReadingProgressFallbackPost(", send_start)
+    assert send_start > 0 and send_end > send_start
+    send_blk = api[send_start:send_end]
+    put_pos = send_blk.find("JSONObject lcPutPayload = buildLcPutPayload(")
+    gql_pos = send_blk.find("boolean gqlConfirmed = executeProgressUpdatedSync(")
+    bulk_guard_pos = send_blk.find("if (!stateConfirmed || !gqlConfirmed)")
+    assert 0 < put_pos < gql_pos < bulk_guard_pos, \
+        "В sendReadingProgress порядок обязан быть: PUT карточки -> GraphQL ProgressUpdated -> fallback bulk PATCH!"
+    assert 'startCfi = "epubcfi(/6/2!/4/2/1:0)"' in send_blk and 'endCfi = "epubcfi(/6/2!/4/2/1:1)"' in send_blk, \
+        "Сброс в pending обязан отправлять канонический диапазон /6/2!/4/2/1:0..1 в ProgressUpdated!"
+
+    # 2. EpubParser: resolveCfiInEpub обязан снимать Bookmate range-CFI (!,start,end) до парсинга :offset,
+    # и иметь единую нормализацию normalizeForCfiMatch
+    epub = rd(jb + "core/epub/EpubParser.java")
+    assert "public static String normalizeForCfiMatch(" in epub
+    resolve_start = epub.find("public static CfiDomLocation resolveCfiInEpub(")
+    resolve_blk = epub[resolve_start:resolve_start + 3800]
+    assert 'normalizedElem.startsWith(",")' in resolve_blk and "normalizedElem.indexOf(',')" in resolve_blk, \
+        "resolveCfiInEpub обязан отсекать вторую половину range-CFI перед разбором :offset!"
+
+    # 3. ReaderActivity: buildOutgoingCfiForOffset НИКОГДА не синтезирует фиктивный /4/(parIndex*2+2)
+    reader = rd(jb + "ui/ReaderActivity.java")
+    cfi_start = reader.find("private String buildOutgoingCfiForOffset(")
+    cfi_end = reader.find("private boolean hasCoverChapter(", cfi_start)
+    assert cfi_start > 0 and cfi_end > cfi_start
+    cfi_blk = reader[cfi_start:cfi_end]
+    assert "EpubParser.extractChapterDomBlocks(" in cfi_blk, \
+        "buildOutgoingCfiForOffset должен лениво подгружать DOM-блоки при промахе кэша!"
+    assert "EpubParser.normalizeForCfiMatch(" in cfi_blk
+    assert "buildCanonicalCfi(spineIndex, opfItemId, 0, 0)" in cfi_blk, \
+        "Fallback без DOM-блоков обязан использовать начало главы /4/2/1:0, а не синтетический parIndex!"
+    assert "buildCanonicalCfi(spineIndex, opfItemId, parIndex" not in cfi_blk, \
+        "Запрещено отправлять синтетический parIndex в Bookmate CFI (вызывает скачок на 92-98%)!"
+    assert "generateCfi(spineIndex, parIndex)" not in cfi_blk, \
+        "Запрещено отправлять generateCfi(spineIndex, parIndex) в Bookmate CFI!"
+
+    # openTocNode должен сбрасывать pendingInitialCfiForLocalOpen и форсировать сохранение
+    toc_start = reader.find("private void openTocNode(")
+    toc_blk = reader[toc_start:toc_start + 900]
+    assert "pendingInitialCfiForLocalOpen = null;" in toc_blk and "pendingDeferredSave = true;" in toc_blk
+
+    # applyCloudProgressIfNewer защищает активное чтение от пустой первой страницы (/6/2, 0%) и не блокирует чтение с телефона после сброса
+    cloud_start = reader.find("private void applyCloudProgressIfNewer(")
+    cloud_blk = reader[cloud_start:cloud_start + 5000]
+    assert "cloudIsUntouchedBookStart" in cloud_blk and "freshCloudReadAfterReset" in cloud_blk
+
+    # 4. DatabaseHelper: запрет затирать books.cfi / progress.cfi облачным /6/2, если локальный прогресс приоритетнее
+    db = rd(jb + "core/storage/DatabaseHelper.java")
+    assert "if (bestLocalCfi != null && !bestLocalCfi.isEmpty()) {" in db
+    assert "book.setCfi(effectiveCfi);" in db and "book.setLastReadTimestamp(effectiveTimestamp);" in db
+
+    # 5. Меню «Формат»: симметричные кнопки Выше / Ниже + центральный индикатор скрытых пунктов + векторные треугольники + контрастный скроллбар
+    xml = rd("app/src/main/res/layout/activity_reader.xml")
+    assert 'android:id="@+id/format_scroll_indicator"' in xml
+    assert 'android:text="Выше"' in xml and 'android:text="Ниже"' in xml
+    assert 'Ещё настройки' not in xml, "Асимметричная подпись 'Ещё настройки' должна быть заменена на 'Ниже' + индикатор!"
+    assert 'android:scrollbarThumbVertical="@color/eink_black"' in xml
+    assert "class TriangleArrowDrawable extends Drawable" in reader
+    assert "private void updateFormatScrollNavState()" in reader
+    assert "private void scrollFormatPanelPage(boolean down)" in reader
+    assert "setOnScrollChangedListener(" in reader
+    assert 'String.format(Locale.US, "%d / %d · ещё %d"' in reader
+
+    sv = rd(jb + "core/eink/EinkScrollView.java")
+    assert "public interface OnScrollChangedListener" in sv
+    assert "public boolean pageScrollStepEink(int customStepPx, boolean down)" in sv
+
+    print("✅ Тест 73 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5683,6 +5777,7 @@ if __name__ == "__main__":
     test_v208_live_bookmate_v5_protocol_fixes()
     test_v208_prerelease_opt_in_and_multi_res_dialog_bounds()
     test_v208_obsolete_apk_auto_cleanup()
+    test_v208_sync_cfi_brackets_dom_fallback_and_format_nav()
     print("==================================================")
-    print("🎉 ВСЕ 72 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 73 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")
