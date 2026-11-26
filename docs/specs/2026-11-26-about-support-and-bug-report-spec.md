@@ -56,7 +56,7 @@
         * **URL в QR и под QR:** `https://github.com/litvaerickson-spec/onyx-yandex-books/releases/latest`
         * **Текст под блоком:** `Нравится быстрый поиск книг, синхронизация и удобное чтение на E-Ink? Покажите этот QR-код друзьям с Onyx Boox или Bigme — по нему можно сразу скачать приложение. (Официально — только на GitHub и 4PDA).`
      2. **`Отзывы и GitHub`** *(стиль `tab_eink_inactive` в неактивном состоянии)*
-        * **URL в QR и под QR:** `https://github.com/litvaerickson-spec/onyx-yandex-books`
+        * **URL в QR и под QR:** `https://github.com/litvaerickson-spec/onyx-yandex-books/discussions/1` *(прямая ссылка на стартовую тему в GitHub Discussions)*
         * **Текст под блоком:** `Займёт 30 секунд, а поможет многим: напишите модель вашего устройства и впечатления от работы. Другие узнают, как приложение ведёт себя на их модели, а звезда (Star) очень мотивирует развивать проект дальше.`
      3. **`Угостить автора кофе`**
         * **URL в QR и под QR:** `https://pay.cloudtips.ru/p/e9104d63` *(предусмотреть необязательное переопределение через поле `supportUrl` в `version.json`, если оно не пустое — иначе использовать `https://pay.cloudtips.ru/p/e9104d63`)*
