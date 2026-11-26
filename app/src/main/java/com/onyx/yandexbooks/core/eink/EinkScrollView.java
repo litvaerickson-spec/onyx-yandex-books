@@ -20,9 +20,14 @@ import android.widget.ScrollView;
  */
 public class EinkScrollView extends ScrollView {
 
+    public interface OnScrollChangedListener {
+        void onScrollChanged(int scrollY, int maxScrollY);
+    }
+
     private static final long EPD_REFRESH_DEBOUNCE_MS = 180L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private OnScrollChangedListener onScrollChangedListener;
     private final Runnable fullRefreshRunnable = new Runnable() {
         @Override
         public void run() {
@@ -83,9 +88,25 @@ public class EinkScrollView extends ScrollView {
         }
     }
 
+    public void setOnScrollChangedListener(OnScrollChangedListener listener) {
+        this.onScrollChangedListener = listener;
+    }
+
+    public int getMaxScrollY() {
+        if (getChildCount() == 0) return 0;
+        View child = getChildAt(0);
+        if (child == null) return 0;
+        int viewHeight = getHeight() - getPaddingTop() - getPaddingBottom();
+        if (viewHeight <= 0) return 0;
+        return Math.max(0, child.getHeight() - viewHeight);
+    }
+
     @Override
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {
         super.onScrollChanged(l, t, oldl, oldt);
+        if (onScrollChangedListener != null) {
+            onScrollChangedListener.onScrollChanged(t, getMaxScrollY());
+        }
         EpdController.invalidateViewTree(this);
         scheduleEpdRefresh();
     }
@@ -135,6 +156,10 @@ public class EinkScrollView extends ScrollView {
      * для аппаратных кнопок листания на ридерах Onyx Boox без промежуточных кадров прокрутки.
      */
     public boolean pageScrollEink(boolean down) {
+        return pageScrollStepEink(-1, down);
+    }
+
+    public boolean pageScrollStepEink(int customStepPx, boolean down) {
         if (getChildCount() == 0) return false;
         View child = getChildAt(0);
         if (child == null) return false;
@@ -147,7 +172,7 @@ public class EinkScrollView extends ScrollView {
 
         int maxScrollY = Math.max(0, contentHeight - viewHeight);
         int currentY = getScrollY();
-        int step = Math.max(1, (int) (viewHeight * 0.85f));
+        int step = (customStepPx > 0) ? Math.min(viewHeight, customStepPx) : Math.max(1, (int) (viewHeight * 0.85f));
         int targetY = down ? Math.min(maxScrollY, currentY + step) : Math.max(0, currentY - step);
 
         if (targetY == currentY) {

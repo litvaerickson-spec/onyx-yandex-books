@@ -10,10 +10,19 @@ import android.content.res.Configuration;
 import android.net.Uri;
 import java.io.File;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.DynamicDrawableSpan;
+import android.text.style.ImageSpan;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -117,6 +126,7 @@ public class ReaderActivity extends Activity {
     private Button btnCloseFormatPanel;
     private View formatScrollNavBar;
     private Button btnFormatScrollUp;
+    private TextView formatScrollIndicator;
     private Button btnFormatScrollDown;
     private View layoutSubtabViewContainer;
     private View layoutSubtabFormatContainer;
@@ -308,6 +318,7 @@ public class ReaderActivity extends Activity {
         btnCloseFormatPanel = (Button) findViewById(R.id.btn_close_format_panel);
         formatScrollNavBar = findViewById(R.id.format_scroll_nav_bar);
         btnFormatScrollUp = (Button) findViewById(R.id.btn_format_scroll_up);
+        formatScrollIndicator = (TextView) findViewById(R.id.format_scroll_indicator);
         btnFormatScrollDown = (Button) findViewById(R.id.btn_format_scroll_down);
 
         layoutSubtabViewContainer = findViewById(R.id.layout_subtab_view_container);
@@ -436,11 +447,21 @@ public class ReaderActivity extends Activity {
         keyHandler = new HardwareKeyHandler(new HardwareKeyHandler.OnKeyActionListener() {
             @Override
             public void onPageForward() {
+                if (readerFormatPanel != null && readerFormatPanel.getVisibility() == View.VISIBLE
+                        && formatScrollNavBar != null && formatScrollNavBar.getVisibility() == View.VISIBLE) {
+                    scrollFormatPanelPage(true);
+                    return;
+                }
                 flipPageForward();
             }
 
             @Override
             public void onPageBackward() {
+                if (readerFormatPanel != null && readerFormatPanel.getVisibility() == View.VISIBLE
+                        && formatScrollNavBar != null && formatScrollNavBar.getVisibility() == View.VISIBLE) {
+                    scrollFormatPanelPage(false);
+                    return;
+                }
                 flipPageBackward();
             }
 
@@ -791,6 +812,7 @@ public class ReaderActivity extends Activity {
                         readerFormatPanel.setVisibility(vis);
                         updateFormatTabButtonStyle(vis == View.VISIBLE);
                         if (vis == View.VISIBLE) {
+                            readerFormatPanel.requestFocus();
                             adjustFormatPanelHeight();
                             if (readerFormatScroll != null) {
                                 readerFormatScroll.post(new Runnable() {
@@ -820,13 +842,20 @@ public class ReaderActivity extends Activity {
             });
         }
 
+        if (readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView) {
+            ((com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll).setOnScrollChangedListener(
+                    new com.onyx.yandexbooks.core.eink.EinkScrollView.OnScrollChangedListener() {
+                        @Override
+                        public void onScrollChanged(int scrollY, int maxScrollY) {
+                            updateFormatScrollNavState();
+                        }
+                    });
+        }
         if (btnFormatScrollUp != null) {
             btnFormatScrollUp.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView) {
-                        ((com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll).pageScrollEink(false);
-                    }
+                    scrollFormatPanelPage(false);
                 }
             });
         }
@@ -834,9 +863,7 @@ public class ReaderActivity extends Activity {
             btnFormatScrollDown.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView) {
-                        ((com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll).pageScrollEink(true);
-                    }
+                    scrollFormatPanelPage(true);
                 }
             });
         }
@@ -1294,6 +1321,280 @@ public class ReaderActivity extends Activity {
         adjustFormatPanelHeight();
     }
 
+    private static class TriangleArrowDrawable extends Drawable {
+        private final boolean pointUp;
+        private final Paint paint;
+        private final int widthPx;
+        private final int heightPx;
+
+        TriangleArrowDrawable(boolean pointUp, int color, int widthPx, int heightPx) {
+            this.pointUp = pointUp;
+            this.widthPx = Math.max(6, widthPx);
+            this.heightPx = Math.max(5, heightPx);
+            this.paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            this.paint.setColor(color);
+            this.paint.setStyle(Paint.Style.FILL);
+            setBounds(0, 0, this.widthPx, this.heightPx);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            float l = b.left;
+            float t = b.top;
+            float r = b.right;
+            float bot = b.bottom;
+            float cx = (l + r) * 0.5f;
+            Path path = new Path();
+            if (pointUp) {
+                path.moveTo(cx, t);
+                path.lineTo(r, bot);
+                path.lineTo(l, bot);
+            } else {
+                path.moveTo(l, t);
+                path.lineTo(r, t);
+                path.lineTo(cx, bot);
+            }
+            path.close();
+            canvas.drawPath(path, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return widthPx;
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return heightPx;
+        }
+    }
+
+    private static class CenteredArrowSpan extends ImageSpan {
+        CenteredArrowSpan(Drawable d) {
+            super(d, DynamicDrawableSpan.ALIGN_BASELINE);
+        }
+
+        @Override
+        public void draw(Canvas canvas, CharSequence text, int start, int end,
+                         float x, int top, int y, int bottom, Paint paint) {
+            Drawable b = getDrawable();
+            canvas.save();
+            Paint.FontMetricsInt fm = paint.getFontMetricsInt();
+            int textCenterY = y + (fm.ascent + fm.descent) / 2;
+            int transY = textCenterY - b.getBounds().height() / 2;
+            canvas.translate(x, transY);
+            b.draw(canvas);
+            canvas.restore();
+        }
+    }
+
+    private SpannableString buildFormatArrowLabel(String word, boolean pointUp, boolean enabled, float density) {
+        int color = enabled ? Color.BLACK : 0xFF888888;
+        int wPx = Math.max(8, Math.round(9f * density));
+        int hPx = Math.max(6, Math.round(6.5f * density));
+        TriangleArrowDrawable arrow = new TriangleArrowDrawable(pointUp, color, wPx, hPx);
+        String raw = pointUp ? ("\u25B2 " + word) : (word + " \u25BC");
+        SpannableString span = new SpannableString(raw);
+        int arrowIdx = pointUp ? 0 : (raw.length() - 1);
+        span.setSpan(new CenteredArrowSpan(arrow), arrowIdx, arrowIdx + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return span;
+    }
+
+    private ViewGroup getActiveFormatSubtabContainer() {
+        if ("view".equals(activeSubtab) && layoutSubtabViewContainer instanceof ViewGroup) {
+            return (ViewGroup) layoutSubtabViewContainer;
+        } else if ("format".equals(activeSubtab) && layoutSubtabFormatContainer instanceof ViewGroup) {
+            return (ViewGroup) layoutSubtabFormatContainer;
+        } else if ("spacing".equals(activeSubtab) && layoutSubtabSpacingContainer instanceof ViewGroup) {
+            return (ViewGroup) layoutSubtabSpacingContainer;
+        }
+        return null;
+    }
+
+    private List<View> getActiveFormatVisibleRows() {
+        List<View> rows = new ArrayList<>();
+        ViewGroup vg = getActiveFormatSubtabContainer();
+        if (vg != null) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View c = vg.getChildAt(i);
+                if (c != null && c.getVisibility() == View.VISIBLE) {
+                    rows.add(c);
+                }
+            }
+        }
+        return rows;
+    }
+
+    private int getActiveFormatVisibleRowCount() {
+        List<View> rows = getActiveFormatVisibleRows();
+        if (!rows.isEmpty()) {
+            return rows.size();
+        }
+        if ("view".equals(activeSubtab)) {
+            return (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 8 : 7;
+        } else if ("format".equals(activeSubtab)) {
+            return 7;
+        } else if ("spacing".equals(activeSubtab)) {
+            return 5;
+        }
+        return 7;
+    }
+
+    private void scrollFormatPanelPage(boolean down) {
+        if (!(readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView)) return;
+        com.onyx.yandexbooks.core.eink.EinkScrollView sv = (com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll;
+        int viewH = sv.getHeight() - sv.getPaddingTop() - sv.getPaddingBottom();
+        if (viewH <= 0) return;
+        int maxScrollY = sv.getMaxScrollY();
+        if (maxScrollY <= 0) return;
+        int scrollY = sv.getScrollY();
+        float density = getResources().getDisplayMetrics().density;
+        int tol = Math.max(4, Math.round(4 * density));
+
+        List<View> rows = getActiveFormatVisibleRows();
+        int targetY = -1;
+        if (!rows.isEmpty() && rows.get(0).getHeight() > 0) {
+            int rowH = Math.max(1, Math.round(44 * density));
+            int rowsPerPage = Math.max(1, viewH / rowH);
+            if (down) {
+                // Находим первую строку, которая ещё не поместилась целиком, и прижимаем её ровно к верху области
+                for (int i = 0; i < rows.size(); i++) {
+                    View r = rows.get(i);
+                    if (r.getBottom() > scrollY + viewH - tol && r.getTop() > scrollY + tol) {
+                        targetY = Math.min(maxScrollY, r.getTop());
+                        break;
+                    }
+                }
+                if (targetY < 0 && scrollY < maxScrollY) {
+                    targetY = maxScrollY;
+                }
+            } else {
+                // Находим текущую верхнюю видимую строку и отступаем назад ровно на rowsPerPage строк
+                int topIdx = 0;
+                for (int i = 0; i < rows.size(); i++) {
+                    if (rows.get(i).getBottom() > scrollY + tol) {
+                        topIdx = i;
+                        break;
+                    }
+                }
+                int prevIdx = Math.max(0, topIdx - rowsPerPage);
+                targetY = (prevIdx == 0) ? 0 : Math.max(0, rows.get(prevIdx).getTop());
+                if (targetY >= scrollY && scrollY > 0) {
+                    targetY = Math.max(0, scrollY - Math.max(rowH, viewH));
+                }
+            }
+        }
+
+        if (targetY >= 0 && targetY != scrollY) {
+            sv.scrollTo(0, targetY);
+            View root = sv.getRootView();
+            if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+                root.invalidate(0, 0, root.getWidth(), root.getHeight());
+            }
+            EpdController.requestFullRefresh(this, sv);
+        } else {
+            int rowPx = Math.max(1, Math.round(44 * density));
+            int wholeRowsStep = (viewH >= rowPx * 2) ? ((viewH / rowPx) * rowPx) : Math.max(rowPx, viewH);
+            sv.pageScrollStepEink(wholeRowsStep, down);
+        }
+        updateFormatScrollNavState();
+    }
+
+    private void updateFormatScrollNavState() {
+        if (formatScrollNavBar == null || formatScrollNavBar.getVisibility() != View.VISIBLE) return;
+        if (!(readerFormatScroll instanceof com.onyx.yandexbooks.core.eink.EinkScrollView)) return;
+        com.onyx.yandexbooks.core.eink.EinkScrollView sv = (com.onyx.yandexbooks.core.eink.EinkScrollView) readerFormatScroll;
+        float density = getResources().getDisplayMetrics().density;
+        int rowPx = Math.max(1, Math.round(44 * density));
+        List<View> rows = getActiveFormatVisibleRows();
+        int totalRows = !rows.isEmpty() ? rows.size() : getActiveFormatVisibleRowCount();
+
+        int viewH = sv.getHeight() - sv.getPaddingTop() - sv.getPaddingBottom();
+        if (viewH <= 0 && sv.getLayoutParams() != null && sv.getLayoutParams().height > 0) {
+            viewH = sv.getLayoutParams().height;
+        }
+        int contentH = (sv.getChildCount() > 0 && sv.getChildAt(0) != null && sv.getChildAt(0).getHeight() > 0)
+                ? sv.getChildAt(0).getHeight()
+                : Math.round((totalRows * 44 + 4) * density);
+        int maxScrollY = Math.max(0, contentH - Math.max(1, viewH));
+        int scrollY = Math.max(0, Math.min(maxScrollY, sv.getScrollY()));
+
+        int tol = Math.max(6, Math.round(6 * density));
+        int hiddenBelow = 0;
+        int hiddenAbove = 0;
+        boolean hasMeasuredRows = !rows.isEmpty() && rows.get(0).getHeight() > 0;
+        if (hasMeasuredRows) {
+            for (int i = 0; i < rows.size(); i++) {
+                View r = rows.get(i);
+                if (r.getBottom() > scrollY + viewH + tol) {
+                    hiddenBelow++;
+                } else if (r.getTop() < scrollY - tol) {
+                    hiddenAbove++;
+                }
+            }
+        } else {
+            int remPx = Math.max(0, maxScrollY - scrollY);
+            hiddenBelow = (remPx <= tol)
+                    ? 0
+                    : Math.max(1, Math.min(totalRows - 1, (int) Math.ceil((double) remPx / (double) rowPx)));
+            hiddenAbove = (scrollY <= tol) ? 0 : Math.max(1, (int) Math.round((double) scrollY / (double) rowPx));
+        }
+
+        int rowsPerPage = Math.max(1, viewH / Math.max(1, rowPx));
+        int totalPages = Math.max(2, (int) Math.ceil((double) totalRows / (double) rowsPerPage));
+        int currentPage;
+        if (scrollY <= 2 || hiddenAbove == 0) {
+            currentPage = 1;
+        } else if (scrollY >= maxScrollY - 2 || hiddenBelow == 0) {
+            currentPage = totalPages;
+        } else {
+            currentPage = Math.min(totalPages - 1, Math.max(2, 1 + (int) Math.ceil((double) hiddenAbove / (double) rowsPerPage)));
+        }
+
+        int remainingPx = Math.max(0, maxScrollY - scrollY);
+        boolean canUp = (scrollY > 2);
+        boolean canDown = (remainingPx > 2 && hiddenBelow > 0) || (remainingPx > tol);
+
+        if (btnFormatScrollUp != null) {
+            btnFormatScrollUp.setEnabled(canUp);
+            btnFormatScrollUp.setText(buildFormatArrowLabel("Выше", true, canUp, density));
+            btnFormatScrollUp.setTextColor(canUp ? Color.BLACK : 0xFF888888);
+            btnFormatScrollUp.setTypeface(null, canUp ? Typeface.BOLD : Typeface.NORMAL);
+            btnFormatScrollUp.setBackgroundResource((canUp && !canDown) ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+            btnFormatScrollUp.setAlpha(canUp ? 1.0f : 0.48f);
+        }
+        if (btnFormatScrollDown != null) {
+            btnFormatScrollDown.setEnabled(canDown);
+            btnFormatScrollDown.setText(buildFormatArrowLabel("Ниже", false, canDown, density));
+            btnFormatScrollDown.setTextColor(canDown ? Color.BLACK : 0xFF888888);
+            btnFormatScrollDown.setTypeface(null, canDown ? Typeface.BOLD : Typeface.NORMAL);
+            btnFormatScrollDown.setBackgroundResource(canDown ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+            btnFormatScrollDown.setAlpha(canDown ? 1.0f : 0.48f);
+        }
+        if (formatScrollIndicator != null) {
+            String badge = (hiddenBelow > 0)
+                    ? String.format(Locale.US, "%d / %d · ещё %d", currentPage, totalPages, hiddenBelow)
+                    : String.format(Locale.US, "Стр. %d / %d", currentPage, totalPages);
+            formatScrollIndicator.setText(badge);
+        }
+    }
+
     private void adjustFormatPanelHeight() {
         if (readerFormatScroll == null) return;
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -1305,20 +1606,16 @@ public class ReaderActivity extends Activity {
                 ? readerTopBar.getHeight()
                 : Math.round(52 * density);
         boolean navHidden = (readerChapterRow != null && readerChapterRow.getVisibility() == View.GONE);
-        // Гарантируем большую видимую область текста книги над панелью «Формат» (>= 28% экрана и >= 110dp),
+        // Гарантируем большую видимую область текста книги над панелью «Формат» (>= 25% экрана и >= 96dp),
         // чтобы при смене размера шрифта, гарнитуры и отступов результат был сразу виден на странице.
-        int minVisibleCanvasPx = Math.max(Math.round(110 * density), Math.round(rootH * 0.28f));
-        int baseBottomChromePx = Math.round((navHidden ? 136 : 218) * density);
+        int minVisibleCanvasPx = Math.max(Math.round(96 * density), Math.round(rootH * 0.25f));
+        int baseBottomChromePx = Math.round((navHidden ? 114 : 196) * density);
         int availWithoutNavPx = Math.max(Math.round(48 * density), rootH - topBarH - minVisibleCanvasPx - baseBottomChromePx);
-        int maxCapWithoutNavPx = Math.min(availWithoutNavPx, Math.round(rootH * 0.44f));
+        int maxCapWithoutNavPx = Math.min(availWithoutNavPx, Math.round(rootH * 0.46f));
 
-        // Оцениваем реальную высоту активной подвкладки (7-8 строк в «Вид», 6 в «Формат», 5 в «Между строк»)
-        int visibleRows = 6;
-        if ("view".equals(activeSubtab)) {
-            visibleRows = (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 8 : 7;
-        } else if ("spacing".equals(activeSubtab)) {
-            visibleRows = 5;
-        }
+        // Оцениваем реальную высоту активной подвкладки (7-8 строк в «Вид», 7 в «Формат», 5 в «Между строк»)
+        int visibleRows = getActiveFormatVisibleRowCount();
+        int rowPx = Math.round(44 * density);
         int naturalContentPx = Math.round((visibleRows * 44 + 4) * density);
         boolean needsScroll = (maxCapWithoutNavPx < naturalContentPx);
 
@@ -1328,9 +1625,13 @@ public class ReaderActivity extends Activity {
 
         int targetHeight;
         if (needsScroll) {
-            int scrollNavReservePx = Math.round(34 * density);
+            int scrollNavReservePx = Math.round(38 * density);
             int availWithNavPx = Math.max(Math.round(48 * density), availWithoutNavPx - scrollNavReservePx);
-            targetHeight = Math.min(availWithNavPx, Math.round(rootH * 0.42f));
+            int rawCap = Math.min(availWithNavPx, Math.round(rootH * 0.44f));
+            // Привязываем высоту области прокрутки к целому числу строк настроек (+2dp буфер под обводку),
+            // чтобы ни одна строка не обрезалась наполовину и перелистывание шло ровными целыми страницами
+            int wholeRows = Math.max(1, rawCap / Math.max(1, rowPx));
+            targetHeight = Math.min(rawCap, wholeRows * rowPx + Math.round(2 * density));
         } else {
             targetHeight = ViewGroup.LayoutParams.WRAP_CONTENT;
         }
@@ -1339,6 +1640,15 @@ public class ReaderActivity extends Activity {
         if (lp != null && lp.height != targetHeight) {
             lp.height = targetHeight;
             readerFormatScroll.setLayoutParams(lp);
+        }
+        if (needsScroll) {
+            updateFormatScrollNavState();
+            readerFormatScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    updateFormatScrollNavState();
+                }
+            });
         }
     }
 
@@ -3938,6 +4248,8 @@ public class ReaderActivity extends Activity {
     private void openTocNode(EpubParser.TocNode clicked) {
         if (clicked == null || chapters == null || chapters.isEmpty()) return;
         userHasInteracted = true;
+        pendingInitialCfiForLocalOpen = null;
+        pendingDeferredSave = true;
         int targetSpine = clicked.spineIndex;
         int targetOffset = Math.max(0, clicked.charOffset);
         if ((targetSpine < 0 || targetSpine >= chapters.size()) && clicked.title != null) {
@@ -4283,52 +4595,108 @@ public class ReaderActivity extends Activity {
 
     private String buildOutgoingCfiForOffset(int chapterIndex, int chapterCharOffset, int parIndex, int localCharOffset) {
         int spineIndex = chapterIndexToSpineIndex(chapterIndex);
-        String opfItemId = (chapters != null && chapterIndex >= 0 && chapterIndex < chapters.size())
-                ? chapters.get(chapterIndex).getOpfItemId() : "";
-        if (opfItemId == null || opfItemId.isEmpty()) {
-            return YandexBooksApiClient.generateCfi(spineIndex, parIndex);
-        }
+        Chapter curCh = (chapters != null && chapterIndex >= 0 && chapterIndex < chapters.size())
+                ? chapters.get(chapterIndex) : null;
+        String opfItemId = (curCh != null && curCh.getOpfItemId() != null) ? curCh.getOpfItemId() : "";
         List<EpubParser.DomBlockStep> domBlocks = chapterDomBlocksMemoryCache.get(chapterIndex);
-        String rawText = chapterTextMemoryCache.get(chapterIndex);
-        if (domBlocks != null && !domBlocks.isEmpty() && rawText != null && !rawText.isEmpty()) {
+        if ((domBlocks == null || domBlocks.isEmpty()) && cacheManager != null && bookUuid != null && curCh != null) {
             try {
-                int len = rawText.length();
-                int safeOff = Math.max(0, Math.min(chapterCharOffset, Math.max(0, len - 1)));
-                int paraStart = rawText.lastIndexOf('\n', Math.max(0, safeOff - 1)) + 1;
-                int paraEnd = rawText.indexOf('\n', paraStart);
-                if (paraEnd < 0) paraEnd = len;
-                String line = rawText.substring(paraStart, paraEnd);
-                String plainLine = EpubFormatting.stripFormattingTokens(line).replaceAll("\\s+", " ").trim();
-                int probeOff = paraEnd + 1;
-                while ((plainLine.isEmpty() || (plainLine.startsWith("[IMG:") && plainLine.endsWith("]"))) && probeOff < len) {
-                    int nextNl = rawText.indexOf('\n', probeOff);
-                    int nextEnd = (nextNl >= 0) ? nextNl : len;
-                    plainLine = EpubFormatting.stripFormattingTokens(rawText.substring(probeOff, nextEnd)).replaceAll("\\s+", " ").trim();
-                    probeOff = nextEnd + 1;
-                }
-                if (plainLine.length() >= 4) {
-                    String head = plainLine.length() > 42 ? plainLine.substring(0, 42).trim() : plainLine;
-                    String domPath = null;
-                    int approxBlockIdx = parIndex;
-                    int bestDist = Integer.MAX_VALUE;
-                    for (int bi = 0; bi < domBlocks.size(); bi++) {
-                        EpubParser.DomBlockStep blk = domBlocks.get(bi);
-                        if (blk.normalizedPrefix != null && (blk.normalizedPrefix.startsWith(head) || head.startsWith(blk.normalizedPrefix)
-                                || (head.length() >= 14 && blk.normalizedPrefix.contains(head)))) {
-                            int dist = Math.abs(bi - approxBlockIdx);
-                            if (domPath == null || dist < bestDist) {
-                                domPath = blk.cfiElemPath;
-                                bestDist = dist;
-                            }
-                        }
-                    }
-                    if (domPath != null) {
-                        return YandexBooksApiClient.buildCanonicalCfiWithDomPath(spineIndex, opfItemId, domPath, localCharOffset);
+                File epubFile = cacheManager.getEpubFile(bookUuid);
+                if (epubFile != null && epubFile.exists() && epubFile.length() > 0) {
+                    domBlocks = EpubParser.extractChapterDomBlocks(epubFile, spineIndex, opfItemId);
+                    if (domBlocks != null && !domBlocks.isEmpty()) {
+                        chapterDomBlocksMemoryCache.put(chapterIndex, domBlocks);
                     }
                 }
             } catch (Throwable ignored) {}
         }
-        return YandexBooksApiClient.buildCanonicalCfi(spineIndex, opfItemId, parIndex, localCharOffset);
+        String rawText = chapterTextMemoryCache.get(chapterIndex);
+        if (domBlocks != null && !domBlocks.isEmpty()) {
+            try {
+                if (rawText != null && !rawText.isEmpty()) {
+                    int len = rawText.length();
+                    int safeOff = Math.max(0, Math.min(chapterCharOffset, Math.max(0, len - 1)));
+                    int paraStart = rawText.lastIndexOf('\n', Math.max(0, safeOff - 1)) + 1;
+                    int probeStart = paraStart;
+                    // Пробуем до 3 ближайших непустых абзацев страницы для точного DOM-совпадения
+                    for (int attempt = 0; attempt < 3 && probeStart < len; attempt++) {
+                        int paraEnd = rawText.indexOf('\n', probeStart);
+                        if (paraEnd < 0) paraEnd = len;
+                        String line = rawText.substring(probeStart, paraEnd);
+                        String plainLine = EpubParser.normalizeForCfiMatch(line);
+                        probeStart = paraEnd + 1;
+                        if (plainLine.length() < 4) {
+                            attempt--;
+                            if (probeStart >= len) break;
+                            continue;
+                        }
+                        String head = plainLine.length() > 42 ? plainLine.substring(0, 42).trim() : plainLine;
+                        String headLow = head.toLowerCase(Locale.getDefault());
+                        String domPath = null;
+                        int approxBlockIdx = (int) Math.round(((double) safeOff / (double) Math.max(1, len)) * (domBlocks.size() - 1));
+                        int bestDist = Integer.MAX_VALUE;
+                        for (int bi = 0; bi < domBlocks.size(); bi++) {
+                            EpubParser.DomBlockStep blk = domBlocks.get(bi);
+                            if (blk.normalizedPrefix == null || blk.normalizedPrefix.isEmpty()) continue;
+                            String blkNorm = blk.normalizedPrefix;
+                            String blkLow = blkNorm.toLowerCase(Locale.getDefault());
+                            boolean matched = blkNorm.startsWith(head) || head.startsWith(blkNorm)
+                                    || (head.length() >= 14 && blkNorm.contains(head))
+                                    || blkLow.startsWith(headLow) || headLow.startsWith(blkLow)
+                                    || (headLow.length() >= 14 && blkLow.contains(headLow));
+                            if (matched) {
+                                int dist = Math.abs(bi - approxBlockIdx);
+                                if (domPath == null || dist < bestDist) {
+                                    domPath = blk.cfiElemPath;
+                                    bestDist = dist;
+                                }
+                            }
+                        }
+                        if (domPath != null) {
+                            int effectiveLocalOff = (attempt == 0) ? Math.max(0, localCharOffset) : 0;
+                            return YandexBooksApiClient.buildCanonicalCfiWithDomPath(spineIndex, opfItemId, domPath, effectiveLocalOff);
+                        }
+                    }
+
+                    // Если текстовое совпадение не сработало (картинка/короткая строка/таблица),
+                    // интерполируем строго по РЕАЛЬНЫМ DOM-блокам файла — никогда не отправляем выдуманный /4/200!
+                    double chapterFrac = Math.max(0.0, Math.min(1.0, (double) safeOff / (double) Math.max(1, len)));
+                    double effectiveFrac = chapterFrac;
+                    // Учёт книг с единым HTML-файлом, разбитым по заголовкам на несколько глав с общим spineIndex
+                    if (chapters != null && chapters.size() > 1) {
+                        int firstSame = chapterIndex;
+                        int lastSame = chapterIndex;
+                        while (firstSame > 0 && chapterIndexToSpineIndex(firstSame - 1) == spineIndex) firstSame--;
+                        while (lastSame + 1 < chapters.size() && chapterIndexToSpineIndex(lastSame + 1) == spineIndex) lastSame++;
+                        if (lastSame > firstSame && chapterLengths != null && chapterLengths.length == chapters.size()) {
+                            long groupBefore = 0L;
+                            long groupTotal = 0L;
+                            for (int gi = firstSame; gi <= lastSame; gi++) {
+                                if (gi < chapterIndex) groupBefore += chapterLengths[gi];
+                                groupTotal += chapterLengths[gi];
+                            }
+                            if (groupTotal > 0L) {
+                                effectiveFrac = Math.max(0.0, Math.min(1.0,
+                                        ((double) groupBefore + chapterFrac * (double) chapterLengths[chapterIndex]) / (double) groupTotal));
+                            }
+                        }
+                    }
+                    int interpIdx = Math.max(0, Math.min(domBlocks.size() - 1,
+                            (int) Math.round(effectiveFrac * (domBlocks.size() - 1))));
+                    String safeDomPath = domBlocks.get(interpIdx).cfiElemPath;
+                    if (safeDomPath != null && safeDomPath.startsWith("/4/")) {
+                        return YandexBooksApiClient.buildCanonicalCfiWithDomPath(spineIndex, opfItemId, safeDomPath, 0);
+                    }
+                }
+                String firstDomPath = domBlocks.get(0).cfiElemPath;
+                if (firstDomPath != null && firstDomPath.startsWith("/4/")) {
+                    return YandexBooksApiClient.buildCanonicalCfiWithDomPath(spineIndex, opfItemId, firstDomPath, 0);
+                }
+            } catch (Throwable ignored) {}
+        }
+        // Безопасный fallback без DOM-таблицы: начало главы /4/2/1:0 (НИКОГДА не выдуманный /4/(parIndex*2+2),
+        // так как несуществующий DOM-шаг заставляет Reading Engine Яндекс Книг прыгать на 92-98%!)
+        return YandexBooksApiClient.buildCanonicalCfi(spineIndex, opfItemId, 0, 0);
     }
 
     private boolean hasCoverChapter() {
@@ -4690,7 +5058,12 @@ public class ReaderActivity extends Activity {
             resolvedChapter = spineIndexToChapterIndex(resolvedChapter);
         }
 
-        final double cloudPercent = (rawCloudPercent > 0.05 || resolvedChapter <= 0)
+        int firstContentChapter = spineIndexToChapterIndex(0);
+        boolean cloudIsUntouchedBookStart = (rawCloudPercent <= 0.05)
+                && (resolvedChapter <= firstContentChapter)
+                && (resolvedParagraph <= 0)
+                && (resolvedCharOff <= 0);
+        final double cloudPercent = (rawCloudPercent > 0.05 || resolvedChapter <= firstContentChapter)
                 ? rawCloudPercent
                 : estimatePercentForChapter(resolvedChapter);
 
@@ -4701,6 +5074,12 @@ public class ReaderActivity extends Activity {
 
         long localTs = (local != null) ? local.getTimestamp() : 0L;
         long cloudTs = cloudProgress.getTimestamp();
+        // Если облако указывает на нетронутую первую страницу (/6/2, 0%), а на ридере уже идёт активное чтение,
+        // не откатываемся назад на 1-ю страницу (например, если книгу просто открыли на телефоне до синхронизации)
+        if (cloudIsUntouchedBookStart && (curPercent >= 1.0 || currentChapterIndex > firstContentChapter)
+                && (local == null || !local.isSyncedWithServer() || cloudTs <= localTs + 5000L)) {
+            return;
+        }
         // Если прогресс книги был недавно сохранён локально (в пределах 30с) или сброшен вручную,
         // устаревший/безвременный ответ сервера не имеет права откатывать или перезаписывать позицию
         if (SyncManager.wasBookSavedRecently(bookUuid, 30000L) && local != null && localTs > 0L
@@ -4712,12 +5091,15 @@ public class ReaderActivity extends Activity {
             boolean cloudAtBookEnd = (cloudPercent >= 95.0)
                     || (chapters != null && chapters.size() > 2 && resolvedChapter >= chapters.size() - 1);
             boolean localReadAfterReset = (local != null && localTs > resetOverrideTs && local.getPercent() > 0.0 && local.getPercent() < 99.0);
+            boolean freshCloudReadAfterReset = (!cloudAtBookEnd && !cloudIsUntouchedBookStart
+                    && cloudPercent > 0.5 && cloudTs > resetOverrideTs + 10000L);
             // После ручного сброса прогресса:
-            // 1) при первом открытии (local == null) всегда остаёмся на начале книги и не прыгаем на старый CFI конца;
+            // 1) при первом открытии (local == null) остаёмся на начале книги, если на другом устройстве ещё не начали читать заново;
             // 2) игнорируем устаревший облачный CFI конца книги (>=95% или последняя глава), пока книга не дочитана заново;
-            // 3) если на ридере уже начато чтение после сброса, свежее чтение со смартфона (cloudTs > localTs) принимается штатно.
-            if (local == null || cloudAtBookEnd || cloudTs <= 0L
-                    || (!localReadAfterReset && cloudTs <= resetOverrideTs + 60000L)
+            // 3) если после сброса чтение продолжилось на смартфоне (freshCloudReadAfterReset и cloudTs > localTs), принимаем штатно.
+            if (cloudAtBookEnd || cloudTs <= 0L
+                    || (local == null && !freshCloudReadAfterReset)
+                    || (!localReadAfterReset && !freshCloudReadAfterReset && cloudTs <= resetOverrideTs + 60000L)
                     || (localReadAfterReset && cloudTs <= localTs)) {
                 return;
             }
