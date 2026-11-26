@@ -293,6 +293,8 @@ public class MainActivity extends Activity {
         setupSearchActions();
         setupFooterActions();
         applyMainVisualPreferences();
+        // Автоматическая фоновая очистка устаревших установочных APK прошлых версий
+        AppUpdateManager.getInstance().cleanupObsoleteApksAsync(this);
 
         if (!waitingStoragePermissionForRestore) {
             checkAuthAndLoad();
@@ -324,6 +326,7 @@ public class MainActivity extends Activity {
             boolean granted = grantResults != null && grantResults.length > 0
                     && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             if (granted && dbHelper != null) {
+                AppUpdateManager.getInstance().cleanupObsoleteApksAsync(this);
                 if (dbHelper.restoreBackupFromPublicStorageIfNeeded(this)) {
                     com.onyx.yandexbooks.core.ui.UiScaleHelper.applyScale(this, appSettings.getUiScale());
                     applyMainVisualPreferences();

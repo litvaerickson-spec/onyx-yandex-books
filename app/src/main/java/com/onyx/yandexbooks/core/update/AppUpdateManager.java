@@ -56,6 +56,11 @@ import okhttp3.Response;
 public class AppUpdateManager {
 
     private static final String TAG = "AppUpdateManager";
+    private static final String INTERNAL_UPDATE_PREFS = "onyx_update_internal";
+    private static final String PREF_PENDING_DOWNGRADE_APK = "pending_downgrade_apk";
+    private static final String PREF_PENDING_DOWNGRADE_VER = "pending_downgrade_ver";
+    private static final String PREF_PENDING_DOWNGRADE_TS = "pending_downgrade_ts";
+    private static final long PENDING_DOWNGRADE_TTL_MS = 24L * 60L * 60L * 1000L;
     private static final String GITHUB_RELEASES_LIST_URL =
             "https://api.github.com/repos/litvaerickson-spec/onyx-yandex-books/releases?per_page=50";
     private static final String GITHUB_RAW_VERSION_URL =
@@ -309,7 +314,7 @@ public class AppUpdateManager {
                 String lastError = null;
                 boolean anyHttp200 = false;
                 OkHttpClient client = HttpClientFactory.getClient();
-                String currentVer = getCurrentVersionName(context);
+                String currentVer = getInstance().getCurrentVersionName(context);
 
                 // Стратегия 1: GitHub Releases List
                 Response response1 = null;
@@ -859,74 +864,86 @@ public class AppUpdateManager {
                 InputStream in = null;
                 FileOutputStream out = null;
                 try {
-                    // Выбираем доступную для записи директорию Загрузок
-                    File downloadDir = resolveWritableDownloadDir(activity, true);
+                    // Очищаем все устаревшие установочные APK перед новой загрузкой
+                    final String fname = release.apkFileName != null ? release.apkFileName : "yandex-books-update.apk";
+                    clearPendingDowngrade(activity);
+                    cleanupObsoleteApksSync(activity, fname);
 
-                    String fname = release.apkFileName != null ? release.apkFileName : "yandex-books-update.apk";
+                    // Для прямого OTA-обновления сохраняем APK во временный кэш приложения,
+                    // чтобы не захламлять публичную папку /sdcard/Download при подключении по USB.
+                    File downloadDir = resolveOtaStagingDir(activity);
+
                     targetFile = new File(downloadDir, fname);
                     tmpFile = new File(downloadDir, fname + ".tmp");
 
-                    OkHttpClient client = HttpClientFactory.getClient();
-                    Request request = new Request.Builder()
-                            .url(release.apkDownloadUrl)
-                            .header("User-Agent", "OnyxYandexBooks-App/" + getCurrentVersionName(activity))
-                            .build();
+                    boolean alreadyDownloaded = targetFile.exists()
+                            && release.apkSize > 0
+                            && targetFile.length() == release.apkSize
+                            && isValidApkArchive(targetFile);
 
-                    response = client.newCall(request).execute();
-                    if (!response.isSuccessful() || response.body() == null) {
-                        throw new Exception("HTTP " + (response != null ? response.code() + " " + response.message() : "null"));
-                    }
+                    if (!alreadyDownloaded) {
+                        OkHttpClient client = HttpClientFactory.getClient();
+                        Request request = new Request.Builder()
+                                .url(release.apkDownloadUrl)
+                                .header("User-Agent", "OnyxYandexBooks-App/" + getCurrentVersionName(activity))
+                                .build();
 
-                    long contentLength = response.body().contentLength();
-                    if (contentLength <= 0 && release.apkSize > 0) {
-                        contentLength = release.apkSize;
-                    }
-
-                    in = response.body().byteStream();
-                    out = new FileOutputStream(tmpFile);
-                    byte[] buffer = new byte[8192];
-                    long totalRead = 0;
-                    int read;
-
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                        totalRead += read;
-                        if (contentLength > 0) {
-                            final int pct = Math.min(100, (int) ((totalRead * 100) / contentLength));
-                            final long curBytes = totalRead;
-                            final long totBytes = contentLength;
-                            mainHandler.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (isActivityAlive(activity) && progressDialog.isShowing()) {
-                                        progressDialog.setProgress(pct);
-                                        progressDialog.setMessage(String.format("Скачивание: %d%% (%.1f / %.1f МБ)",
-                                                pct, curBytes / (1024.0 * 1024.0), totBytes / (1024.0 * 1024.0)));
-                                    }
-                                }
-                            });
+                        response = client.newCall(request).execute();
+                        if (!response.isSuccessful() || response.body() == null) {
+                            throw new Exception("HTTP " + (response != null ? response.code() + " " + response.message() : "null"));
                         }
-                    }
 
-                    out.flush();
-                    out.close();
-                    out = null;
-                    in.close();
-                    in = null;
-                    response.close();
-                    response = null;
+                        long contentLength = response.body().contentLength();
+                        if (contentLength <= 0 && release.apkSize > 0) {
+                            contentLength = release.apkSize;
+                        }
 
-                    if (totalRead <= 0 || (release.apkSize > 0 && totalRead != release.apkSize)) {
-                        throw new Exception("Размер загруженного APK не совпадает (" + totalRead + " / " + release.apkSize + ")");
-                    }
-                    if (!isValidApkArchive(tmpFile)) {
-                        throw new Exception("Загруженный файл поврежден и не является корректным APK");
-                    }
-                    if (targetFile.exists()) {
-                        targetFile.delete();
-                    }
-                    if (!tmpFile.renameTo(targetFile)) {
-                        throw new Exception("Не удалось сохранить итоговый APK в " + targetFile.getAbsolutePath());
+                        in = response.body().byteStream();
+                        out = new FileOutputStream(tmpFile);
+                        byte[] buffer = new byte[8192];
+                        long totalRead = 0;
+                        int read;
+
+                        while ((read = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                            totalRead += read;
+                            if (contentLength > 0) {
+                                final int pct = Math.min(100, (int) ((totalRead * 100) / contentLength));
+                                final long curBytes = totalRead;
+                                final long totBytes = contentLength;
+                                mainHandler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isActivityAlive(activity) && progressDialog.isShowing()) {
+                                            progressDialog.setProgress(pct);
+                                            progressDialog.setMessage(String.format("Скачивание: %d%% (%.1f / %.1f МБ)",
+                                                    pct, curBytes / (1024.0 * 1024.0), totBytes / (1024.0 * 1024.0)));
+                                        }
+                                    }
+                                });
+                            }
+                        }
+
+                        out.flush();
+                        out.close();
+                        out = null;
+                        in.close();
+                        in = null;
+                        response.close();
+                        response = null;
+
+                        if (totalRead <= 0 || (release.apkSize > 0 && totalRead != release.apkSize)) {
+                            throw new Exception("Размер загруженного APK не совпадает (" + totalRead + " / " + release.apkSize + ")");
+                        }
+                        if (!isValidApkArchive(tmpFile)) {
+                            throw new Exception("Загруженный файл поврежден и не является корректным APK");
+                        }
+                        if (targetFile.exists()) {
+                            targetFile.delete();
+                        }
+                        if (!tmpFile.renameTo(targetFile)) {
+                            throw new Exception("Не удалось сохранить итоговый APK в " + targetFile.getAbsolutePath());
+                        }
                     }
 
                     // Даем права на чтение системному PackageInstaller
@@ -971,6 +988,270 @@ public class AppUpdateManager {
                 }
             }
         });
+    }
+
+    public static class ApkCleanupResult {
+        public int deletedFiles;
+        public long freedBytes;
+    }
+
+    /**
+     * Определяет, является ли файл установочным APK или недокачанным хвостом нашего приложения.
+     * Сторонние APK пользователя (NeoReader, AlReader и т.п.), книги и бэкапы никогда не затрагиваются.
+     */
+    public static boolean isAppInstallerArtifact(String fileName) {
+        if (TextUtils.isEmpty(fileName)) return false;
+        String trimmed = fileName.trim();
+        if (trimmed.contains("/") || trimmed.contains("\\")) return false;
+        String lower = trimmed.toLowerCase(java.util.Locale.US);
+        boolean matchesPrefix = lower.startsWith("yandex-books-lite")
+                || lower.startsWith("yandex-books-update")
+                || lower.startsWith("yandex_books_lite")
+                || lower.startsWith("yandex_books_update");
+        if (!matchesPrefix) return false;
+        return lower.endsWith(".apk") || lower.endsWith(".apk.tmp") || lower.endsWith(".apk.part");
+    }
+
+    /**
+     * Выбирает кэш-каталог для временного хранения APK при прямом OTA-обновлении,
+     * чтобы установочные файлы не накапливались в публичной папке /sdcard/Download.
+     */
+    private static File resolveOtaStagingDir(Context context) {
+        File[] candidates = (android.os.Build.VERSION.SDK_INT >= 24)
+                ? new File[]{
+                        context.getExternalCacheDir(),
+                        context.getCacheDir(),
+                        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                }
+                : new File[]{
+                        context.getExternalCacheDir(),
+                        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        new File("/sdcard/Download"),
+                        context.getCacheDir()
+                };
+        for (File dir : candidates) {
+            if (dir == null) continue;
+            if ((dir.exists() || dir.mkdirs()) && dir.canWrite()) {
+                return dir;
+            }
+        }
+        return context.getCacheDir();
+    }
+
+    /**
+     * Асинхронно удаляет устаревшие APK-файлы приложения в фоновом потоке (сериализовано с downloadExecutor).
+     */
+    public void cleanupObsoleteApksAsync(final Context context) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        downloadExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    cleanupObsoleteApksSync(appCtx, null);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Background APK cleanup failed: " + t.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
+     * Удаляет устаревшие установочные APK и .apk.tmp файлы нашего приложения
+     * из указанной директории, сохраняя при необходимости keepFileName.
+     */
+    public static ApkCleanupResult cleanupApksInDirectory(File dir, String keepFileName) {
+        ApkCleanupResult result = new ApkCleanupResult();
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return result;
+        File[] files = dir.listFiles();
+        if (files == null) return result;
+        for (File f : files) {
+            if (f == null || !f.isFile()) continue;
+            String name = f.getName();
+            if (!isAppInstallerArtifact(name)) continue;
+            if (keepFileName != null && keepFileName.equalsIgnoreCase(name)) continue;
+            long len = Math.max(0L, f.length());
+            if (f.delete()) {
+                result.deletedFiles++;
+                result.freedBytes += len;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Полная синхронная очистка устаревших APK нашего приложения из публичной папки Загрузок
+     * и всех внутренних/внешних кэшей приложения, включая удаление записей из DownloadManager и MTP.
+     */
+    public static ApkCleanupResult cleanupObsoleteApksSync(Context context, String explicitKeepFileName) {
+        ApkCleanupResult total = new ApkCleanupResult();
+        if (context == null) return total;
+
+        String protectedPublicApk = (explicitKeepFileName != null && !explicitKeepFileName.trim().isEmpty())
+                ? explicitKeepFileName.trim()
+                : resolveProtectedDowngradeFileName(context);
+
+        java.util.LinkedHashSet<String> seenCanonical = new java.util.LinkedHashSet<>();
+        java.util.List<String> deletedPublicPaths = new java.util.ArrayList<>();
+
+        File[] publicDirs = new File[]{
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                new File("/sdcard/Download")
+        };
+        for (File dir : publicDirs) {
+            if (dir == null || !dir.exists() || !dir.isDirectory()) continue;
+            String canon = safeCanonicalPath(dir);
+            if (!seenCanonical.add(canon)) continue;
+            File[] files = dir.listFiles();
+            if (files == null) continue;
+            for (File f : files) {
+                if (f == null || !f.isFile()) continue;
+                String name = f.getName();
+                if (!isAppInstallerArtifact(name)) continue;
+                if (protectedPublicApk != null && protectedPublicApk.equalsIgnoreCase(name)) continue;
+
+                long len = Math.max(0L, f.length());
+                String absPath = f.getAbsolutePath();
+                removeApkFromDownloadManager(context, f);
+                boolean removed = !f.exists() || f.delete();
+                if (removed) {
+                    total.deletedFiles++;
+                    total.freedBytes += len;
+                    deletedPublicPaths.add(absPath);
+                }
+            }
+        }
+
+        File[] privateDirs = new File[]{
+                context.getExternalCacheDir(),
+                context.getCacheDir(),
+                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                context.getExternalFilesDir(null)
+        };
+        for (File dir : privateDirs) {
+            if (dir == null || !dir.exists() || !dir.isDirectory()) continue;
+            String canon = safeCanonicalPath(dir);
+            if (!seenCanonical.add(canon)) continue;
+            ApkCleanupResult part = cleanupApksInDirectory(dir, explicitKeepFileName);
+            total.deletedFiles += part.deletedFiles;
+            total.freedBytes += part.freedBytes;
+        }
+
+        if (!deletedPublicPaths.isEmpty()) {
+            try {
+                MediaScannerConnection.scanFile(
+                        context.getApplicationContext(),
+                        deletedPublicPaths.toArray(new String[0]),
+                        null,
+                        null
+                );
+            } catch (Throwable ignored) {}
+        }
+
+        if (total.deletedFiles > 0) {
+            String msg = String.format(
+                    java.util.Locale.US,
+                    "Auto-cleaned %d obsolete APK(s), freed %.2f MB",
+                    total.deletedFiles,
+                    total.freedBytes / (1024.0 * 1024.0)
+            );
+            Log.i(TAG, msg);
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, msg);
+        }
+        return total;
+    }
+
+    private static String safeCanonicalPath(File dir) {
+        try {
+            return dir.getCanonicalPath();
+        } catch (Throwable ignored) {
+            return dir.getAbsolutePath();
+        }
+    }
+
+    private static void markPendingDowngrade(Context context, String apkFileName, String targetVersion) {
+        if (context == null || TextUtils.isEmpty(apkFileName)) return;
+        try {
+            context.getApplicationContext()
+                    .getSharedPreferences(INTERNAL_UPDATE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(PREF_PENDING_DOWNGRADE_APK, apkFileName.trim())
+                    .putString(PREF_PENDING_DOWNGRADE_VER, targetVersion != null ? targetVersion.trim() : "")
+                    .putLong(PREF_PENDING_DOWNGRADE_TS, System.currentTimeMillis())
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static void clearPendingDowngrade(Context context) {
+        if (context == null) return;
+        try {
+            context.getApplicationContext()
+                    .getSharedPreferences(INTERNAL_UPDATE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(PREF_PENDING_DOWNGRADE_APK)
+                    .remove(PREF_PENDING_DOWNGRADE_VER)
+                    .remove(PREF_PENDING_DOWNGRADE_TS)
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static String resolveProtectedDowngradeFileName(Context context) {
+        if (context == null) return null;
+        try {
+            android.content.SharedPreferences sp = context.getApplicationContext()
+                    .getSharedPreferences(INTERNAL_UPDATE_PREFS, Context.MODE_PRIVATE);
+            String apk = sp.getString(PREF_PENDING_DOWNGRADE_APK, "");
+            if (TextUtils.isEmpty(apk)) return null;
+            String targetVer = sp.getString(PREF_PENDING_DOWNGRADE_VER, "");
+            long ts = sp.getLong(PREF_PENDING_DOWNGRADE_TS, 0L);
+            long age = System.currentTimeMillis() - ts;
+            String currentVer = getInstance().getCurrentVersionName(context);
+            if (age < -300000L || age > PENDING_DOWNGRADE_TTL_MS
+                    || (!TextUtils.isEmpty(targetVer) && targetVer.equalsIgnoreCase(currentVer))) {
+                clearPendingDowngrade(context);
+                return null;
+            }
+            return apk;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void removeApkFromDownloadManager(Context context, File apkFile) {
+        if (context == null || apkFile == null) return;
+        android.database.Cursor c = null;
+        try {
+            DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            DownloadManager.Query q = new DownloadManager.Query();
+            c = dm.query(q);
+            if (c == null) return;
+            int idIdx = c.getColumnIndex(DownloadManager.COLUMN_ID);
+            int titleIdx = c.getColumnIndex(DownloadManager.COLUMN_TITLE);
+            int uriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI);
+            String targetName = apkFile.getName();
+            while (c.moveToNext()) {
+                if (idIdx < 0) continue;
+                String rowTitle = titleIdx >= 0 ? c.getString(titleIdx) : null;
+                String rowUri = uriIdx >= 0 ? c.getString(uriIdx) : null;
+                boolean match = targetName.equalsIgnoreCase(rowTitle)
+                        || (rowUri != null && rowUri.toLowerCase(java.util.Locale.US)
+                        .endsWith("/" + targetName.toLowerCase(java.util.Locale.US)));
+                if (match) {
+                    long id = c.getLong(idIdx);
+                    try {
+                        dm.remove(id);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) {
+                try { c.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private static File resolveWritableDownloadDir(Context context, boolean allowPrivateFallback) {
@@ -1073,7 +1354,7 @@ public class AppUpdateManager {
                 final java.util.List<ReleaseInfo> list = new java.util.ArrayList<>();
                 String err = null;
                 OkHttpClient client = HttpClientFactory.getClient();
-                String currentVer = getCurrentVersionName(context);
+                String currentVer = getInstance().getCurrentVersionName(context);
 
                 Response response = null;
                 try {
@@ -1388,6 +1669,8 @@ public class AppUpdateManager {
                         throw new Exception("Нет прав на запись в папку «Загрузки» (/sdcard/Download). Выдайте разрешение памяти приложению.");
                     }
                     final String fname = release.apkFileName != null ? release.apkFileName : ("yandex-books-lite-" + release.tagName + ".apk");
+                    // Удаляем все остальные устаревшие APK, оставляя только целевой файл отката
+                    cleanupObsoleteApksSync(activity, fname);
                     final File targetFile = new File(downloadDir, fname);
                     tmpFile = new File(downloadDir, fname + ".tmp");
 
@@ -1474,6 +1757,7 @@ public class AppUpdateManager {
                         });
                     }
                     targetFile.setReadable(true, false);
+                    markPendingDowngrade(activity, fname, release.versionName);
 
                     boolean registeredInDm = registerApkInSystemDownloads(activity, targetFile, release.tagName);
 
