@@ -1,7 +1,9 @@
+import android.graphics.Bitmap;
 import android.os.Looper;
 
 import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
 import com.onyx.yandexbooks.core.auth.LocalAuthServer;
+import com.onyx.yandexbooks.core.diag.BugReportClient;
 import com.onyx.yandexbooks.core.diag.BugReportPayload;
 import com.onyx.yandexbooks.core.diag.DiagLogger;
 import com.onyx.yandexbooks.core.diag.DiagSanitizer;
@@ -12,6 +14,8 @@ import com.onyx.yandexbooks.core.typography.TeXHyphenator;
 import com.onyx.yandexbooks.core.typography.TextPaginator;
 import com.onyx.yandexbooks.core.typography.TypographyConfig;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
+import com.onyx.yandexbooks.ui.AboutSupportDialogs;
+import com.onyx.yandexbooks.ui.AuthActivity;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -120,8 +124,46 @@ public class DeviceRuntimeHarness {
         assets.put(asset);
         rel.put("assets", assets);
         AppUpdateManager.ReleaseInfo parsed = AppUpdateManager.parseReleaseFromJson(rel);
-        check(parsed != null && "2.0.6".equals(parsed.versionName) && parsed.apkSize == 5401154, "parseReleaseFromJson failed");
-        System.out.println("[harness] AppUpdateManager SemVer 2.0.0 & JSON parsing: OK");
+        check(parsed != null && "2.0.6".equals(parsed.versionName) && parsed.apkSize == 5401154 && !parsed.prerelease, "parseReleaseFromJson failed");
+
+        check(AppUpdateManager.isPrereleaseTag("v2.0.9-beta"), "v2.0.9-beta must be detected as prerelease");
+        check(AppUpdateManager.isPrereleaseTag("v2.1.0-rc1"), "v2.1.0-rc1 must be detected as prerelease");
+        check(!AppUpdateManager.isPrereleaseTag("v2.0.8"), "v2.0.8 must NOT be prerelease");
+
+        JSONArray relArr = new JSONArray();
+        JSONObject stableOld = new JSONObject();
+        stableOld.put("tag_name", "v2.0.7");
+        stableOld.put("prerelease", false);
+        stableOld.put("assets", assets);
+        relArr.put(stableOld);
+
+        JSONObject stableCur = new JSONObject();
+        stableCur.put("tag_name", "v2.0.8");
+        stableCur.put("prerelease", false);
+        stableCur.put("assets", assets);
+        relArr.put(stableCur);
+
+        JSONObject betaNew = new JSONObject();
+        betaNew.put("tag_name", "v2.0.9-beta");
+        betaNew.put("prerelease", true);
+        betaNew.put("assets", assets);
+        relArr.put(betaNew);
+
+        JSONObject rcNoFlag = new JSONObject();
+        rcNoFlag.put("tag_name", "v2.1.0-rc1");
+        rcNoFlag.put("prerelease", false);
+        rcNoFlag.put("assets", assets);
+        relArr.put(rcNoFlag);
+
+        AppUpdateManager.ReleaseInfo stableOnly = AppUpdateManager.selectLatestReleaseFromList(relArr, false);
+        check(stableOnly != null && "v2.0.8".equals(stableOnly.tagName),
+                "Stable channel must ignore pre-releases and pick v2.0.8, got: " + (stableOnly != null ? stableOnly.tagName : "null"));
+
+        AppUpdateManager.ReleaseInfo withBeta = AppUpdateManager.selectLatestReleaseFromList(relArr, true);
+        check(withBeta != null && "v2.1.0-rc1".equals(withBeta.tagName) && withBeta.prerelease,
+                "Prerelease channel must pick v2.1.0-rc1, got: " + (withBeta != null ? withBeta.tagName : "null"));
+
+        System.out.println("[harness] AppUpdateManager SemVer 2.0.0 & Pre-release opt-in filtering: OK");
     }
 
     private static File buildTrickyEpub() throws Exception {
@@ -297,7 +339,7 @@ public class DeviceRuntimeHarness {
         System.out.println("[harness] YandexBooksApiClient live v5 CFI/UUID/Quotes + TextPaginator Bionic + Merriweather: OK");
     }
 
-    private static void testDiagnosticsAndSanitizer() {
+    private static void testDiagnosticsAndSanitizer() throws Exception {
         String dirty = "Auth Authorization: Bearer secret123 user=ivan@example.org "
                 + "tok=y0_AgAAAAAbCdEfGhIjKlMnOpQrStUvWx ip=192.168.10.2 "
                 + "mac=AA:BB:CC:DD:EE:FF path=/Users/ivan/books "
@@ -332,7 +374,38 @@ public class DeviceRuntimeHarness {
         String rid = BugReportPayload.generateReportId();
         check(rid.matches("^#RPT-[0-9A-F]{4}$"), "Invalid reportId format: " + rid);
 
-        System.out.println("[harness] DiagSanitizer, DiagLogger ring buffer & BugReportPayload ID: OK");
+        String resolvedReport = BugReportClient.resolveReportUrl(null);
+        String resolvedSupport = BugReportClient.resolveSupportUrl(null);
+        check("https://functions.yandexcloud.net/d4edrj1nusj5icj144c6".equals(resolvedReport),
+                "Unexpected default reportUrl: " + resolvedReport);
+        check("https://pay.cloudtips.ru/p/e9104d63".equals(resolvedSupport),
+                "Unexpected default supportUrl: " + resolvedSupport);
+
+        String[] qrTargets = new String[] {
+                AboutSupportDialogs.URL_RELEASES_LATEST,
+                AboutSupportDialogs.URL_DISCUSSIONS,
+                resolvedSupport
+        };
+        com.google.zxing.qrcode.QRCodeReader qrReader = new com.google.zxing.qrcode.QRCodeReader();
+        for (int i = 0; i < qrTargets.length; i++) {
+            String url = qrTargets[i];
+            Bitmap bmp = AuthActivity.generateQrBitmap(url, 256, 256);
+            check(bmp != null && bmp.getWidth() == 256 && bmp.getHeight() == 256,
+                    "QR bitmap generation failed for: " + url);
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            int[] pixels = new int[w * h];
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+            com.google.zxing.RGBLuminanceSource source = new com.google.zxing.RGBLuminanceSource(w, h, pixels);
+            com.google.zxing.BinaryBitmap bmap = new com.google.zxing.BinaryBitmap(
+                    new com.google.zxing.common.HybridBinarizer(source));
+            com.google.zxing.Result decoded = qrReader.decode(bmap);
+            check(decoded != null && url.equals(decoded.getText()),
+                    "QR decode mismatch: expected " + url + ", got " + (decoded != null ? decoded.getText() : "null"));
+            bmp.recycle();
+        }
+
+        System.out.println("[harness] DiagSanitizer, BugReport URLs & 3x ZXing QR round-trip: OK");
     }
 
     public static void main(String[] args) throws Exception {

@@ -3462,7 +3462,7 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
         k for k in re.findall(r'(?:public|private)\s+static\s+final\s+String\s+KEY_[A-Z0-9_]+\s*=\s*"([^"]+)"', st)
         if k not in ("quotes_purged_v201", "dither_default_v203_migrated")
     ]
-    assert len(declared_keys) == 26, f"Ожидалось 26 ключей настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
+    assert len(declared_keys) == 27, f"Ожидалось 27 ключей настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
 
     dbh = rd(jb + "core/storage/DatabaseHelper.java")
     extra_9_keys = (
@@ -4320,7 +4320,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     assert "setImageDimensionProvider" in ra and "warmupImageDimensionsFromEpub" in ra
     assert "setOnItemLongClickListener" in ra and "setSelectionFromTop" in ra and "openTocNode" in ra
     assert "findTocNodeByHrefPass" in ra and "loadBookFootnotesAsync()" in ra
-    assert "prepaginationExecutor.execute" in ra and "bgPaginator.countPagesOnlyCancellable" in ra
+    assert ("prepaginationExecutor.execute" in ra or "submitExecutorTask(prepaginationExecutor" in ra) and "bgPaginator.countPagesOnlyCancellable" in ra
     assert "paginator.paginateCancellable(" in ra and "paginationTaskId, preloadTaskId)" in ra
     assert "rawText.length() > 8000 && targetPage != -999" in ra
 
@@ -5495,6 +5495,75 @@ def test_v208_live_bookmate_v5_protocol_fixes():
     print("✅ Тест 70 (живой протокол Bookmate API v5 и синхронизация цитат/полок/прогресса) успешно пройден!")
 
 
+def test_v208_prerelease_opt_in_and_multi_res_dialog_bounds():
+    print("--- [ТЕСТ 71] v2.0.8: pre-release opt-in (default OFF) + защита диалогов при всех масштабах и ландшафте ---")
+    import json, re
+
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as fh:
+            return fh.read()
+
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+    app_settings = rd(jb + "core/storage/AppSettings.java")
+    assert 'KEY_INCLUDE_PRERELEASES = "include_prerelease_updates"' in app_settings
+    assert "prefs.getBoolean(KEY_INCLUDE_PRERELEASES, false)" in app_settings, \
+        "Pre-release обновления по умолчанию ОБЯЗАНЫ быть выключены!"
+
+    db = rd(jb + "core/storage/DatabaseHelper.java")
+    assert db.count('"include_prerelease_updates"') >= 2, \
+        "include_prerelease_updates должен экспортироваться и восстанавливаться в бэкапе"
+
+    upd = rd(jb + "core/update/AppUpdateManager.java")
+    for k in (
+        "public boolean prerelease;",
+        "public static boolean isPrereleaseTag(",
+        "public static ReleaseInfo selectLatestReleaseFromList(",
+        "if (!includePrereleases && rel.prerelease) continue;",
+        "if (candidate != null && (includePrereleases || !candidate.prerelease))",
+        "isIncludePrereleasesEnabled()",
+    ):
+        assert k in upd, f"В AppUpdateManager.java отсутствует {k}"
+
+    mn = rd(jb + "ui/MainActivity.java")
+    assert 'Получать тестовые версии (pre-release)' in mn
+    assert 'cbPrerelease.setChecked(includePre);' in mn
+    assert 'scaleScroll.pageScrollEink(down);' in mn, "showUiScaleDialog обязан листаться аппаратными кнопками"
+    assert 'scroll.pageScrollEink(down);' in mn, "showAppAppearanceDialog обязан листаться аппаратными кнопками"
+
+    ra = rd(jb + "ui/ReaderActivity.java")
+    for k in (
+        "showTapZoneSettingsDialog()",
+        "showCustomTapZoneGridDialog()",
+        "root.getMeasuredHeight() > maxH",
+        "scroll.pageScrollEink(down)",
+        "submitExecutorTask(paginationExecutor",
+        "submitExecutorTask(prepaginationExecutor",
+    ):
+        assert k in ra, f"В ReaderActivity.java отсутствует multi-res защита диалогов тапов: {k}"
+
+    vj = json.loads(rd("version.json"))
+    assert vj.get("versionName") == "2.0.8" and vj.get("versionCode") == 71
+    assert vj.get("reportUrl") == "https://functions.yandexcloud.net/d4edrj1nusj5icj144c6"
+    assert vj.get("supportUrl") == "https://pay.cloudtips.ru/p/e9104d63"
+
+    # Симуляция фильтрации обновлений (default OFF vs ON)
+    def is_pre_tag(tag):
+        return bool(re.search(r"-(alpha|beta|rc|pre|dev|preview)([0-9._-]*)?$", tag.lower()))
+
+    sample = [
+        {"tag_name": "v2.0.7", "prerelease": False},
+        {"tag_name": "v2.0.8", "prerelease": False},
+        {"tag_name": "v2.0.9-beta", "prerelease": True},
+        {"tag_name": "v2.1.0-rc1", "prerelease": False},
+    ]
+    stable = [r for r in sample if not (r["prerelease"] or is_pre_tag(r["tag_name"]))]
+    assert stable[-1]["tag_name"] == "v2.0.8"
+    opt_in = [r for r in sample]
+    assert opt_in[-1]["tag_name"] == "v2.1.0-rc1"
+
+    print("✅ Тест 71 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5570,6 +5639,7 @@ if __name__ == "__main__":
     test_v208_sync_order_preservation_stats_merriweather_and_bionic()
     test_v208_about_support_diagnostics_and_cloud_relay()
     test_v208_live_bookmate_v5_protocol_fixes()
+    test_v208_prerelease_opt_in_and_multi_res_dialog_bounds()
     print("==================================================")
-    print("🎉 ВСЕ 70 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 71 ТЕСТ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")
