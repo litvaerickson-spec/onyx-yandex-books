@@ -1,0 +1,109 @@
+package com.onyx.yandexbooks.core.diag;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.Date;
+import java.util.Deque;
+import java.util.Locale;
+
+/**
+ * Лёгкий потокобезопасный кольцевой буфер диагностических событий в памяти.
+ * Хранит последние 180 записей для анонимного технического отчёта об ошибках.
+ */
+public final class DiagLogger {
+
+    public static final int MAX_ENTRIES = 180;
+    private static final int MAX_MESSAGE_LEN = 260;
+
+    private static final Object LOCK = new Object();
+    private static final Deque<String> RING = new ArrayDeque<String>(MAX_ENTRIES + 1);
+
+    private DiagLogger() {}
+
+    public static void i(String tag, String message) {
+        append("I", tag, message);
+    }
+
+    public static void w(String tag, String message) {
+        append("W", tag, message);
+    }
+
+    public static void e(String tag, String message) {
+        append("E", tag, message);
+    }
+
+    public static void e(String tag, String message, Throwable t) {
+        String suffix = (t != null)
+                ? (" | " + t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : ""))
+                : "";
+        append("E", tag, (message != null ? message : "") + suffix);
+    }
+
+    private static void append(String level, String tag, String message) {
+        String safeTag = (tag != null && !tag.trim().isEmpty()) ? tag.trim() : "App";
+        String cleanMsg = DiagSanitizer.capLength(
+                DiagSanitizer.sanitize(message != null ? message.replace('\n', ' ').replace('\r', ' ').trim() : ""),
+                MAX_MESSAGE_LEN);
+        String ts = formatTime(System.currentTimeMillis());
+        String line = "[" + ts + "] " + level + "/" + safeTag + ": " + cleanMsg;
+        synchronized (LOCK) {
+            while (RING.size() >= MAX_ENTRIES) {
+                RING.pollFirst();
+            }
+            RING.addLast(line);
+        }
+    }
+
+    private static String formatTime(long ms) {
+        try {
+            SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
+            return sdf.format(new Date(ms));
+        } catch (Throwable ignored) {
+            return String.valueOf(ms / 1000L);
+        }
+    }
+
+    public static String dumpFormatted() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (LOCK) {
+            if (RING.isEmpty()) {
+                return "(записей пока нет)";
+            }
+            for (String entry : RING) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(entry);
+            }
+        }
+        return sb.toString();
+    }
+
+    public static int getEntryCount() {
+        synchronized (LOCK) {
+            return RING.size();
+        }
+    }
+
+    public static void clear() {
+        synchronized (LOCK) {
+            RING.clear();
+        }
+    }
+
+    /**
+     * Удобный хелпер для сохранения краткого stack trace без спама.
+     */
+    public static String formatThrowableShort(Throwable t) {
+        if (t == null) return "";
+        try {
+            StringWriter sw = new StringWriter();
+            PrintWriter pw = new PrintWriter(sw);
+            t.printStackTrace(pw);
+            pw.flush();
+            return DiagSanitizer.capLength(DiagSanitizer.sanitize(sw.toString()), 1200);
+        } catch (Throwable ignored) {
+            return t.getClass().getName();
+        }
+    }
+}

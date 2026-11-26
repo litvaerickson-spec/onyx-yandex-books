@@ -114,8 +114,30 @@ public class MainActivity extends Activity {
     private static boolean sUpdateCheckedSuccessfully = false;
     private static long sLastScaleRecreateMs = 0L;
     private boolean waitingStoragePermissionForRestore = false;
+    private boolean crashDialogCheckedThisLaunch = false;
     private long lastAutoBackupMs = 0L;
     private BroadcastReceiver networkReceiver;
+
+    private final AboutSupportDialogs.DialogRegistry supportDialogRegistry = new AboutSupportDialogs.DialogRegistry() {
+        @Override
+        public void onDialogCreated(Dialog dialog) {
+            registerActiveDialog(dialog);
+        }
+    };
+
+    private void scheduleCrashRecoveryDialogIfNeeded() {
+        if (crashDialogCheckedThisLaunch) return;
+        crashDialogCheckedThisLaunch = true;
+        if (!com.onyx.yandexbooks.core.diag.CrashHandler.hasPendingCrash(this)) return;
+        mainUiHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isActivityAlive() && !isAuthLaunching) {
+                    AboutSupportDialogs.showCrashRecoveryDialog(MainActivity.this, supportDialogRegistry);
+                }
+            }
+        }, 450L);
+    }
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -325,6 +347,7 @@ public class MainActivity extends Activity {
             loadBooks(currentShelf);
             syncManager.flushOfflineQueue();
             checkAppUpdate(false);
+            scheduleCrashRecoveryDialogIfNeeded();
         }
     }
 
@@ -642,6 +665,21 @@ public class MainActivity extends Activity {
         }, density);
         listLayout.addView(btnRefresh);
 
+        Button btnAboutSupport = createMenuButton("О программе / Сообщить об ошибке", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                AboutSupportDialogs.showAboutDialog(MainActivity.this, supportDialogRegistry, new Runnable() {
+                    @Override
+                    public void run() {
+                        showMainMenuDialog();
+                    }
+                });
+            }
+        }, density);
+        btnAboutSupport.setBackgroundResource(R.drawable.btn_eink_primary);
+        listLayout.addView(btnAboutSupport);
+
         Button btnLogoutItem = createMenuButton("Выйти из аккаунта", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -715,13 +753,19 @@ public class MainActivity extends Activity {
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final int targetW = (int) (dm.widthPixels * 0.90);
-        final int targetH = Math.min((int) (dm.heightPixels * 0.90), (int) (515 * density));
+        final int targetH = Math.min((int) (dm.heightPixels * 0.92), (int) (595 * density));
         dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
             @Override
             public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
                 if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP
-                        || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        menuScroll.pageScrollEink(down);
+                    }
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                     return true;
                 }
                 return false;
@@ -1262,11 +1306,15 @@ public class MainActivity extends Activity {
         btn.setTypeface(null, Typeface.BOLD);
         btn.setTextColor(Color.BLACK);
         btn.setBackgroundResource(R.drawable.btn_eink);
-        btn.setPadding(0, 0, 0, 0);
-        btn.setSingleLine(true);
-        btn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (34 * density));
-        lp.setMargins(0, 0, 0, (int) (5 * density));
+        btn.setPadding((int) (8 * density), (int) (3 * density), (int) (8 * density), (int) (3 * density));
+        btn.setSingleLine(false);
+        btn.setMaxLines(2);
+        int minH = (int) (34 * density);
+        btn.setMinimumHeight(minH);
+        btn.setMinHeight(minH);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, (int) (4 * density));
         btn.setLayoutParams(lp);
         btn.setOnClickListener(listener);
         return btn;

@@ -212,6 +212,7 @@ public class SyncManager {
                         ReadingProgress latest = dbHelper.getProgress(snapshot.getBookUuid());
                         if (latest == null || latest.getTimestamp() <= snapshot.getTimestamp()) {
                             Log.w(TAG, "Failed to send progress: " + errorMessage + ". Enqueuing.");
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Send progress failed, queued: " + errorMessage);
                             dbHelper.enqueueOfflineProgress(snapshot);
                         } else {
                             Log.d(TAG, "Skipping enqueue for superseded progress error (" + snapshot.getTimestamp() + " < " + latest.getTimestamp() + ")");
@@ -226,6 +227,7 @@ public class SyncManager {
             });
         } catch (Throwable t) {
             Log.e(TAG, "Error in saveAndSyncProgress", t);
+            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "saveAndSyncProgress error", t);
             if (resultCallback != null) {
                 resultCallback.onError(t.getMessage());
             }
@@ -355,6 +357,7 @@ public class SyncManager {
                 public void onError(String errorMessage) {
                     try {
                         Log.w(TAG, "Sync retry failed for book " + p.getBookUuid() + ": " + errorMessage + ". Will retry later.");
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Flush item failed: " + errorMessage);
                         checkDone();
                     } finally {
                         onCloudSyncFinished();

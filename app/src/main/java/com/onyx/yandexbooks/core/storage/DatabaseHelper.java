@@ -1240,12 +1240,14 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             internalSaveProgress(progress);
         } catch (Throwable t) {
             android.util.Log.e("DatabaseHelper", "Failed to save progress, applying schema auto-heal", t);
+            com.onyx.yandexbooks.core.diag.DiagLogger.e("DatabaseHelper", "saveProgress auto-heal", t);
             try {
                 SQLiteDatabase db = getWritableDatabase();
                 ensureSchemaMigration(db);
                 internalSaveProgress(progress);
             } catch (Throwable fallbackErr) {
                 android.util.Log.e("DatabaseHelper", "Critical: saveProgress fallback failed", fallbackErr);
+                com.onyx.yandexbooks.core.diag.DiagLogger.e("DatabaseHelper", "saveProgress fallback failed", fallbackErr);
             }
         }
     }

@@ -301,6 +301,7 @@ public class AppUpdateManager {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Releases list fetch failed, falling back to version.json / latest", e);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Releases list failed: " + e.getMessage());
                     lastError = e.getMessage();
                 } finally {
                     if (response1 != null) {
@@ -321,10 +322,12 @@ public class AppUpdateManager {
                         if (response2.isSuccessful() && response2.body() != null) {
                             String jsonStr = response2.body().string();
                             JSONObject json = new JSONObject(jsonStr);
+                            syncRemoteConfigFromVersionJson(context, json);
                             foundRelease = parseReleaseFromJson(json);
                         }
                     } catch (Exception e) {
                         Log.w(TAG, "Raw version.json fallback failed", e);
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Raw version.json failed: " + e.getMessage());
                     } finally {
                         if (response2 != null) {
                             try { response2.close(); } catch (Throwable ignored) {}
@@ -358,6 +361,7 @@ public class AppUpdateManager {
                 }
 
                 if (foundRelease == null) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Update check failed: " + (lastError != null ? lastError : "offline"));
                     postResult(callback, false, null, "Не удалось проверить обновления: " + (lastError != null ? lastError : "нет связи"));
                     return;
                 }
@@ -366,6 +370,22 @@ public class AppUpdateManager {
                 postResult(callback, isNewer, foundRelease, isNewer ? "Доступно обновление" : "У вас последняя версия");
             }
         });
+    }
+
+    private static void syncRemoteConfigFromVersionJson(Context context, JSONObject json) {
+        if (context == null || json == null) return;
+        try {
+            com.onyx.yandexbooks.core.storage.AppSettings settings =
+                    new com.onyx.yandexbooks.core.storage.AppSettings(context);
+            String reportUrl = json.optString("reportUrl", "").trim();
+            if (!reportUrl.isEmpty() && reportUrl.startsWith("https://")) {
+                settings.setReportUrl(reportUrl);
+            }
+            String supportUrl = json.optString("supportUrl", "").trim();
+            if (!supportUrl.isEmpty() && supportUrl.startsWith("https://")) {
+                settings.setSupportUrl(supportUrl);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void postResult(final UpdateCheckCallback callback, final boolean updateAvailable,

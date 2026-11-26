@@ -2,6 +2,9 @@ import android.os.Looper;
 
 import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
 import com.onyx.yandexbooks.core.auth.LocalAuthServer;
+import com.onyx.yandexbooks.core.diag.BugReportPayload;
+import com.onyx.yandexbooks.core.diag.DiagLogger;
+import com.onyx.yandexbooks.core.diag.DiagSanitizer;
 import com.onyx.yandexbooks.core.epub.EpubFormatting;
 import com.onyx.yandexbooks.core.epub.EpubParser;
 import com.onyx.yandexbooks.core.typography.FontHelper;
@@ -261,6 +264,44 @@ public class DeviceRuntimeHarness {
         System.out.println("[harness] YandexBooksApiClient CFI/UUID + TextPaginator Bionic + Merriweather: OK");
     }
 
+    private static void testDiagnosticsAndSanitizer() {
+        String dirty = "Auth Authorization: Bearer secret123 user=ivan@example.org "
+                + "tok=y0_AgAAAAAbCdEfGhIjKlMnOpQrStUvWx ip=192.168.10.2 "
+                + "mac=AA:BB:CC:DD:EE:FF path=/Users/ivan/books "
+                + "Android 4.2.2 v2.0.8 other=AQAD1234567890";
+        String clean = DiagSanitizer.sanitize(dirty);
+        check(!clean.contains("y0_AgAAAA"), "OAuth y0_ token must be redacted: " + clean);
+        check(!clean.contains("AQAD1234567890"), "AQAD token must be redacted: " + clean);
+        check(!clean.contains("secret123"), "Bearer header must be redacted: " + clean);
+        check(!clean.contains("ivan@example.org"), "Email must be redacted: " + clean);
+        check(!clean.contains("192.168.10.2"), "IPv4 must be redacted: " + clean);
+        check(!clean.contains("AA:BB:CC:DD:EE:FF"), "MAC must be redacted: " + clean);
+        check(!clean.contains("/Users/ivan/"), "User path must be redacted: " + clean);
+        check(clean.contains("4.2.2") && clean.contains("v2.0.8"),
+                "Android/app version numbers must remain intact: " + clean);
+
+        String stack = "Device: ONYX Darwin 7\njava.lang.NullPointerException: boom\n"
+                + "\tat com.onyx.yandexbooks.core.typography.TextPaginator.layout(TextPaginator.java:418)\n";
+        String summaryLine = DiagSanitizer.extractFirstExceptionLine(stack);
+        check("NullPointerException (TextPaginator.java:418)".equals(summaryLine),
+                "Unexpected crash summary line: " + summaryLine);
+
+        DiagLogger.clear();
+        for (int i = 0; i < 210; i++) {
+            DiagLogger.i("Harness", "msg " + i + " y0_AgAAAAAbCdEfGhIjKlMn");
+        }
+        check(DiagLogger.getEntryCount() == DiagLogger.MAX_ENTRIES,
+                "Ring buffer must stay bounded at " + DiagLogger.MAX_ENTRIES);
+        String dump = DiagLogger.dumpFormatted();
+        check(!dump.contains("y0_AgAAAA"), "Ring log dump must remain sanitized");
+        DiagLogger.clear();
+
+        String rid = BugReportPayload.generateReportId();
+        check(rid.matches("^#RPT-[0-9A-F]{4}$"), "Invalid reportId format: " + rid);
+
+        System.out.println("[harness] DiagSanitizer, DiagLogger ring buffer & BugReportPayload ID: OK");
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("=== DeviceRuntimeHarness on Real Android Runtime ===");
         if (Looper.getMainLooper() == null) {
@@ -275,6 +316,7 @@ public class DeviceRuntimeHarness {
                     testAppUpdateSemVerAndJson();
                     testEpubCssCfiHyphenation();
                     testApiCfiHelpers();
+                    testDiagnosticsAndSanitizer();
                     System.out.println("=== ALL DEVICE RUNTIME HARNESS TESTS PASSED ===");
                 } catch (Throwable t) {
                     failure.set(t);

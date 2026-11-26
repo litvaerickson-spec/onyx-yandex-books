@@ -352,6 +352,7 @@ public class YandexBooksApiClient {
                     }
                 } catch (Exception e) {
                     Log.e(TAG, "Error parsing library page " + page, e);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Library page " + page + " parse error", e);
                     if (!accumulated.isEmpty()) {
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     } else {
@@ -2415,14 +2416,18 @@ public class YandexBooksApiClient {
                         return true;
                     }
                     Log.w(TAG, "GraphQL ProgressUpdated returned value=false: " + respStr);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "ProgressUpdated value=false");
                 } else if (hasErr) {
                     Log.w(TAG, "GraphQL ProgressUpdated returned errors: " + errs);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "ProgressUpdated GQL error: " + errs);
                 }
             } else {
                 Log.w(TAG, "GraphQL ProgressUpdated returned null response");
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "ProgressUpdated null response");
             }
         } catch (Exception e) {
             Log.w(TAG, "GraphQL ProgressUpdated exception: " + e.getMessage());
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "ProgressUpdated exception: " + e.getMessage());
         }
         return false;
     }

@@ -74,6 +74,8 @@ public class AppSettings {
 
     private static final String KEY_QUOTES_PURGED_V201 = "quotes_purged_v201";
     private static final String KEY_DITHER_DEFAULT_V203_MIGRATED = "dither_default_v203_migrated";
+    private static final String REMOTE_CACHE_REPORT_URL = "diag_report_url";
+    private static final String REMOTE_CACHE_SUPPORT_URL = "support_url";
 
     private final SharedPreferences prefs;
 
@@ -344,5 +346,21 @@ public class AppSettings {
 
     public void setQuotesPurgedV201(boolean purged) {
         prefs.edit().putBoolean(KEY_QUOTES_PURGED_V201, purged).apply();
+    }
+
+    public String getReportUrl() {
+        return prefs.getString(REMOTE_CACHE_REPORT_URL, "");
+    }
+
+    public void setReportUrl(String url) {
+        prefs.edit().putString(REMOTE_CACHE_REPORT_URL, url != null ? url.trim() : "").apply();
+    }
+
+    public String getSupportUrl() {
+        return prefs.getString(REMOTE_CACHE_SUPPORT_URL, "");
+    }
+
+    public void setSupportUrl(String url) {
+        prefs.edit().putString(REMOTE_CACHE_SUPPORT_URL, url != null ? url.trim() : "").apply();
     }
 }

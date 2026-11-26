@@ -29,13 +29,16 @@ public class SecurityProvider {
                 // Вставляем на первое место в списке провайдеров
                 int position = Security.insertProviderAt(provider, 1);
                 Log.i(TAG, "Conscrypt provider installed at position " + position);
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Conscrypt installed at pos=" + position);
                 isInitialized = true;
                 return true;
             }
         } catch (ClassNotFoundException e) {
             Log.w(TAG, "Conscrypt library not found in classpath. Relying on system SSL engine.");
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Conscrypt missing, using system SSL");
         } catch (Throwable t) {
             Log.e(TAG, "Failed to initialize Conscrypt provider", t);
+            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Conscrypt init failed", t);
         }
 
         return false;

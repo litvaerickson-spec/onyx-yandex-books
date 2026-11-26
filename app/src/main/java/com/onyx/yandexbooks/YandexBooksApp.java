@@ -21,6 +21,9 @@ public class YandexBooksApp extends Application {
         super.onCreate();
         instance = this;
 
+        // 0. Установка перехватчика падений и кольцевого диагностического буфера
+        com.onyx.yandexbooks.core.diag.CrashHandler.install(this);
+
         // 1. Активация современного TLS 1.2 / TLS 1.3 через Conscrypt
         boolean securityInitialized = SecurityProvider.initializeSecurityProvider();
         if (securityInitialized) {

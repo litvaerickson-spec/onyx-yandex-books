@@ -1,0 +1,2 @@
+# Используется только стандартная библиотека Python 3 (smtplib, email, json, hmac, hashlib).
+# Внешние PyPI-зависимости не требуются для быстрого холодного старта в Yandex Cloud Functions.

@@ -72,6 +72,14 @@ echo "[3/6] Конвертация в Dalvik DEX (D8)..."
   $(find build/classes -name "*.class") libs/*.jar
 
 echo "[4/6] Упаковка ресурсов и манифеста в APK..."
+USER_GUIDE_SRC="docs/guides/YandexBooksLite_UserGuide_v${VERSION}.pdf"
+if [ ! -f "$USER_GUIDE_SRC" ]; then
+  USER_GUIDE_SRC="$(ls -t docs/guides/YandexBooksLite_UserGuide*.pdf 2>/dev/null | head -n1 || true)"
+fi
+if [ -n "$USER_GUIDE_SRC" ] && [ -f "$USER_GUIDE_SRC" ]; then
+  mkdir -p app/src/main/assets
+  cp -f "$USER_GUIDE_SRC" app/src/main/assets/user_guide.pdf
+fi
 "$BUILD_TOOLS/aapt" package -f \
   -M app/src/main/AndroidManifest.xml \
   -S app/src/main/res \
@@ -113,8 +121,8 @@ fi
   --out "$TARGET_APK" \
   build/aligned.apk
 
-# Очистка промежуточных APK файлов из build/
-rm -f build/unaligned.apk build/aligned.apk
+# Очистка промежуточных файлов из build/ и sidecar-подписи .idsig
+rm -f build/unaligned.apk build/aligned.apk "${TARGET_APK}.idsig"
 
 echo "=== Проверка цифровой подписи ==="
 "$BUILD_TOOLS/apksigner" verify --verbose "$TARGET_APK"

@@ -116,6 +116,7 @@ public class LocalFileProvider extends ContentProvider {
             String lower = path.toLowerCase();
             if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
             if (lower.endsWith(".epub")) return "application/epub+zip";
+            if (lower.endsWith(".pdf")) return "application/pdf";
         }
         return "application/octet-stream";
     }

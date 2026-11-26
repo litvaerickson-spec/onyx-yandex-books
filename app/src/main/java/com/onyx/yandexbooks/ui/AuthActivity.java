@@ -505,7 +505,7 @@ public class AuthActivity extends Activity {
         return (text.trim().startsWith("y0_") && text.trim().length() > 15) ? text.trim() : null;
     }
 
-    private Bitmap generateQrBitmap(String text, int width, int height) {
+    public static Bitmap generateQrBitmap(String text, int width, int height) {
         try {
             QRCodeWriter writer = new QRCodeWriter();
             java.util.Map<com.google.zxing.EncodeHintType, Object> hints = new java.util.HashMap<>();

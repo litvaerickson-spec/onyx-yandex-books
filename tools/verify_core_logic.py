@@ -4221,6 +4221,8 @@ public class FeedbackEpubProbe {
 ''')
             subprocess.check_call([
                 javac_bin, "-cp", kxml_jar, "-d", cls_dir, log_stub,
+                os.path.join(PROJECT_DIR, jb + "core/diag/DiagSanitizer.java"),
+                os.path.join(PROJECT_DIR, jb + "core/diag/DiagLogger.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubFormatting.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubParser.java"),
                 probe_java
@@ -4487,6 +4489,8 @@ public class VignettePaginationProbe {
                 os.path.join(tmp_dir, "Log.java"),
                 os.path.join(tmp_dir, "Typeface.java"),
                 os.path.join(tmp_dir, "Paint.java"),
+                os.path.join(PROJECT_DIR, jb + "core/diag/DiagSanitizer.java"),
+                os.path.join(PROJECT_DIR, jb + "core/diag/DiagLogger.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubFormatting.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubParser.java"),
                 os.path.join(PROJECT_DIR, jb + "core/typography/TypographyConfig.java"),
@@ -4627,6 +4631,8 @@ public class EpigraphNormalProbe {
                 os.path.join(tmp_dir, "Log.java"),
                 os.path.join(tmp_dir, "Typeface.java"),
                 os.path.join(tmp_dir, "Paint.java"),
+                os.path.join(PROJECT_DIR, jb + "core/diag/DiagSanitizer.java"),
+                os.path.join(PROJECT_DIR, jb + "core/diag/DiagLogger.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubFormatting.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubParser.java"),
                 os.path.join(PROJECT_DIR, jb + "core/typography/TypographyConfig.java"),
@@ -4830,6 +4836,8 @@ public class DomCfiProbe {
 }''')
 
         cmd_javac = [javac_bin, "-encoding", "UTF-8", "-cp", kxml_jar, "-d", cls_dir, log_stub,
+                     os.path.join(PROJECT_DIR, jb, "core/diag/DiagSanitizer.java"),
+                     os.path.join(PROJECT_DIR, jb, "core/diag/DiagLogger.java"),
                      os.path.join(PROJECT_DIR, jb, "core/epub/EpubFormatting.java"),
                      os.path.join(PROJECT_DIR, jb, "core/epub/EpubParser.java"), probe_java]
         subprocess.run(cmd_javac, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -5290,6 +5298,170 @@ def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
     print("✅ Тест 68 (v2.0.8: порядок книг/статистика/Merriweather/бионический режим) успешно пройден!\n")
 
 
+def test_v208_about_support_diagnostics_and_cloud_relay():
+    """[ТЕСТ 69] Раздел «О программе / Сообщить об ошибке», анонимная диагностика и Cloud Relay"""
+    import json
+    print("🩺 [Тест 69] Проверка «О программе», PDF-руководства, QR, DiagSanitizer/CrashHandler и Cloud Relay...")
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as f:
+            return f.read()
+
+    # 1. Меню, перенос длинных пунктов и диалоги «О программе» / «Сообщить об ошибке» / сбой
+    mn = rd(jb + "ui/MainActivity.java")
+    assert '"О программе / Сообщить об ошибке"' in mn, "Отсутствует пункт «О программе / Сообщить об ошибке» в MainActivity!"
+    cmb_blk = mn.split("private Button createMenuButton(", 1)[1].split("}", 1)[0]
+    assert "btn.setSingleLine(false)" in cmb_blk and "setMaxLines(2)" in cmb_blk and "setMinHeight(" in cmb_blk, \
+        "createMenuButton должен поддерживать перенос в 2 строки и minHeight без обрезки!"
+    assert "scheduleCrashRecoveryDialogIfNeeded()" in mn and "AboutSupportDialogs.showAboutDialog(" in mn
+
+    asd = rd(jb + "ui/AboutSupportDialogs.java")
+    for s in (
+        "Руководство читателя (PDF)",
+        "Поделиться с друзьями",
+        "Отзывы и GitHub",
+        "Угостить автора кофе",
+        "https://github.com/litvaerickson-spec/onyx-yandex-books/releases/latest",
+        "https://github.com/litvaerickson-spec/onyx-yandex-books/discussions/1",
+        "Вылет / зависание",
+        "Синхронизация / вход",
+        "Книга / текст",
+        "Кнопки / другое",
+        "Анонимность и состав отчёта:",
+        "Ошибка в прошлом запуске",
+        "Не отправлять",
+        "Спасибо, отчёт отправлен",
+        "AuthActivity.generateQrBitmap(",
+        "LocalFileProvider.getUriForFile(",
+    ):
+        assert s in asd, f"Отсутствует '{s}' в AboutSupportDialogs.java!"
+    assert "читалк" not in asd.lower(), "Запрещённое слово в AboutSupportDialogs.java!"
+
+    # 2. Пакет диагностики и интеграция
+    app_cls = rd(jb + "YandexBooksApp.java")
+    assert "CrashHandler.install(this)" in app_cls
+    lfp = rd(jb + "core/update/LocalFileProvider.java")
+    assert 'lower.endsWith(".pdf")' in lfp and '"application/pdf"' in lfp
+    st = rd(jb + "core/storage/AppSettings.java")
+    assert "REMOTE_CACHE_REPORT_URL" in st and "REMOTE_CACHE_SUPPORT_URL" in st
+    au = rd(jb + "core/update/AppUpdateManager.java")
+    assert "syncRemoteConfigFromVersionJson(" in au
+
+    for diag_file in (
+        jb + "core/diag/DiagSanitizer.java",
+        jb + "core/diag/DiagLogger.java",
+        jb + "core/diag/CrashHandler.java",
+        jb + "core/diag/BugReportPayload.java",
+        jb + "core/diag/BugReportClient.java",
+    ):
+        src = rd(diag_file)
+        assert "читалк" not in src.lower(), f"Запрещённое слово в {diag_file}"
+    assert "Build.SERIAL" not in rd(jb + "core/diag/BugReportPayload.java"), "BugReportPayload не должен читать Build.SERIAL!"
+    assert "bug_report_" in rd(jb + "core/diag/BugReportClient.java")
+
+    # 3. Документация поддержки, FUNDING.yml, README.md и version.json (версия остаётся 2.0.8)
+    sup = rd("SUPPORT.md")
+    assert "https://pay.cloudtips.ru/p/e9104d63" in sup and "Star" in sup and "читалк" not in sup.lower()
+    fund = rd(".github/FUNDING.yml")
+    assert "https://pay.cloudtips.ru/p/e9104d63" in fund and "SUPPORT.md" in fund
+    readme = rd("README.md")
+    assert "pay.cloudtips.ru/p/e9104d63" in readme and "SUPPORT.md" in readme and "читалк" not in readme.lower()
+    vj = json.loads(rd("version.json"))
+    assert vj["versionName"] == "2.0.8" and vj["versionCode"] == 71
+    assert vj.get("supportUrl") == "https://pay.cloudtips.ru/p/e9104d63"
+    assert "reportUrl" in vj
+    assert os.path.exists(os.path.join(PROJECT_DIR, "app/src/main/assets/user_guide.pdf"))
+
+    # 4. Живой тест серверного ретранслятора tools/cloud_relay/index.py (схема, rate-limit, дедупликация, 0 IP в письме)
+    relay_readme = rd("tools/cloud_relay/README.md")
+    assert "465" in relay_readme and "128" in relay_readme and "SMTP_APP_PASSWORD" in relay_readme
+    assert "читалк" not in relay_readme.lower()
+
+    import importlib.util
+    relay_spec = importlib.util.spec_from_file_location(
+        "cloud_relay_index", os.path.join(PROJECT_DIR, "tools/cloud_relay/index.py")
+    )
+    relay_mod = importlib.util.module_from_spec(relay_spec)
+    relay_spec.loader.exec_module(relay_mod)
+
+    relay_mod._ip_buckets.clear()
+    relay_mod._global_timestamps.clear()
+    relay_mod._recent_payload_hashes.clear()
+
+    sent_emails = []
+
+    class DummySmtp:
+        def __init__(self, host, port, timeout=10):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def login(self, u, p):
+            pass
+        def send_message(self, msg):
+            sent_emails.append(msg)
+
+    orig_smtp_ssl = relay_mod.smtplib.SMTP_SSL
+    orig_env = {k: os.environ.get(k) for k in ("SMTP_USER", "SMTP_APP_PASSWORD", "TARGET_EMAIL", "RATE_SALT")}
+    try:
+        relay_mod.smtplib.SMTP_SSL = DummySmtp
+        os.environ["SMTP_USER"] = "relay@example.invalid"
+        os.environ["SMTP_APP_PASSWORD"] = "app-pass-test"
+        os.environ["TARGET_EMAIL"] = "bugs@example.invalid"
+        os.environ["RATE_SALT"] = "salt-unit-test-123"
+
+        # 4a. Проверка валидации и методов
+        assert relay_mod.handler({"httpMethod": "GET"}, None)["statusCode"] == 405
+        assert relay_mod.handler({"httpMethod": "POST", "body": "{}"}, None)["statusCode"] == 400
+        assert relay_mod.handler({"httpMethod": "POST", "body": "x" * (65 * 1024)}, None)["statusCode"] == 413
+
+        def make_ev(rid, ip, diag_text):
+            return {
+                "httpMethod": "POST",
+                "headers": {"Content-Type": "application/json", "X-Forwarded-For": ip},
+                "body": json.dumps({
+                    "reportId": rid,
+                    "category": "Вылет / зависание",
+                    "comment": "Проверка",
+                    "appVersion": "v2.0.8 (build 71)",
+                    "device": "ONYX Darwin 7",
+                    "android": "9 (API 28)",
+                    "diagLog": diag_text,
+                }, ensure_ascii=False),
+            }
+
+        res1 = relay_mod.handler(make_ev("#RPT-AA11", "198.51.100.42", "log line one"), None)
+        assert res1["statusCode"] == 200 and "#RPT-AA11" in res1["body"], res1
+        assert len(sent_emails) == 1
+        subj = sent_emails[0]["Subject"]
+        assert "[YBooks Bug]" in subj and "ONYX Darwin 7" in subj and "198.51.100.42" not in subj
+        raw_mail_str = sent_emails[0].as_string()
+        assert "198.51.100.42" not in raw_mail_str, "IP пользователя никогда не должен попадать в письмо!"
+        assert "diag_RPT-AA11.txt" in raw_mail_str
+
+        # 4b. Дедупликация одинакового лога
+        res_dup = relay_mod.handler(make_ev("#RPT-AA12", "203.0.113.5", "log line one"), None)
+        assert res_dup["statusCode"] == 200 and '"deduplicated": true' in res_dup["body"]
+        assert len(sent_emails) == 1, "Дубликат не должен отправлять второе письмо!"
+
+        # 4c. Rate limit (2/час на один IP)
+        res2 = relay_mod.handler(make_ev("#RPT-AA13", "198.51.100.42", "log line two"), None)
+        assert res2["statusCode"] == 200 and len(sent_emails) == 2
+        res3 = relay_mod.handler(make_ev("#RPT-AA14", "198.51.100.42", "log line three"), None)
+        assert res3["statusCode"] == 429, f"3-й отчёт за час с одного IP должен вернуть 429, получено: {res3}"
+    finally:
+        relay_mod.smtplib.SMTP_SSL = orig_smtp_ssl
+        for k, v in orig_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    print("✅ Тест 69 (раздел «О программе», PDF, диагностика, SUPPORT/FUNDING и Cloud Relay) успешно пройден!\n")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5363,6 +5535,7 @@ if __name__ == "__main__":
     test_v208_cloud_rollback_sync_and_smartphone_parity()
     test_v208_epd_refresh_setting_and_stable_percent()
     test_v208_sync_order_preservation_stats_merriweather_and_bionic()
+    test_v208_about_support_diagnostics_and_cloud_relay()
     print("==================================================")
-    print("🎉 ВСЕ 68 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 69 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

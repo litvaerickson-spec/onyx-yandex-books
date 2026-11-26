@@ -972,6 +972,62 @@ def step_4_ui_scale_roundtrip(args):
     if h180 <= h100 + 8:
         raise AssertionError(f"180% UI scale did not enlarge tabs! h100={h100}, h180={h180}")
 
+    # Verify About / Support dialog at 180% large scale (zero truncation of menu item & 3 QR mode buttons)
+    tap_node(find_node(root_180, res_id_contains="btn_main_menu"), "Open Main Menu at 180% for About check")
+    wait_for_node(text_contains="Меню приложения", timeout=8)
+    about_menu_node = find_node(dump_ui(), text_contains="О программе / Сообщить об ошибке")
+    if not about_menu_node:
+        sw, sh = get_screen_size()
+        for _ in range(4):
+            shell("input keyevent 93")
+            time.sleep(0.4)
+            about_menu_node = find_node(dump_ui(), text_contains="О программе / Сообщить об ошибке")
+            if about_menu_node:
+                break
+            swipe_compat(sw // 2, int(sh * 0.62), sw // 2, int(sh * 0.28), 350)
+            time.sleep(0.5)
+            about_menu_node = find_node(dump_ui(), text_contains="О программе / Сообщить об ошибке")
+            if about_menu_node:
+                break
+    if not about_menu_node:
+        vis = all_visible_texts(dump_ui())
+        raise AssertionError(f"About menu item missing at 180% scale! Visible: {vis}")
+    t_menu = about_menu_node.get("text") or ""
+    if "..." in t_menu or "…" in t_menu:
+        raise AssertionError(f"About menu item truncated at 180% scale: '{t_menu}'")
+    tap_node(about_menu_node, "Open About at 180% scale")
+    wait_for_node(text_equals="О программе", timeout=8)
+    about_180_top = dump_ui()
+    for lbl in ("Руководство читателя (PDF)", "Сообщить об ошибке"):
+        n_lbl = find_node(about_180_top, text_contains=lbl)
+        if not n_lbl:
+            raise AssertionError(f"Button '{lbl}' not visible in About dialog at 180% scale!")
+        t_lbl = n_lbl.get("text") or ""
+        if "..." in t_lbl or "…" in t_lbl:
+            raise AssertionError(f"Button '{lbl}' truncated at 180% scale: '{t_lbl}'")
+    if not find_node(about_180_top, text_equals="Угостить автора кофе"):
+        sw, sh = get_screen_size()
+        for _ in range(3):
+            shell("input keyevent 93")
+            time.sleep(0.4)
+            if find_node(dump_ui(), text_equals="Угостить автора кофе"):
+                break
+            swipe_compat(sw // 2, int(sh * 0.62), sw // 2, int(sh * 0.28), 350)
+            time.sleep(0.4)
+            if find_node(dump_ui(), text_equals="Угостить автора кофе"):
+                break
+    about_180_qr = dump_ui()
+    for lbl in ("Поделиться с друзьями", "Отзывы и GitHub", "Угостить автора кофе"):
+        n_lbl = find_node(about_180_qr, text_contains=lbl)
+        if not n_lbl:
+            raise AssertionError(f"QR mode button '{lbl}' not visible in About dialog at 180% scale!")
+        t_lbl = n_lbl.get("text") or ""
+        if "..." in t_lbl or "…" in t_lbl:
+            raise AssertionError(f"QR mode button '{lbl}' truncated at 180% scale: '{t_lbl}'")
+    tap_node(find_node(about_180_qr, text_equals="Закрыть", clickable_only=True), "Close About at 180% scale")
+    time.sleep(0.6)
+    root_180 = dump_ui()
+
     # Enter Reader and exit back to MainActivity, ensure scale didn't drift back to 100%
     tap_node(find_all_nodes(root_180, text_equals="Читать")[0], "Open book at 180% scale")
     wait_for_node(res_id_contains="reader_canvas", timeout=20)
@@ -1008,6 +1064,39 @@ def step_4_ui_scale_roundtrip(args):
     print(f"[scale] Reset to 100% tab height={h_reset}px (baseline={h100}px)")
     if abs(h_reset - h100) > 4:
         raise AssertionError(f"Reset UI scale back to 100% failed! baseline={h100}, reset={h_reset}")
+
+    # Verify full About -> QR switching -> PDF -> Bug Report 4 categories flow at 100%
+    tap_node(find_node(dump_ui(), res_id_contains="btn_main_menu"), "Open Main Menu at 100% for About/Report E2E")
+    tap_node(wait_for_node(text_contains="О программе / Сообщить об ошибке", timeout=6)[1], "Open About at 100%")
+    wait_for_node(text_contains="releases/latest", timeout=8)
+    tap_node(find_node(dump_ui(), text_equals="Отзывы и GitHub"), "Switch About QR -> Discussions")
+    wait_for_node(text_contains="discussions/1", timeout=6)
+    tap_node(find_node(dump_ui(), text_equals="Угостить автора кофе"), "Switch About QR -> CloudTips")
+    wait_for_node(text_contains="pay.cloudtips.ru/p/e9104d63", timeout=6)
+    tap_node(find_node(dump_ui(), text_equals="Поделиться с друзьями"), "Switch About QR -> Releases")
+    wait_for_node(text_contains="releases/latest", timeout=6)
+
+    tap_node(find_node(dump_ui(), text_contains="Руководство читателя"), "Open embedded User Guide PDF")
+    time.sleep(1.5)
+    pdf_root = dump_ui()
+    if find_node(pdf_root, text_equals="ОК", clickable_only=True):
+        tap_node(find_node(pdf_root, text_equals="ОК", clickable_only=True), "Dismiss no-PDF-viewer notice")
+        time.sleep(0.5)
+    else:
+        shell("input keyevent 4")
+        time.sleep(1.0)
+        wait_for_node(text_equals="О программе", timeout=8)
+
+    tap_node(find_node(dump_ui(), text_equals="Сообщить об ошибке"), "Open Bug Report form")
+    wait_for_node(text_contains="Анонимность и состав отчёта", timeout=8)
+    rep_root = dump_ui()
+    for cat in ("Вылет / зависание", "Синхронизация / вход", "Книга / текст", "Кнопки / другое"):
+        if not find_node(rep_root, text_equals=cat):
+            raise AssertionError(f"Bug Report category missing: {cat}")
+    tap_node(find_node(rep_root, text_equals="Синхронизация / вход"), "Select category Синхронизация / вход")
+    tap_node(find_node(dump_ui(), text_equals="Отмена", clickable_only=True), "Cancel Bug Report")
+    time.sleep(0.5)
+    print("[check] About/Support QR modes, PDF guide & Bug Report UI verified at 180% & 100%: OK")
     print("[check] UiScale round-trip 100% -> 180% -> Reader -> Back -> 100% reset: OK")
 
 

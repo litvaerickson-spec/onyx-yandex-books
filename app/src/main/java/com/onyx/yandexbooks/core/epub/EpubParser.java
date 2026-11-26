@@ -129,6 +129,7 @@ public class EpubParser {
         ParseResult result = new ParseResult();
         if (epubFile == null || !epubFile.exists() || epubFile.length() == 0) {
             Log.e(TAG, "EPUB file does not exist or is empty");
+            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "EPUB file missing or empty");
             return result;
         }
 
@@ -311,6 +312,7 @@ public class EpubParser {
 
         } catch (Throwable e) {
             Log.e(TAG, "Error parsing EPUB: " + epubFile.getAbsolutePath(), e);
+            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "EPUB parse failed", e);
         } finally {
             if (zip != null) {
                 try {
