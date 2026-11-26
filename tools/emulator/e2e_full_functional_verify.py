@@ -685,9 +685,18 @@ def step_1_auth_and_webview(args, sdk_int):
     # Test Manual token button
     root, btn_manual = wait_for_node(res_id_contains="manual_token_button", timeout=6)
     tap_node(btn_manual, "Auth: Вручную")
+    time.sleep(0.8)
     root_dlg, cancel_dlg = wait_for_node(text_equals="Отмена", clickable_only=True, timeout=6)
     tap_node(cancel_dlg, "Cancel manual token dialog")
-    time.sleep(0.6)
+    time.sleep(0.8)
+    if find_node(dump_ui(), text_equals="Отмена", clickable_only=True):
+        # On API 23 758x1024 the soft keyboard overlaps the bottom button row; dismiss IME first
+        shell("input keyevent 4")
+        time.sleep(0.7)
+        rem_cancel = find_node(dump_ui(), text_equals="Отмена", clickable_only=True)
+        if rem_cancel:
+            tap_node(rem_cancel, "Cancel manual token dialog (after hiding IME)")
+            time.sleep(0.6)
 
     # Test Retry button
     root, btn_retry = wait_for_node(res_id_contains="retry_button", timeout=6)

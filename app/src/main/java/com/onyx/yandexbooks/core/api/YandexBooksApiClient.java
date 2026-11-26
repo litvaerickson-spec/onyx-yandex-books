@@ -447,10 +447,21 @@ public class YandexBooksApiClient {
         int paragraphIndex = 0;
         int charOffset = 0;
         if (!elemPart.isEmpty()) {
-            int colonIdx = elemPart.indexOf(':');
-            String elemPath = (colonIdx >= 0) ? elemPart.substring(0, colonIdx) : elemPart;
+            // Bookmate v5 хранит range-CFI вида "/6/8!,/4/2/1:0,/4/2/1:1" или "/6/8!/,/2/4/10[id],/2/4/10[id]"
+            String normalizedElem = elemPart;
+            if (normalizedElem.startsWith("/,")) {
+                normalizedElem = normalizedElem.substring(2);
+            } else if (normalizedElem.startsWith(",")) {
+                normalizedElem = normalizedElem.substring(1);
+            }
+            int commaIdx = normalizedElem.indexOf(',');
+            if (commaIdx > 0) {
+                normalizedElem = normalizedElem.substring(0, commaIdx);
+            }
+            int colonIdx = normalizedElem.indexOf(':');
+            String elemPath = (colonIdx >= 0) ? normalizedElem.substring(0, colonIdx) : normalizedElem;
             if (colonIdx >= 0) {
-                String offsetPart = elemPart.substring(colonIdx + 1).replaceAll("[^0-9]", "");
+                String offsetPart = normalizedElem.substring(colonIdx + 1).replaceAll("[^0-9]", "");
                 if (!offsetPart.isEmpty()) {
                     try {
                         charOffset = Integer.parseInt(offsetPart);
@@ -563,6 +574,28 @@ public class YandexBooksApiClient {
             return "epubcfi(" + trimmed + ")";
         }
         return trimmed;
+    }
+
+    /**
+     * Снимает обёртку epubcfi(...) для нативного GraphQL ProgressUpdated и REST Bookmate v5:
+     * живой сервер Яндекс Книг принимает именно путь вида "/6/8!/4/2/1:0" без "epubcfi(...)".
+     */
+    public static String stripEpubCfiWrapper(String cfi) {
+        if (cfi == null) return "";
+        String s = cfi.trim();
+        if (s.startsWith("epubcfi(") && s.endsWith(")") && s.length() > 9) {
+            s = s.substring(8, s.length() - 1).trim();
+        }
+        // Если пришёл Bookmate range-CFI "/6/8!,/4/2/1:0,/4/2/1:1", берём стартовую позицию "/6/8!/4/2/1:0"
+        int bangComma = s.indexOf("!,");
+        if (bangComma > 0) {
+            String prefix = s.substring(0, bangComma + 1);
+            String tail = s.substring(bangComma + 2);
+            int nextComma = tail.indexOf(',');
+            String firstSeg = (nextComma > 0) ? tail.substring(0, nextComma) : tail;
+            return prefix + firstSeg;
+        }
+        return s;
     }
 
     public static String formatIsoWithTimezone(long timestamp) {
@@ -763,12 +796,14 @@ public class YandexBooksApiClient {
         String lastReadAt = card.optString("last_read_at", "");
         boolean hasLastRead = !lastReadAt.isEmpty() && !"null".equalsIgnoreCase(lastReadAt);
         boolean hasUpdatedOrAdded = card.has("updated_at") || card.has("added_at")
-                || (lcObj != null && (lcObj.has("updated_at") || lcObj.has("added_at")));
+                || card.has("accessed_at") || card.has("started_at") || card.has("finished_at")
+                || (lcObj != null && (lcObj.has("updated_at") || lcObj.has("added_at")
+                || lcObj.has("accessed_at") || lcObj.has("started_at") || lcObj.has("finished_at")));
         boolean hasPosObject = card.has("last_reading_position") || card.has("reading_position") || card.has("position")
                 || (lcObj != null && (lcObj.has("last_reading_position") || lcObj.has("reading_position") || lcObj.has("position")));
         boolean hasNestedBook = card.has("book") || card.has("audiobook") || card.has("comicbook") || card.has("text_book");
         boolean isUserCard = hasLastRead || hasPosObject || card.has("library_card") || card.has("lc")
-                || (hasNestedBook && (hasUpdatedOrAdded || card.has("reading_progress")))
+                || (hasNestedBook && (hasUpdatedOrAdded || card.has("reading_progress") || card.has("progress")))
                 || (!state.isEmpty() && !"null".equalsIgnoreCase(state) && !"catalog".equalsIgnoreCase(state) && !"search".equalsIgnoreCase(state));
 
         // Если это не карточка пользователя (а элемент каталога или публичной полки), прогресс строго нулевой
@@ -798,7 +833,8 @@ public class YandexBooksApiClient {
 
         // 2. Если во вложенных объектах процент не найден, проверяем свойства самой пользовательской карточки LibraryCard
         // В Bookmate API v5 GET /profile/library_cards возвращает карточки с полем reading_progress (0.0..1.0) и updated_at (unix sec) без last_read_at!
-        boolean isPlannedOnly = ("to_read".equalsIgnoreCase(state) || "want_to_read".equalsIgnoreCase(state) || "planned".equalsIgnoreCase(state));
+        boolean isPlannedOnly = ("to_read".equalsIgnoreCase(state) || "want_to_read".equalsIgnoreCase(state)
+                || "planned".equalsIgnoreCase(state) || "pending".equalsIgnoreCase(state));
         boolean allowCardPercentage = hasLastRead || hasPosObject || card.has("library_card") || card.has("lc");
         if (result.percent <= 0.0 && (!isPlannedOnly || hasPosObject)) {
             JSONObject[] cardCandidates = new JSONObject[] { lcObj, card };
@@ -909,6 +945,18 @@ public class YandexBooksApiClient {
                 ts = obj.optLong("read_at", 0L);
                 if (ts == 0L) ts = parseIsoTimestamp(obj.optString("read_at", null));
             }
+            if (ts <= 0L && obj.has("accessed_at") && !obj.isNull("accessed_at")) {
+                ts = obj.optLong("accessed_at", 0L);
+                if (ts == 0L) ts = parseIsoTimestamp(obj.optString("accessed_at", null));
+            }
+            if (ts <= 0L && obj.has("finished_at") && !obj.isNull("finished_at")) {
+                ts = obj.optLong("finished_at", 0L);
+                if (ts == 0L) ts = parseIsoTimestamp(obj.optString("finished_at", null));
+            }
+            if (ts <= 0L && obj.has("started_at") && !obj.isNull("started_at")) {
+                ts = obj.optLong("started_at", 0L);
+                if (ts == 0L) ts = parseIsoTimestamp(obj.optString("started_at", null));
+            }
 
             if (ts > 0) {
                 if (ts < 100000000000L) ts *= 1000L;
@@ -970,8 +1018,10 @@ public class YandexBooksApiClient {
             if (lc != null) state = lc.optString("state", "");
         }
         boolean isUploadedUserBook = card.optBoolean("is_user_book", false)
+                || card.optBoolean("is_uploaded", false)
                 || card.optBoolean("uploaded", false)
                 || bObj.optBoolean("is_user_book", false)
+                || bObj.optBoolean("is_uploaded", false)
                 || bObj.optBoolean("uploaded", false)
                 || "user_book".equalsIgnoreCase(card.optString("kind", ""))
                 || "user_book".equalsIgnoreCase(bObj.optString("kind", ""))
@@ -980,7 +1030,8 @@ public class YandexBooksApiClient {
         String mappedShelf;
         if (isUploadedUserBook) {
             mappedShelf = "user_books";
-        } else if ("want_to_read".equalsIgnoreCase(state) || "to_read".equalsIgnoreCase(state) || "planned".equalsIgnoreCase(state)) {
+        } else if ("want_to_read".equalsIgnoreCase(state) || "to_read".equalsIgnoreCase(state)
+                || "planned".equalsIgnoreCase(state) || "pending".equalsIgnoreCase(state)) {
             mappedShelf = "to_read";
             // Если карточка на сервере явно в «В планах», остаточный 100% от прошлого чтения не имеет права
             // перекидывать её обратно в «Прочитано»
@@ -2319,6 +2370,35 @@ public class YandexBooksApiClient {
         return cardObj;
     }
 
+    private static boolean isPlannedShelfState(String s) {
+        return "pending".equalsIgnoreCase(s) || "want_to_read".equalsIgnoreCase(s)
+                || "to_read".equalsIgnoreCase(s) || "planned".equalsIgnoreCase(s);
+    }
+
+    private static JSONObject wrapLcPayload(JSONObject lcBody) throws Exception {
+        JSONObject wrapper = new JSONObject();
+        wrapper.put("lc", lcBody);
+        return wrapper;
+    }
+
+    private static JSONObject buildLcPutPayload(String apiState, double percent, String unwrappedCfi, long timestampMs) throws Exception {
+        JSONObject lc = new JSONObject();
+        lc.put("state", apiState);
+        int intProgress = (int) Math.round(Math.max(0.0, Math.min(100.0, percent)));
+        if (isPlannedShelfState(apiState)) {
+            intProgress = 0;
+        } else if ("finished".equalsIgnoreCase(apiState)) {
+            intProgress = 100;
+        }
+        lc.put("progress", intProgress);
+        if (unwrappedCfi != null && !unwrappedCfi.isEmpty()) {
+            lc.put("cfi", unwrappedCfi);
+        }
+        long tsSec = (timestampMs > 0L ? timestampMs : System.currentTimeMillis()) / 1000L;
+        lc.put("accessed_at", tsSec);
+        return wrapLcPayload(lc);
+    }
+
     private boolean isCardStateMatchingResponse(String respBody, String expectedState) {
         if (respBody == null || respBody.isEmpty() || expectedState == null) return false;
         try {
@@ -2329,8 +2409,7 @@ public class YandexBooksApiClient {
             String actualState = card.optString("state", "");
             if (actualState.isEmpty()) return true;
             if (expectedState.equalsIgnoreCase(actualState)) return true;
-            if ("want_to_read".equalsIgnoreCase(expectedState) && "to_read".equalsIgnoreCase(actualState)) return true;
-            if ("to_read".equalsIgnoreCase(expectedState) && "want_to_read".equalsIgnoreCase(actualState)) return true;
+            if (isPlannedShelfState(expectedState) && isPlannedShelfState(actualState)) return true;
             if ("finished".equalsIgnoreCase(expectedState) && ("done".equalsIgnoreCase(actualState) || "read".equalsIgnoreCase(actualState))) return true;
             return false;
         } catch (Exception e) {
@@ -2381,8 +2460,8 @@ public class YandexBooksApiClient {
             item.put("documentUuid", (docUuid != null && !docUuid.isEmpty()) ? docUuid : bookUuid);
 
             JSONObject cfiObj = new JSONObject();
-            cfiObj.put("start", startCfi);
-            cfiObj.put("end", endCfi);
+            cfiObj.put("start", stripEpubCfiWrapper(startCfi));
+            cfiObj.put("end", stripEpubCfiWrapper(endCfi));
             item.put("cfi", cfiObj);
 
             item.put("consumptionType", "CONSUMPTION");
@@ -2410,7 +2489,11 @@ public class YandexBooksApiClient {
                 JSONArray errs = rj.optJSONArray("errors");
                 boolean hasErr = (errs != null && errs.length() > 0);
                 JSONObject dataObj = rj.optJSONObject("data");
-                if (!hasErr && dataObj != null && !dataObj.isNull("progressUpdated")) {
+                if (!hasErr && dataObj != null && dataObj.has("progressUpdated")) {
+                    if (dataObj.isNull("progressUpdated")) {
+                        // Нативный GraphQL Яндекс Книг возвращает {"data":{"progressUpdated":null}} при успешном приёме позиции
+                        return true;
+                    }
                     JSONObject pu = dataObj.optJSONObject("progressUpdated");
                     if (pu == null || !pu.has("value") || pu.isNull("value") || pu.optBoolean("value", true)) {
                         return true;
@@ -2464,8 +2547,8 @@ public class YandexBooksApiClient {
                     }
 
                     final String targetState;
-                    if ("want_to_read".equalsIgnoreCase(desiredShelfState) || "to_read".equalsIgnoreCase(desiredShelfState)) {
-                        targetState = "want_to_read";
+                    if (isPlannedShelfState(desiredShelfState)) {
+                        targetState = "pending";
                     } else if ("finished".equalsIgnoreCase(desiredShelfState) || "done".equalsIgnoreCase(desiredShelfState)) {
                         targetState = "finished";
                     } else if ("reading".equalsIgnoreCase(desiredShelfState)) {
@@ -2550,14 +2633,15 @@ public class YandexBooksApiClient {
                         anySuccess = true;
                     }
 
-                    // 2. Обновление конкретной карточки по ее настоящему UUID (PUT и PATCH /profile/library_cards/{cardUuid})
+                    // 2. Обновление конкретной карточки по ее настоящему UUID (PUT и PATCH /profile/library_cards/{cardUuid} в обёртке {"lc": ...})
                     if (cardId != null && !cardId.isEmpty() && !cardId.equals(bookUuid)) {
                         String cardUrl = BASE_URL + "/profile/library_cards/" + cardId;
+                        JSONObject lcPutPayload = buildLcPutPayload(targetState, progress.getPercent(), stripEpubCfiWrapper(startCfi), progress.getTimestamp());
                         boolean cardHttpOk = false;
                         Response putResp = null;
                         try {
                             Request reqPut = createAuthRequestBuilder(cardUrl)
-                                    .put(RequestBody.create(JSON_MEDIA_TYPE, cardObj.toString()))
+                                    .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutPayload.toString()))
                                     .build();
                             putResp = httpClient.newCall(reqPut).execute();
                             if (putResp.isSuccessful()) {
@@ -2581,7 +2665,7 @@ public class YandexBooksApiClient {
                             Response patchResp = null;
                             try {
                                 Request reqPatch = createAuthRequestBuilder(cardUrl)
-                                        .patch(RequestBody.create(JSON_MEDIA_TYPE, cardObj.toString()))
+                                        .patch(RequestBody.create(JSON_MEDIA_TYPE, lcPutPayload.toString()))
                                         .build();
                                 patchResp = httpClient.newCall(reqPatch).execute();
                                 if (patchResp.isSuccessful()) {
@@ -2642,8 +2726,9 @@ public class YandexBooksApiClient {
                                     Response applyPut = null;
                                     try {
                                         String newCardUrl = BASE_URL + "/profile/library_cards/" + cardId;
+                                        JSONObject recreateLcPayload = buildLcPutPayload(targetState, progress.getPercent(), stripEpubCfiWrapper(startCfi), progress.getTimestamp());
                                         Request reqApply = createAuthRequestBuilder(newCardUrl)
-                                                .put(RequestBody.create(JSON_MEDIA_TYPE, cardObj.toString()))
+                                                .put(RequestBody.create(JSON_MEDIA_TYPE, recreateLcPayload.toString()))
                                                 .build();
                                         applyPut = httpClient.newCall(reqApply).execute();
                                         if (applyPut.isSuccessful()) {
@@ -3456,43 +3541,14 @@ public class YandexBooksApiClient {
     }
 
     /**
-     * Добавление книги в личную библиотеку пользователя (на полку «В планах»).
+     * Добавление книги в личную библиотеку пользователя (на полку «Читаю»).
      */
     public void addBookToLibrary(final String bookUuid, final ApiCallback<Boolean> callback) {
-        String endpoint = BASE_URL + "/profile/library_cards";
-        try {
-            JSONObject bodyJson = new JSONObject();
-            bodyJson.put("book_uuid", bookUuid);
-            bodyJson.put("state", "reading");
-            RequestBody body = RequestBody.create(JSON_MEDIA_TYPE, bodyJson.toString());
-            Request request = createAuthRequestBuilder(endpoint).post(body).build();
-
-            httpClient.newCall(request).enqueue(new Callback() {
-                @Override
-                public void onFailure(Call call, IOException e) {
-                    postError(callback, "Ошибка сети: " + e.getMessage());
-                }
-
-                @Override
-                public void onResponse(Call call, Response response) {
-                    try {
-                        if (response.isSuccessful() || response.code() == 409) {
-                            postSuccess(callback, true);
-                        } else {
-                            postError(callback, "Ошибка сервера: HTTP " + response.code());
-                        }
-                    } finally {
-                        response.close();
-                    }
-                }
-            });
-        } catch (Exception e) {
-            postError(callback, "Ошибка отправки: " + e.getMessage());
-        }
+        updateBookShelfState(bookUuid, null, "reading", callback);
     }
 
     /**
-     * Перемещение книги на заданную полку («reading», «to_read», «finished»).
+     * Перемещение книги на заданную полку («reading», «to_read»/«pending», «finished»).
      */
     public void updateBookShelfState(final String bookUuid, final String shelfState, final ApiCallback<Boolean> callback) {
         updateBookShelfState(bookUuid, null, shelfState, callback);
@@ -3505,7 +3561,7 @@ public class YandexBooksApiClient {
         } else if ("reading".equalsIgnoreCase(shelfState)) {
             apiState = "reading";
         } else {
-            apiState = "want_to_read";
+            apiState = "pending";
         }
 
         new Thread(new Runnable() {
@@ -3515,17 +3571,12 @@ public class YandexBooksApiClient {
                     String resolvedCardId = (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid))
                             ? cardIdHint : findLibraryCardUuidForBookSync(bookUuid);
 
-                    JSONObject bodyJson = new JSONObject();
-                    if (resolvedCardId != null && !resolvedCardId.isEmpty()) {
-                        bodyJson.put("id", resolvedCardId);
-                        bodyJson.put("uuid", resolvedCardId);
-                    }
-                    bodyJson.put("book_uuid", bookUuid);
-                    bodyJson.put("state", apiState);
-                    if ("want_to_read".equals(apiState)) {
-                        bodyJson.put("reading_progress", 0.0);
-                        bodyJson.put("percent", 0.0);
-                    }
+                    JSONObject lcPutBody = buildLcPutPayload(
+                            apiState,
+                            "finished".equals(apiState) ? 100.0 : 0.0,
+                            null,
+                            System.currentTimeMillis()
+                    );
 
                     boolean stateConfirmed = false;
                     boolean anyHttpSuccess = false;
@@ -3536,7 +3587,7 @@ public class YandexBooksApiClient {
                         Response putResp = null;
                         try {
                             Request putReq = createAuthRequestBuilder(cardEndpoint)
-                                    .put(RequestBody.create(JSON_MEDIA_TYPE, bodyJson.toString()))
+                                    .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
                                     .build();
                             putResp = httpClient.newCall(putReq).execute();
                             if (putResp.isSuccessful()) {
@@ -3557,7 +3608,7 @@ public class YandexBooksApiClient {
                             Response patchResp = null;
                             try {
                                 Request patchReq = createAuthRequestBuilder(cardEndpoint)
-                                        .patch(RequestBody.create(JSON_MEDIA_TYPE, bodyJson.toString()))
+                                        .patch(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
                                         .build();
                                 patchResp = httpClient.newCall(patchReq).execute();
                                 if (patchResp.isSuccessful()) {
@@ -3600,7 +3651,26 @@ public class YandexBooksApiClient {
                                 postResp = httpClient.newCall(postReq).execute();
                                 if (postResp.isSuccessful()) {
                                     anyHttpSuccess = true;
-                                    stateConfirmed = true;
+                                    String postRb = postResp.body() != null ? postResp.body().string() : "";
+                                    if (isCardStateMatchingResponse(postRb, apiState)) {
+                                        stateConfirmed = true;
+                                    } else if (!postRb.isEmpty()) {
+                                        String newCid = extractLibraryCardId(new JSONObject(postRb), new JSONObject(postRb).optJSONObject("book"), bookUuid);
+                                        if (!newCid.isEmpty() && !newCid.equals(bookUuid)) {
+                                            Response applyPut = null;
+                                            try {
+                                                Request applyReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + newCid)
+                                                        .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
+                                                        .build();
+                                                applyPut = httpClient.newCall(applyReq).execute();
+                                                if (applyPut.isSuccessful()) {
+                                                    stateConfirmed = true;
+                                                }
+                                            } finally {
+                                                if (applyPut != null) try { applyPut.close(); } catch (Exception ignored) {}
+                                            }
+                                        }
+                                    }
                                 }
                             } catch (Exception ignored) {
                             } finally {
@@ -3635,38 +3705,28 @@ public class YandexBooksApiClient {
                             }
                         }
 
-                        // Если POST вернул уже существовавшую карточку со старым статусом (например want_to_read вместо reading)
+                        // POST /profile/library_cards в Bookmate v5 всегда создаёт карточку со state="pending":
+                        // сразу доводим её до целевого статуса одним PUT {"lc":{"state":...}}
                         if (!stateConfirmed && !postBodyStr.isEmpty()) {
                             try {
                                 JSONObject rj = new JSONObject(postBodyStr);
                                 String existingCardId = extractLibraryCardId(rj, rj.optJSONObject("book"), bookUuid);
                                 if (!existingCardId.isEmpty() && !existingCardId.equals(bookUuid)) {
-                                    Response delResp = null;
+                                    Response applyPut = null;
                                     try {
-                                        Request delReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + existingCardId).delete().build();
-                                        delResp = httpClient.newCall(delReq).execute();
-                                    } finally {
-                                        if (delResp != null) {
-                                            try { delResp.close(); } catch (Exception ignored) {}
-                                        }
-                                    }
-                                    Response recreateResp = null;
-                                    try {
-                                        JSONObject recreateJson = new JSONObject();
-                                        recreateJson.put("book_uuid", bookUuid);
-                                        recreateJson.put("state", apiState);
-                                        Request recreateReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
-                                                .post(RequestBody.create(JSON_MEDIA_TYPE, recreateJson.toString()))
+                                        Request applyReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + existingCardId)
+                                                .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
                                                 .build();
-                                        recreateResp = httpClient.newCall(recreateReq).execute();
-                                        if (recreateResp.isSuccessful()) {
-                                            anyHttpSuccess = true;
-                                            stateConfirmed = true;
+                                        applyPut = httpClient.newCall(applyReq).execute();
+                                        if (applyPut.isSuccessful()) {
+                                            String applyRb = applyPut.body() != null ? applyPut.body().string() : "";
+                                            if (applyRb.trim().isEmpty() || isCardStateMatchingResponse(applyRb, apiState)) {
+                                                anyHttpSuccess = true;
+                                                stateConfirmed = true;
+                                            }
                                         }
                                     } finally {
-                                        if (recreateResp != null) {
-                                            try { recreateResp.close(); } catch (Exception ignored) {}
-                                        }
+                                        if (applyPut != null) try { applyPut.close(); } catch (Exception ignored) {}
                                     }
                                 }
                             } catch (Exception ignored) {}
@@ -3689,9 +3749,7 @@ public class YandexBooksApiClient {
     private void updateBookShelfFallbackPut(final String targetPathId, final String bookUuid, final String apiState, final ApiCallback<Boolean> callback) {
         String endpoint = BASE_URL + "/profile/library_cards/" + targetPathId;
         try {
-            JSONObject bodyJson = new JSONObject();
-            bodyJson.put("book_uuid", bookUuid);
-            bodyJson.put("state", apiState);
+            JSONObject bodyJson = buildLcPutPayload(apiState, "finished".equals(apiState) ? 100.0 : 0.0, null, System.currentTimeMillis());
             RequestBody body = RequestBody.create(JSON_MEDIA_TYPE, bodyJson.toString());
             Request request = createAuthRequestBuilder(endpoint).put(body).build();
 
@@ -4028,11 +4086,19 @@ public class YandexBooksApiClient {
                     }
                 }
 
-                // Фильтрация по целевой книге (т.к. /profile/quotes или /users/{login}/quotes могут вернуть цитаты всех книг)
-                String itemBookUuid = obj.optString("item_uuid", obj.optString("book_uuid", ""));
+                // Фильтрация по целевой книге (т.к. /profile/quotes возвращает цитаты всех книг профиля).
+                // ВАЖНО: в реальном Bookmate API v5 item_uuid — это внутренний ID сущности, НЕ равный book.uuid!
+                // Поэтому всегда сначала проверяем book.uuid и book_uuid, и только при их отсутствии — item_uuid.
+                String itemBookUuid = "";
+                JSONObject bObj = obj.optJSONObject("book");
+                if (bObj != null) {
+                    itemBookUuid = bObj.optString("uuid", "");
+                }
                 if (itemBookUuid.isEmpty()) {
-                    JSONObject bObj = obj.optJSONObject("book");
-                    if (bObj != null) itemBookUuid = bObj.optString("uuid", "");
+                    itemBookUuid = obj.optString("book_uuid", "");
+                }
+                if (itemBookUuid.isEmpty()) {
+                    itemBookUuid = obj.optString("item_uuid", "");
                 }
                 if (bookUuid != null && !bookUuid.isEmpty() && !itemBookUuid.isEmpty() && !bookUuid.equals(itemBookUuid)) {
                     continue;
@@ -4074,14 +4140,16 @@ public class YandexBooksApiClient {
         }
         final long requestEpoch = currentAuthEpoch();
         try {
-            JSONObject payload = new JSONObject();
-            payload.put("content", quote.text != null ? quote.text : "");
+            JSONObject quoteObj = new JSONObject();
+            quoteObj.put("content", quote.text != null ? quote.text : "");
             if (quote.cfi != null && !quote.cfi.isEmpty()) {
-                payload.put("cfi", quote.cfi);
+                quoteObj.put("cfi", stripEpubCfiWrapper(quote.cfi));
             }
             if (quote.note != null && !quote.note.trim().isEmpty()) {
-                payload.put("note", quote.note.trim());
+                quoteObj.put("comment", quote.note.trim());
             }
+            JSONObject payload = new JSONObject();
+            payload.put("quote", quoteObj);
             RequestBody reqBody = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), payload.toString());
             Request req = createAuthRequestBuilder(BASE_URL + "/books/" + quote.bookUuid + "/quotes")
                     .post(reqBody)

@@ -218,7 +218,7 @@ public class DeviceRuntimeHarness {
         }
     }
 
-    private static void testApiCfiHelpers() {
+    private static void testApiCfiHelpers() throws Exception {
         YandexBooksApiClient.CfiPosition cp = YandexBooksApiClient.parseCfiPosition("epubcfi(/6/4[item_2]!/4/2/6/1:14)");
         check(cp.chapterIndex == 1 && cp.charOffset == 14 && "item_2".equals(cp.opfItemId),
                 "parseCfiPosition mismatch: ch=" + cp.chapterIndex + " off=" + cp.charOffset + " id=" + cp.opfItemId);
@@ -261,7 +261,40 @@ public class DeviceRuntimeHarness {
         }
         check(hasMerriweather, "FontHelper must register Merriweather out-of-the-box");
 
-        System.out.println("[harness] YandexBooksApiClient CFI/UUID + TextPaginator Bionic + Merriweather: OK");
+        // Real live Bookmate API v5 snapshot verification (captured from live Yandex Books cloud)
+        check("/6/8!/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/8!/4/2/1:0)")),
+                "stripEpubCfiWrapper must unwrap epubcfi(...) for GraphQL ProgressUpdated");
+        check("/6/8!/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("/6/8!,/4/2/1:0,/4/2/1:1")),
+                "stripEpubCfiWrapper must extract start segment from Bookmate range-CFI");
+
+        YandexBooksApiClient.CfiPosition rangePos = YandexBooksApiClient.parseCfiPosition("/6/8!,/4/2/1:0,/4/2/1:1");
+        check(rangePos.chapterIndex == 3 && rangePos.paragraphIndex == 0 && rangePos.charOffset == 0,
+                "Bookmate range-CFI parsed wrongly: ch=" + rangePos.chapterIndex
+                        + " p=" + rangePos.paragraphIndex + " off=" + rangePos.charOffset);
+
+        org.json.JSONObject liveCard = new org.json.JSONObject(
+                "{\"accessed_at\":1795706866,\"cfi\":\"/6/18!,/4/2/1:0,/4/2/1:1\","
+                        + "\"document_uuid\":\"Vb0Y5lPq\",\"finished_at\":0,\"is_uploaded\":false,"
+                        + "\"progress\":44,\"started_at\":1795706576,\"state\":\"reading\",\"uuid\":\"aImdOUfc\","
+                        + "\"book\":{\"uuid\":\"AAWMSh89\",\"title\":\"Капитанская дочка\"}}");
+        YandexBooksApiClient.ParsedProgress livePr = YandexBooksApiClient.extractProgress(liveCard, liveCard.getJSONObject("book"));
+        check(Math.abs(livePr.percent - 44.0) < 0.01, "Live card progress expected 44.0, got " + livePr.percent);
+        check(livePr.timestamp == 1795706866000L, "Live card accessed_at timestamp expected 1795706866000, got " + livePr.timestamp);
+        check("Vb0Y5lPq".equals(livePr.documentUuid), "Live card documentUuid mismatch: " + livePr.documentUuid);
+        check(livePr.chapterIndex == 8, "Live card chapterIndex from /6/18 expected 8, got " + livePr.chapterIndex);
+
+        String liveQuotesResp = "{\"quotes\":[{\"uuid\":\"l7h4XnkQ\",\"item_uuid\":\"429t90sb\","
+                + "\"content\":\"Цитата с комментарием QA\",\"comment\":\"Моя заметка QA\","
+                + "\"cfi\":\"/6/4!/4/4/1:0\",\"created_at\":1795706590,"
+                + "\"book\":{\"uuid\":\"AAWMSh89\"},\"creator\":{\"login\":\"b0882257954\"}}]}";
+        java.util.List<com.onyx.yandexbooks.core.api.models.Quote> parsedQuotes =
+                new YandexBooksApiClient(null).parseQuotesJson(liveQuotesResp, "AAWMSh89", "bestwebstudia", true);
+        check(parsedQuotes.size() == 1
+                        && "l7h4XnkQ".equals(parsedQuotes.get(0).quoteUuid)
+                        && "Моя заметка QA".equals(parsedQuotes.get(0).note),
+                "Live /profile/quotes parsing failed: size=" + parsedQuotes.size());
+
+        System.out.println("[harness] YandexBooksApiClient live v5 CFI/UUID/Quotes + TextPaginator Bionic + Merriweather: OK");
     }
 
     private static void testDiagnosticsAndSanitizer() {

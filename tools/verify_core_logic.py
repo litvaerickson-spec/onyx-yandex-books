@@ -2492,11 +2492,11 @@ def test_v1513_beta_reading_shelf_promotion_and_library_card_uuid_sync():
     assert "if (ts < 100000000000L) ts *= 1000L;" in api_code, "Конвертация Unix-секунд updated_at в миллисекунды обязательна!"
     print(" - Извлечение LibraryCard.uuid, фильтрация по book.uuid и парсинг reading_progress/updated_at: OK")
 
-    # 2. Проверка корректного Bookmate state ('want_to_read' / 'reading' / 'finished') и атомарного перевода полки
-    assert 'apiState = "want_to_read";' in api_code, "Полка 'В планах' должна передаваться как 'want_to_read' в Bookmate API v5!"
+    # 2. Проверка корректного Bookmate state ('pending' / 'reading' / 'finished') и обёртки {"lc": ...}
+    assert 'apiState = "pending";' in api_code, "Полка 'В планах' должна передаваться как 'pending' в реальном Bookmate API v5 (want_to_read даёт HTTP 422)!"
     assert "isCardStateMatchingResponse" in api_code, "Проверка подтверждения смены state сервером обязательна!"
     assert '!targetPathId.equals(bookUuid)' in api_code, "DELETE 404 по bookUuid не должен блокировать удаление по cardUuid!"
-    print(" - Синхронизация полок ('want_to_read' / 'reading' / 'finished') и атомарное пересоздание при залипании: OK")
+    print(" - Синхронизация полок ('pending' / 'reading' / 'finished') и обёртка lc: OK")
 
     # 3. Проверка устранения гонки в DatabaseHelper (cloudTimestamp vs bestLocalTs, updateBookShelf, saveProgress)
     assert "final long cloudTimestamp = book.getLastReadTimestamp();" in db_code, \
@@ -4541,7 +4541,7 @@ def test_v205_sync_parity_epigraph_normal_and_clean_notice():
     assert "String fallbackBody = null;" in api and "boolean hasErrors = (errs != null && errs.length() > 0);" in api
     assert "onlyKey = String.valueOf(data.keys().next());" in api
     assert ("buildCanonicalCfiEnd(cIdx, itemId, pIdx, chOff)" in api or "buildCanonicalCfiEndFromStart(startCfi, cIdx, itemId, pIdx, chOff)" in api)
-    assert '!hasErr && dataObj != null && !dataObj.isNull("progressUpdated")' in api
+    assert '!hasErr && dataObj != null && dataObj.has("progressUpdated")' in api
     assert "calculateLocalOffsetInParagraph(" in ra
     assert ra.count("calculateLocalOffsetInParagraph(") >= 3
     assert 'getIntent().getIntExtra("book_paragraph", 0)' in ra
@@ -5462,6 +5462,39 @@ def test_v208_about_support_diagnostics_and_cloud_relay():
     print("✅ Тест 69 (раздел «О программе», PDF, диагностика, SUPPORT/FUNDING и Cloud Relay) успешно пройден!\n")
 
 
+def test_v208_live_bookmate_v5_protocol_fixes():
+    print("\n🌐 [Тест 70] Проверка живого контракта Bookmate API v5 (lc PUT, pending, unwrapped CFI, quotes wrapper/book.uuid)...")
+    api = open("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java", encoding="utf-8").read()
+
+    # 1. Unwrapped CFI в GraphQL ProgressUpdated и обработка {"data": {"progressUpdated": null}}
+    assert "public static String stripEpubCfiWrapper(" in api
+    assert "cfiObj.put(\"start\", stripEpubCfiWrapper(startCfi))" in api
+    assert "cfiObj.put(\"end\", stripEpubCfiWrapper(endCfi))" in api
+    assert 'dataObj.has("progressUpdated")' in api and 'dataObj.isNull("progressUpdated")' in api
+
+    # 2. Парсинг Bookmate range-CFI ("/6/8!,/4/2/1:0,/4/2/1:1") без склейки offset
+    assert 'normalizedElem.startsWith(",")' in api and 'normalizedElem.indexOf(\',\')' in api
+
+    # 3. PUT /profile/library_cards/{cid} с обёрткой {"lc": ...} и состоянием "pending"
+    assert "private static JSONObject wrapLcPayload(" in api
+    assert "private static JSONObject buildLcPutPayload(" in api
+    assert 'wrapper.put("lc", lcBody);' in api
+    assert 'targetState = "pending";' in api
+    assert 'apiState = "pending";' in api
+    assert 'obj.has("accessed_at")' in api
+    assert '"pending".equalsIgnoreCase(state)' in api
+    assert 'card.optBoolean("is_uploaded", false)' in api
+
+    # 4. Личные цитаты: POST {"quote": {"content", "cfi", "comment"}} и приоритет book.uuid над item_uuid
+    assert 'payload.put("quote", quoteObj);' in api
+    assert 'quoteObj.put("comment", quote.note.trim());' in api
+    q_blk = api.split("public List<Quote> parseQuotesJson(String body, String bookUuid, String expectedUserLogin", 1)[1].split("public void createBookQuote(", 1)[0]
+    assert q_blk.index('obj.optJSONObject("book")') < q_blk.index('obj.optString("item_uuid"'), \
+        "parseQuotesJson обязан проверять book.uuid раньше item_uuid!"
+
+    print("✅ Тест 70 (живой протокол Bookmate API v5 и синхронизация цитат/полок/прогресса) успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5536,6 +5569,7 @@ if __name__ == "__main__":
     test_v208_epd_refresh_setting_and_stable_percent()
     test_v208_sync_order_preservation_stats_merriweather_and_bionic()
     test_v208_about_support_diagnostics_and_cloud_relay()
+    test_v208_live_bookmate_v5_protocol_fixes()
     print("==================================================")
-    print("🎉 ВСЕ 69 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 70 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")
