@@ -488,7 +488,7 @@ public class MainActivity extends Activity {
         final TextView accountView = new TextView(this);
         String savedLogin = (tokenStorage != null) ? tokenStorage.getUserLogin() : "";
         accountView.setText("Аккаунт: " + ((savedLogin != null && !savedLogin.trim().isEmpty()) ? savedLogin : "определяется..."));
-        accountView.setTextSize(11);
+        accountView.setTextSize(12);
         accountView.setTypeface(null, Typeface.BOLD);
         accountView.setTextColor(Color.BLACK);
         accountView.setGravity(Gravity.CENTER);
@@ -697,7 +697,7 @@ public class MainActivity extends Activity {
 
         TextView tvBetaNotice = new TextView(this);
         tvBetaNotice.setText("Яндекс Книги Lite v" + AppUpdateManager.getInstance().getCurrentVersionName(this));
-        tvBetaNotice.setTextSize(11);
+        tvBetaNotice.setTextSize(12);
         tvBetaNotice.setTypeface(null, Typeface.BOLD);
         tvBetaNotice.setTextColor(Color.BLACK);
         tvBetaNotice.setGravity(Gravity.CENTER);
@@ -710,7 +710,7 @@ public class MainActivity extends Activity {
 
         Button btnClose = new Button(this);
         btnClose.setText("Свернуть меню");
-        btnClose.setTextSize(11.0f);
+        btnClose.setTextSize(11.5f);
         btnClose.setTypeface(null, Typeface.BOLD);
         btnClose.setTextColor(Color.BLACK);
         btnClose.setBackgroundResource(R.drawable.btn_eink);
@@ -753,6 +753,7 @@ public class MainActivity extends Activity {
         bottomBtnRow.addView(btnExitApp);
         root.addView(bottomBtnRow);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final int targetW = (int) (dm.widthPixels * 0.90);
@@ -1063,8 +1064,9 @@ public class MainActivity extends Activity {
 
         TextView preHintView = new TextView(this);
         preHintView.setText("По умолчанию выключено: приходят только стабильные релизы (release).");
-        preHintView.setTextSize(12);
+        preHintView.setTextSize(12.5f);
         preHintView.setTextColor(Color.BLACK);
+        preHintView.getPaint().setFakeBoldText(true);
         preHintView.setPadding(0, 0, 0, (int) (6 * density));
         content.addView(preHintView);
 
@@ -1107,6 +1109,7 @@ public class MainActivity extends Activity {
         });
         root.addView(btnDone);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         final int targetW = (int) (dm.widthPixels * 0.92);
         final int targetH = Math.min((int) (dm.heightPixels * 0.88), (int) (540 * density));
@@ -1324,6 +1327,7 @@ public class MainActivity extends Activity {
         });
         root.addView(btnClose);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final int targetW = (int) (dm.widthPixels * 0.88);
@@ -1552,6 +1556,7 @@ public class MainActivity extends Activity {
             root.addView(actionContainer);
         }
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialog.setCanceledOnTouchOutside(false);
 
@@ -2857,7 +2862,11 @@ public class MainActivity extends Activity {
                     adapter.notifyDataSetChanged();
                 }
             }, density);
-            if (sel) b.setBackgroundResource(R.drawable.btn_eink_primary);
+            if (sel) {
+                b.setBackgroundResource(R.drawable.tab_eink_active);
+                b.setTextColor(Color.WHITE);
+                b.setTypeface(null, Typeface.BOLD);
+            }
             opts.addView(b);
         }
         root.addView(opts);
@@ -2870,6 +2879,7 @@ public class MainActivity extends Activity {
         }, density);
         root.addView(btnClose);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root);
         dialog.show();
         if (dialog.getWindow() != null) {
@@ -3134,23 +3144,23 @@ public class MainActivity extends Activity {
         boolean isToRead = "to_read".equals(activeShelf);
         boolean isDone = "done".equals(activeShelf);
 
-        btnReading.setBackgroundResource(isReading ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-        btnReading.setTextColor(Color.BLACK);
-        btnReading.setTypeface(null, isReading ? Typeface.BOLD : Typeface.NORMAL);
+        btnReading.setBackgroundResource(isReading ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+        btnReading.setTextColor(isReading ? Color.WHITE : Color.BLACK);
+        btnReading.setTypeface(null, Typeface.BOLD);
         btnReading.setText(isReading ? "• Читаю" : "Читаю");
         btnReading.setPadding(0, 0, 0, 0);
         btnReading.setSingleLine(true);
 
-        btnToRead.setBackgroundResource(isToRead ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-        btnToRead.setTextColor(Color.BLACK);
-        btnToRead.setTypeface(null, isToRead ? Typeface.BOLD : Typeface.NORMAL);
+        btnToRead.setBackgroundResource(isToRead ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+        btnToRead.setTextColor(isToRead ? Color.WHITE : Color.BLACK);
+        btnToRead.setTypeface(null, Typeface.BOLD);
         btnToRead.setText(isToRead ? "• В планы" : "В планы");
         btnToRead.setPadding(0, 0, 0, 0);
         btnToRead.setSingleLine(true);
 
-        btnDone.setBackgroundResource(isDone ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-        btnDone.setTextColor(Color.BLACK);
-        btnDone.setTypeface(null, isDone ? Typeface.BOLD : Typeface.NORMAL);
+        btnDone.setBackgroundResource(isDone ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+        btnDone.setTextColor(isDone ? Color.WHITE : Color.BLACK);
+        btnDone.setTypeface(null, Typeface.BOLD);
         btnDone.setText(isDone ? "• Прочитано" : "Прочитано");
         btnDone.setPadding(0, 0, 0, 0);
         btnDone.setSingleLine(true);
@@ -3456,9 +3466,15 @@ public class MainActivity extends Activity {
             }
         }
         if (title != null) title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, titleSp);
-        if (author != null) author.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, authorSp);
+        if (author != null) {
+            author.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, authorSp);
+            author.getPaint().setFakeBoldText(true);
+        }
         if (progress != null) progress.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, metaSp);
-        if (statusTag != null) statusTag.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, metaSp);
+        if (statusTag != null) {
+            statusTag.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, metaSp);
+            statusTag.setTypeface(null, Typeface.BOLD);
+        }
 
         stylePanelButton(readBtn, readH, btnMinW, btnReadSp, 10, density);
         stylePanelButton(downloadBtn, detailsH, btnMinW, btnDetSp, 10, density);
@@ -3502,8 +3518,9 @@ public class MainActivity extends Activity {
 
         TextView authorView = new TextView(this);
         authorView.setText("Автор: " + (book.getAuthor() != null ? book.getAuthor() : "Не указан"));
-        authorView.setTextSize(12);
+        authorView.setTextSize(13);
         authorView.setTypeface(null, Typeface.NORMAL);
+        authorView.getPaint().setFakeBoldText(true);
         authorView.setTextColor(Color.BLACK);
         metaLayout.addView(authorView);
 
@@ -3514,7 +3531,8 @@ public class MainActivity extends Activity {
         final boolean isSynced = (dbProg == null || dbProg.isSyncedWithServer());
         String syncNotice = isSynced ? "" : " • Не синхр.";
         progressView.setText("Прогресс: " + progStr + syncNotice + "  •  Статус: " + (isDownloaded ? "В памяти" : "В сети"));
-        progressView.setTextSize(11);
+        progressView.setTextSize(12);
+        progressView.setTypeface(null, Typeface.BOLD);
         progressView.setTextColor(Color.BLACK);
         metaLayout.addView(progressView);
 
@@ -3537,8 +3555,9 @@ public class MainActivity extends Activity {
             ann = "Описание книги не предоставлено сервисом.";
         }
         annView.setText(ann);
-        annView.setTextSize(13);
+        annView.setTextSize(14);
         annView.setTextColor(Color.BLACK);
+        annView.getPaint().setFakeBoldText(true);
         annView.setLineSpacing(3f, 1.2f);
         scrollView.addView(annView);
         root.addView(scrollView);
@@ -3989,6 +4008,7 @@ public class MainActivity extends Activity {
 
         root.addView(buttonContainer);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final int targetW = (int) (screenWidth * 0.92);

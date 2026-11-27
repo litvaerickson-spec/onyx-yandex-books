@@ -220,6 +220,7 @@ public final class EinkNotice {
             messageView.setText(formatNotificationMessage(message));
             messageView.setTextSize(15.5f);
             messageView.setTypeface(null, Typeface.NORMAL);
+            messageView.getPaint().setFakeBoldText(true);
             messageView.setTextColor(Color.BLACK);
             messageView.setLineSpacing(2f, 1.22f);
             scrollView.addView(messageView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -411,6 +412,7 @@ public final class EinkNotice {
             messageView.setText(formatNotificationMessage(message));
             messageView.setTextSize(Math.max(14.5f, messageTextSizeSp));
             messageView.setTypeface(null, Typeface.NORMAL);
+            messageView.getPaint().setFakeBoldText(true);
             messageView.setTextColor(Color.BLACK);
             messageView.setLineSpacing(2f, 1.24f);
             scrollView.addView(messageView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

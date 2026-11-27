@@ -167,7 +167,56 @@ public class UiScaleHelper {
         }
         try {
             scaleViewNodeRecursive(root, effective);
+            enhanceEinkContrast(root);
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Усиливает контраст всего UI-дерева для физических E-Ink экранов (212–300 dpi):
+     * переводит тонкие 1px-штрихи Roboto Regular в плотный чёрный (fakeBold) и убирает серые оттенки текста,
+     * не затрагивая ReaderCanvasView (текст книги остаётся под полным контролем настроек читателя).
+     */
+    public static void enhanceEinkContrast(android.view.View root) {
+        if (root == null) return;
+        try {
+            enhanceEinkNodeRecursive(root);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void enhanceEinkNodeRecursive(android.view.View view) {
+        if (view == null) return;
+        String clsName = view.getClass().getName();
+        if (clsName != null && clsName.endsWith("ReaderCanvasView")) {
+            return;
+        }
+        if (view instanceof android.widget.TextView) {
+            android.widget.TextView tv = (android.widget.TextView) view;
+            android.graphics.Typeface tf = tv.getTypeface();
+            boolean alreadyBold = (tf != null && tf.isBold());
+            if (!alreadyBold) {
+                tv.getPaint().setFakeBoldText(true);
+            }
+            if (tv.isEnabled()) {
+                int curColor = tv.getCurrentTextColor();
+                // Сохраняем чисто белый текст на инвертированных чёрных кнопках/вкладках,
+                // а любые бледные серые оттенки переводим в чисто чёрный #000000
+                if (curColor != android.graphics.Color.WHITE && curColor != android.graphics.Color.BLACK) {
+                    int r = android.graphics.Color.red(curColor);
+                    int g = android.graphics.Color.green(curColor);
+                    int b = android.graphics.Color.blue(curColor);
+                    if (r < 220 || g < 220 || b < 220) {
+                        tv.setTextColor(android.graphics.Color.BLACK);
+                    }
+                }
+            }
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) view;
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                enhanceEinkNodeRecursive(vg.getChildAt(i));
+            }
+        }
     }
 
     private static void scaleViewNodeRecursive(android.view.View view, float factor) {

@@ -5746,6 +5746,30 @@ def test_v208_eink_high_contrast_tabs_about_and_global_audit():
     assert "Color.DKGRAY" not in main_java
     assert '<color name="eink_dark_gray">#000000</color>' in colors_xml
     assert '<color name="eink_gray">#000000</color>' in colors_xml
+
+    # 4. Полный E-Ink контраст для 212 dpi: UiScaleHelper.enhanceEinkContrast (fakeBold, без затрагивания ReaderCanvasView),
+    #    инвертированная активная глава и плотный шрифт в «Содержание / Закладки / Цитаты», шрифтах, уведомлениях и диалогах
+    scale_java = open("app/src/main/java/com/onyx/yandexbooks/core/ui/UiScaleHelper.java", encoding="utf-8").read()
+    notice_java = open("app/src/main/java/com/onyx/yandexbooks/core/ui/EinkNotice.java", encoding="utf-8").read()
+    auth_java = open("app/src/main/java/com/onyx/yandexbooks/ui/AuthActivity.java", encoding="utf-8").read()
+
+    assert "public static void enhanceEinkContrast(" in scale_java
+    assert 'clsName.endsWith("ReaderCanvasView")' in scale_java, "enhanceEinkContrast must never alter ReaderCanvasView!"
+    assert "tv.getPaint().setFakeBoldText(true);" in scale_java
+    assert "Color.rgb(228, 228, 228)" not in reader_java, "Active TOC row must use inverted Color.BLACK, not gray rgb(228,228,228)!"
+    assert "rowLayout.setBackgroundColor(Color.BLACK);" in reader_java
+    assert "tvTitle.setTextColor(Color.WHITE);" in reader_java
+    assert "tvTitle.getPaint().setFakeBoldText(true);" in reader_java
+    assert "tvSnippet.getPaint().setFakeBoldText(true);" in reader_java
+    assert "tvDate.getPaint().setFakeBoldText(true);" in reader_java
+    assert "tvText.getPaint().setFakeBoldText(true);" in reader_java
+    assert "tvNote.setTypeface(null, Typeface.BOLD_ITALIC);" in reader_java
+    assert "Typeface.ITALIC)" not in reader_java, "Plain thin Typeface.ITALIC must not be used in ReaderActivity UI!"
+    assert "messageView.getPaint().setFakeBoldText(true);" in notice_java
+    assert "UiScaleHelper.enhanceEinkContrast(" in about_java
+    assert "UiScaleHelper.enhanceEinkContrast(" in main_java
+    assert "UiScaleHelper.enhanceEinkContrast(" in reader_java
+    assert "UiScaleHelper.enhanceEinkContrast(" in auth_java
     print("✅ Тест 75 успешно пройден!")
 
 

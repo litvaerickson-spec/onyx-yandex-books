@@ -70,18 +70,19 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Ожидание подтверждения со смартфона..."
-            android:textSize="11sp"
+            android:textSize="12.5sp"
             android:textStyle="bold"
             android:textColor="@color/eink_black"
             android:gravity="center"
-            android:layout_marginBottom="2dp" />
+            android:layout_marginBottom="4dp" />
 
         <TextView
             android:id="@+id/local_url_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="https://ntfy.sh/..."
-            android:textSize="10sp"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
             android:textColor="@color/eink_black"
             android:layout_marginBottom="8dp" />
 
@@ -101,9 +102,9 @@
                 android:id="@+id/btn_import_file"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:text="Из файла"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
                 android:textColor="@color/eink_black"
                 android:background="@drawable/btn_eink"
@@ -113,9 +114,9 @@
                 android:id="@+id/manual_token_button"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:text="Ввести токен"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
                 android:textColor="@color/eink_black"
                 android:background="@drawable/btn_eink"
@@ -124,9 +125,9 @@
             <Button
                 android:id="@+id/retry_button"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:text="Повтор"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
                 android:textColor="@color/eink_black"
                 android:background="@drawable/btn_eink"

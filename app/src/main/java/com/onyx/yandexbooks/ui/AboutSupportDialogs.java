@@ -242,6 +242,7 @@ public final class AboutSupportDialogs {
         tvAboutText.setText("Сделал это приложение для себя: чтобы удобно читать на E-Ink, быстро находить и добавлять книги, синхронизировать прогресс и заметки. Работает через ваш Яндекс ID — без рекламы и скрытых ограничений.");
         tvAboutText.setTextSize(13.5f);
         tvAboutText.setTextColor(Color.BLACK);
+        tvAboutText.getPaint().setFakeBoldText(true);
         tvAboutText.setLineSpacing(0f, 1.22f);
         LinearLayout.LayoutParams aboutTxtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -331,6 +332,7 @@ public final class AboutSupportDialogs {
         final TextView tvCaption = new TextView(activity);
         tvCaption.setTextSize(13f);
         tvCaption.setTextColor(Color.BLACK);
+        tvCaption.getPaint().setFakeBoldText(true);
         tvCaption.setGravity(Gravity.CENTER);
         tvCaption.setLineSpacing(0f, 1.22f);
         qrCard.addView(tvCaption, new LinearLayout.LayoutParams(
@@ -454,6 +456,7 @@ public final class AboutSupportDialogs {
 
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         installDialogKeyAndRefresh(activity, dialog, root, scrollView);
         dialog.show();
         if (dialog.getWindow() != null) {
@@ -831,6 +834,7 @@ public final class AboutSupportDialogs {
 
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         installDialogKeyAndRefresh(activity, dialog, root, scrollView);
         dialog.show();
         if (dialog.getWindow() != null) {
@@ -1007,6 +1011,8 @@ public final class AboutSupportDialogs {
         });
         btnRow.addView(btnSendCrash);
         root.addView(btnRow);
+
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
 
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

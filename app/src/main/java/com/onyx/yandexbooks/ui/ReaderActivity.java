@@ -273,6 +273,7 @@ public class ReaderActivity extends Activity {
         com.onyx.yandexbooks.core.ui.UiScaleHelper.applyScale(this, settings.getUiScale());
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_reader);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(findViewById(android.R.id.content));
 
         bookUuid = getIntent().getStringExtra("book_uuid");
         bookTitle = getIntent().getStringExtra("book_title");
@@ -1685,8 +1686,9 @@ public class ReaderActivity extends Activity {
 
         TextView hintView = new TextView(this);
         hintView.setText("Встроенные шрифты, папка /Fonts устройства и импорт .ttf / .otf");
-        hintView.setTextSize(10);
+        hintView.setTextSize(12);
         hintView.setTextColor(Color.BLACK);
+        hintView.getPaint().setFakeBoldText(true);
         hintView.setGravity(Gravity.CENTER);
         hintView.setPadding(0, 0, 0, (int) (4 * density));
         root.addView(hintView);
@@ -1720,26 +1722,27 @@ public class ReaderActivity extends Activity {
             LinearLayout itemLayout = new LinearLayout(this);
             itemLayout.setOrientation(LinearLayout.HORIZONTAL);
             itemLayout.setGravity(Gravity.CENTER_VERTICAL);
-            itemLayout.setBackgroundResource(isSelected ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+            itemLayout.setBackgroundResource(isSelected ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
             int itemPadH = (int) (8 * density);
             int itemPadV = (int) (4 * density);
             itemLayout.setPadding(itemPadH, itemPadV, itemPadH, itemPadV);
-            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (33 * density));
-            itemLp.setMargins(0, (int) (1 * density), 0, (int) (1 * density));
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density));
+            itemLp.setMargins(0, (int) (2 * density), 0, (int) (2 * density));
             itemLayout.setLayoutParams(itemLp);
 
             TextView bulletView = new TextView(this);
             bulletView.setText(isSelected ? "● " : "○ ");
-            bulletView.setTextSize(13);
+            bulletView.setTextSize(13.5f);
             bulletView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            bulletView.setTextColor(Color.BLACK);
+            bulletView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
             itemLayout.addView(bulletView);
 
             TextView fontNameView = new TextView(this);
             fontNameView.setText(fontItem.name);
-            fontNameView.setTextSize(13);
+            fontNameView.setTextSize(13.5f);
             fontNameView.setTypeface(tf, isSelected ? Typeface.BOLD : Typeface.NORMAL);
-            fontNameView.setTextColor(Color.BLACK);
+            fontNameView.getPaint().setFakeBoldText(!isSelected);
+            fontNameView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
             fontNameView.setSingleLine(true);
             fontNameView.setEllipsize(TextUtils.TruncateAt.END);
             itemLayout.addView(fontNameView);
@@ -1750,8 +1753,9 @@ public class ReaderActivity extends Activity {
 
             TextView badgeView = new TextView(this);
             badgeView.setText(fontItem.subtitle);
-            badgeView.setTextSize(10);
-            badgeView.setTextColor(Color.BLACK);
+            badgeView.setTextSize(11.5f);
+            badgeView.setTypeface(null, Typeface.BOLD);
+            badgeView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
             badgeView.setSingleLine(true);
             badgeView.setEllipsize(TextUtils.TruncateAt.END);
             badgeView.setPadding((int) (4 * density), 0, 0, 0);
@@ -1791,7 +1795,7 @@ public class ReaderActivity extends Activity {
 
         Button btnImportFont = new Button(this);
         btnImportFont.setText("+ Добавить шрифт");
-        btnImportFont.setTextSize(11);
+        btnImportFont.setTextSize(12);
         btnImportFont.setTypeface(null, Typeface.BOLD);
         btnImportFont.setTextColor(Color.BLACK);
         btnImportFont.setBackgroundResource(R.drawable.btn_eink_primary);
@@ -1826,6 +1830,7 @@ public class ReaderActivity extends Activity {
         bottomBtnRow.addView(btnClose);
         root.addView(bottomBtnRow);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dialog.setCanceledOnTouchOutside(true);
 
@@ -1934,7 +1939,15 @@ public class ReaderActivity extends Activity {
             LinearLayout item = itemViews.get(i);
             boolean isFocused = (i == focusedIdx);
             boolean isCurrentActive = fonts.get(i).id.equalsIgnoreCase(currentFontId);
-            item.setBackgroundResource((isFocused || isCurrentActive) ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+            boolean highlighted = (isFocused || isCurrentActive);
+            item.setBackgroundResource(highlighted ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+            int fgColor = highlighted ? Color.WHITE : Color.BLACK;
+            for (int c = 0; c < item.getChildCount(); c++) {
+                View child = item.getChildAt(c);
+                if (child instanceof TextView) {
+                    ((TextView) child).setTextColor(fgColor);
+                }
+            }
             TextView bullet = (TextView) item.getChildAt(0);
             if (bullet != null) {
                 bullet.setText(isCurrentActive ? "● " : (isFocused ? "▶ " : "○ "));
@@ -2109,11 +2122,11 @@ public class ReaderActivity extends Activity {
             boolean selected = m.equalsIgnoreCase(cur);
             Button btn = new Button(this);
             btn.setText((selected ? "✓ " : "") + labels[i]);
-            btn.setTextSize(12);
-            btn.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-            btn.setTextColor(Color.BLACK);
+            btn.setTextSize(12.5f);
+            btn.setTypeface(null, Typeface.BOLD);
+            btn.setTextColor(selected ? Color.WHITE : Color.BLACK);
             btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            btn.setBackgroundResource(selected ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+            btn.setBackgroundResource(selected ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
             btn.setMinHeight((int) (42 * density));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2179,6 +2192,7 @@ public class ReaderActivity extends Activity {
         bottomRow.addView(btnClose);
         root.addView(bottomRow);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root);
         final int maxW = (int) (dm.widthPixels * 0.90f);
         final int maxH = (int) (dm.heightPixels * 0.90f);
@@ -2396,6 +2410,7 @@ public class ReaderActivity extends Activity {
         actionRow.addView(btnCancel);
         root.addView(actionRow);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root);
         final int maxW = (int) (dm.widthPixels * 0.90f);
         final int maxH = (int) (dm.heightPixels * 0.90f);
@@ -2833,25 +2848,26 @@ public class ReaderActivity extends Activity {
 
         TextView titleView = new TextView(this);
         titleView.setText("Содержание, закладки и цитаты");
-        titleView.setTextSize(14);
+        titleView.setTextSize(15);
         titleView.setTypeface(null, Typeface.BOLD);
         titleView.setTextColor(Color.BLACK);
         titleView.setGravity(Gravity.CENTER);
-        titleView.setPadding(0, 0, 0, (int) (2 * density));
+        titleView.setPadding(0, 0, 0, (int) (3 * density));
         root.addView(titleView);
 
         TextView tocHintView = new TextView(this);
         tocHintView.setText("Папки: тап — раскрыть, удержание — перейти");
-        tocHintView.setTextSize(11.5f);
+        tocHintView.setTextSize(12f);
         tocHintView.setTextColor(Color.BLACK);
+        tocHintView.getPaint().setFakeBoldText(true);
         tocHintView.setGravity(Gravity.CENTER);
-        tocHintView.setPadding(0, 0, 0, (int) (5 * density));
+        tocHintView.setPadding(0, 0, 0, (int) (6 * density));
         root.addView(tocHintView);
 
         // Сегментированные вкладки: [ Оглавление ] | [ Закладки ] | [ Цитаты ]
         LinearLayout tabsLayout = new LinearLayout(this);
         tabsLayout.setOrientation(LinearLayout.HORIZONTAL);
-        tabsLayout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (32 * density)));
+        tabsLayout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density)));
         tabsLayout.setGravity(Gravity.CENTER);
 
         List<EpubParser.TocNode> rawTree = cacheManager.loadTocTree(bookUuid);
@@ -2893,7 +2909,7 @@ public class ReaderActivity extends Activity {
 
         final Button btnTabChapters = new Button(this);
         btnTabChapters.setText("Оглавление (" + visibleTocNodes.size() + ")");
-        btnTabChapters.setTextSize(11.5f);
+        btnTabChapters.setTextSize(12f);
         btnTabChapters.setSingleLine(true);
         btnTabChapters.setEllipsize(TextUtils.TruncateAt.END);
         btnTabChapters.setTypeface(null, Typeface.BOLD);
@@ -2906,7 +2922,7 @@ public class ReaderActivity extends Activity {
         final Button btnTabBookmarks = new Button(this);
         List<DatabaseHelper.Bookmark> initialBookmarks = dbHelper.getBookmarks(bookUuid);
         btnTabBookmarks.setText("Закладки (" + initialBookmarks.size() + ")");
-        btnTabBookmarks.setTextSize(11.5f);
+        btnTabBookmarks.setTextSize(12f);
         btnTabBookmarks.setSingleLine(true);
         btnTabBookmarks.setEllipsize(TextUtils.TruncateAt.END);
         btnTabBookmarks.setTypeface(null, Typeface.BOLD);
@@ -2919,7 +2935,7 @@ public class ReaderActivity extends Activity {
         final Button btnTabQuotes = new Button(this);
         List<Quote> initialQuotes = dbHelper.getQuotesForBook(bookUuid);
         btnTabQuotes.setText("Цитаты (" + initialQuotes.size() + ")");
-        btnTabQuotes.setTextSize(11.5f);
+        btnTabQuotes.setTextSize(12f);
         btnTabQuotes.setSingleLine(true);
         btnTabQuotes.setEllipsize(TextUtils.TruncateAt.END);
         btnTabQuotes.setTypeface(null, Typeface.BOLD);
@@ -2970,7 +2986,7 @@ public class ReaderActivity extends Activity {
 
                     TextView tvArrow = new TextView(ReaderActivity.this);
                     tvArrow.setTag("arrow");
-                    tvArrow.setTextSize(14);
+                    tvArrow.setTextSize(15);
                     tvArrow.setTypeface(null, Typeface.BOLD);
                     tvArrow.setGravity(Gravity.CENTER);
                     tvArrow.setTextColor(Color.BLACK);
@@ -2981,7 +2997,7 @@ public class ReaderActivity extends Activity {
 
                     TextView tvTitle = new TextView(ReaderActivity.this);
                     tvTitle.setTag("title");
-                    tvTitle.setTextSize(13);
+                    tvTitle.setTextSize(14);
                     tvTitle.setTextColor(Color.BLACK);
                     tvTitle.setEllipsize(TextUtils.TruncateAt.END);
                     tvTitle.setMaxLines(2);
@@ -2990,7 +3006,7 @@ public class ReaderActivity extends Activity {
 
                     TextView tvPage = new TextView(ReaderActivity.this);
                     tvPage.setTag("page");
-                    tvPage.setTextSize(12);
+                    tvPage.setTextSize(13);
                     tvPage.setTypeface(null, Typeface.BOLD);
                     tvPage.setTextColor(Color.BLACK);
                     tvPage.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
@@ -3006,16 +3022,14 @@ public class ReaderActivity extends Activity {
 
                 // Отступ по уровню вложенности (level 0, 1, 2...)
                 int indentLeft = (int) ((node.level * 16 + 4) * density);
-                rowLayout.setPadding(indentLeft, (int) (8 * density), (int) (6 * density), (int) (8 * density));
+                rowLayout.setPadding(indentLeft, (int) (9 * density), (int) (6 * density), (int) (9 * density));
 
                 tvArrow.setOnClickListener(null);
                 if (node.hasChildren && node.children != null && !node.children.isEmpty()) {
                     tvArrow.setText(node.isExpanded ? "▼" : "▶");
-                    tvArrow.setTextColor(Color.BLACK);
                     tvArrow.setVisibility(View.VISIBLE);
                 } else {
                     tvArrow.setText(node.level > 0 ? "•" : " ");
-                    tvArrow.setTextColor(Color.BLACK);
                     tvArrow.setVisibility(View.VISIBLE);
                 }
 
@@ -3024,15 +3038,21 @@ public class ReaderActivity extends Activity {
                         ? (node == activeTocNode)
                         : (node.spineIndex == currentChapterIndex);
                 if (isCurrentToc) {
-                    rowLayout.setBackgroundColor(Color.rgb(228, 228, 228));
+                    rowLayout.setBackgroundColor(Color.BLACK);
                     tvTitle.setText(title + " (читается)");
                     tvTitle.setTypeface(null, Typeface.BOLD);
-                    tvTitle.setTextColor(Color.BLACK);
+                    tvTitle.getPaint().setFakeBoldText(false);
+                    tvTitle.setTextColor(Color.WHITE);
+                    tvArrow.setTextColor(Color.WHITE);
+                    tvPage.setTextColor(Color.WHITE);
                 } else {
                     rowLayout.setBackgroundColor(Color.TRANSPARENT);
                     tvTitle.setText(title);
                     tvTitle.setTypeface(null, Typeface.NORMAL);
+                    tvTitle.getPaint().setFakeBoldText(true);
                     tvTitle.setTextColor(Color.BLACK);
+                    tvArrow.setTextColor(Color.BLACK);
+                    tvPage.setTextColor(Color.BLACK);
                 }
 
                 tvPage.setText(String.valueOf(node.pageNumber));
@@ -3090,11 +3110,11 @@ public class ReaderActivity extends Activity {
 
         Button btnAddBookmark = new Button(this);
         btnAddBookmark.setText("+ Добавить текущую страницу в закладки");
-        btnAddBookmark.setTextSize(12);
+        btnAddBookmark.setTextSize(13);
         btnAddBookmark.setTypeface(null, Typeface.BOLD);
         btnAddBookmark.setTextColor(Color.BLACK);
-        btnAddBookmark.setBackgroundResource(R.drawable.btn_eink);
-        btnAddBookmark.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (34 * density)));
+        btnAddBookmark.setBackgroundResource(R.drawable.btn_eink_primary);
+        btnAddBookmark.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (38 * density)));
         bookmarksContainer.addView(btnAddBookmark);
 
         final EinkListView listBookmarksView = new EinkListView(this);
@@ -3108,8 +3128,10 @@ public class ReaderActivity extends Activity {
 
         final TextView emptyBookmarksView = new TextView(this);
         emptyBookmarksView.setText("Закладок пока нет.\nНажмите кнопку выше, чтобы сохранить место чтения.");
-        emptyBookmarksView.setTextSize(13.5f);
+        emptyBookmarksView.setTextSize(14.5f);
+        emptyBookmarksView.setTypeface(null, Typeface.BOLD);
         emptyBookmarksView.setTextColor(Color.BLACK);
+        emptyBookmarksView.setLineSpacing(2f, 1.2f);
         emptyBookmarksView.setGravity(Gravity.CENTER);
         emptyBookmarksView.setPadding((int) (12 * density), (int) (32 * density), (int) (12 * density), (int) (32 * density));
         bookmarksContainer.addView(emptyBookmarksView);
@@ -3135,7 +3157,7 @@ public class ReaderActivity extends Activity {
                     itemLayout = new LinearLayout(ReaderActivity.this);
                     itemLayout.setOrientation(LinearLayout.HORIZONTAL);
                     itemLayout.setGravity(Gravity.CENTER_VERTICAL);
-                    int pV = (int) (8 * density);
+                    int pV = (int) (9 * density);
                     int pH = (int) (4 * density);
                     itemLayout.setPadding(pH, pV, pH, pV);
 
@@ -3145,23 +3167,25 @@ public class ReaderActivity extends Activity {
 
                     TextView tvTitle = new TextView(ReaderActivity.this);
                     tvTitle.setTag("title");
-                    tvTitle.setTextSize(13);
+                    tvTitle.setTextSize(14);
                     tvTitle.setTypeface(null, Typeface.BOLD);
                     tvTitle.setTextColor(Color.BLACK);
                     textCol.addView(tvTitle);
 
                     TextView tvSnippet = new TextView(ReaderActivity.this);
                     tvSnippet.setTag("snippet");
-                    tvSnippet.setTextSize(12);
+                    tvSnippet.setTextSize(13);
                     tvSnippet.setTextColor(Color.BLACK);
+                    tvSnippet.getPaint().setFakeBoldText(true);
                     tvSnippet.setMaxLines(2);
                     tvSnippet.setEllipsize(TextUtils.TruncateAt.END);
                     textCol.addView(tvSnippet);
 
                     TextView tvDate = new TextView(ReaderActivity.this);
                     tvDate.setTag("date");
-                    tvDate.setTextSize(11);
+                    tvDate.setTextSize(12);
                     tvDate.setTextColor(Color.BLACK);
+                    tvDate.getPaint().setFakeBoldText(true);
                     textCol.addView(tvDate);
 
                     itemLayout.addView(textCol);
@@ -3294,11 +3318,11 @@ public class ReaderActivity extends Activity {
 
         Button btnExportQuotes = new Button(this);
         btnExportQuotes.setText("Экспорт цитат в файл (.md)");
-        btnExportQuotes.setTextSize(12);
+        btnExportQuotes.setTextSize(13);
         btnExportQuotes.setTypeface(null, Typeface.BOLD);
         btnExportQuotes.setTextColor(Color.BLACK);
-        btnExportQuotes.setBackgroundResource(R.drawable.btn_eink);
-        btnExportQuotes.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (34 * density)));
+        btnExportQuotes.setBackgroundResource(R.drawable.btn_eink_primary);
+        btnExportQuotes.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (38 * density)));
         btnExportQuotes.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -3318,8 +3342,10 @@ public class ReaderActivity extends Activity {
 
         final TextView emptyQuotesView = new TextView(this);
         emptyQuotesView.setText("Цитат пока нет.\nУдерживайте палец на слове на странице, чтобы выделить фрагмент и сохранить цитату.");
-        emptyQuotesView.setTextSize(13.5f);
+        emptyQuotesView.setTextSize(14.5f);
+        emptyQuotesView.setTypeface(null, Typeface.BOLD);
         emptyQuotesView.setTextColor(Color.BLACK);
+        emptyQuotesView.setLineSpacing(2f, 1.2f);
         emptyQuotesView.setGravity(Gravity.CENTER);
         emptyQuotesView.setPadding((int) (12 * density), (int) (32 * density), (int) (12 * density), (int) (32 * density));
         quotesContainer.addView(emptyQuotesView);
@@ -3357,7 +3383,7 @@ public class ReaderActivity extends Activity {
                     rowLayout = new LinearLayout(ReaderActivity.this);
                     rowLayout.setOrientation(LinearLayout.HORIZONTAL);
                     rowLayout.setGravity(Gravity.CENTER_VERTICAL);
-                    rowLayout.setPadding((int) (4 * density), (int) (8 * density), (int) (4 * density), (int) (8 * density));
+                    rowLayout.setPadding((int) (4 * density), (int) (9 * density), (int) (4 * density), (int) (9 * density));
 
                     LinearLayout col = new LinearLayout(ReaderActivity.this);
                     col.setOrientation(LinearLayout.VERTICAL);
@@ -3365,23 +3391,24 @@ public class ReaderActivity extends Activity {
 
                     TextView tvMeta = new TextView(ReaderActivity.this);
                     tvMeta.setTag("qmeta");
-                    tvMeta.setTextSize(11.5f);
+                    tvMeta.setTextSize(12.5f);
                     tvMeta.setTypeface(null, Typeface.BOLD);
                     tvMeta.setTextColor(Color.BLACK);
                     col.addView(tvMeta);
 
                     TextView tvText = new TextView(ReaderActivity.this);
                     tvText.setTag("qtext");
-                    tvText.setTextSize(13.5f);
+                    tvText.setTextSize(14f);
                     tvText.setTextColor(Color.BLACK);
+                    tvText.getPaint().setFakeBoldText(true);
                     tvText.setMaxLines(3);
                     tvText.setEllipsize(TextUtils.TruncateAt.END);
                     col.addView(tvText);
 
                     TextView tvNote = new TextView(ReaderActivity.this);
                     tvNote.setTag("qnote");
-                    tvNote.setTextSize(12);
-                    tvNote.setTypeface(null, Typeface.ITALIC);
+                    tvNote.setTextSize(13f);
+                    tvNote.setTypeface(null, Typeface.BOLD_ITALIC);
                     tvNote.setTextColor(Color.BLACK);
                     tvNote.setMaxLines(2);
                     tvNote.setEllipsize(TextUtils.TruncateAt.END);
@@ -3519,6 +3546,7 @@ public class ReaderActivity extends Activity {
         });
         root.addView(btnClose);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final int targetW = Math.min((int) (dm.widthPixels * 0.92), (int) (680 * density));
@@ -3623,8 +3651,9 @@ public class ReaderActivity extends Activity {
         int totalP = currentPages != null ? currentPages.size() : 1;
 
         TextView infoView = new TextView(this);
-        infoView.setTextSize(13);
+        infoView.setTextSize(14);
         infoView.setTextColor(Color.BLACK);
+        infoView.getPaint().setFakeBoldText(true);
         infoView.setLineSpacing(4f, 1.2f);
         infoView.setPadding(0, (int) (12 * density), 0, (int) (12 * density));
         String info = "Книга: " + (bookTitle != null ? bookTitle : "") + "\n\n"
@@ -3778,6 +3807,7 @@ public class ReaderActivity extends Activity {
         });
         root.addView(btnClose);
 
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final int targetW = Math.min((int) (dm.widthPixels * 0.85), (int) (520 * density));
@@ -5323,6 +5353,7 @@ public class ReaderActivity extends Activity {
         previewView.setText(formatQuotedPreview(selectedText));
         previewView.setTextSize(Math.max(15.5f, Math.min(20.0f, getReadablePopupTextSizeSp())));
         previewView.setTypeface(null, Typeface.NORMAL);
+        previewView.getPaint().setFakeBoldText(true);
         previewView.setTextColor(Color.BLACK);
         previewView.setLineSpacing(2f, 1.22f);
         previewView.setMaxLines(6);
@@ -5428,6 +5459,7 @@ public class ReaderActivity extends Activity {
         });
 
         final int targetW = Math.min((int) (dm.widthPixels * 0.94), (int) (540 * density));
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialog.show();
         if (dialog.getWindow() != null) {
@@ -5527,6 +5559,7 @@ public class ReaderActivity extends Activity {
         });
 
         int targetW = Math.min((int) (dm.widthPixels * 0.94), (int) (540 * density));
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialog.show();
         if (dialog.getWindow() != null) {

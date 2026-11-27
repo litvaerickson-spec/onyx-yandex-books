@@ -103,6 +103,7 @@ public class AuthActivity extends Activity {
         UiScaleHelper.applyScale(this, settings.getUiScale());
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_auth);
+        UiScaleHelper.enhanceEinkContrast(findViewById(android.R.id.content));
 
         authScrollView = (EinkScrollView) findViewById(R.id.auth_scroll_view);
         qrImageView = (ImageView) findViewById(R.id.qr_image);
