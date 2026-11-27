@@ -5718,6 +5718,37 @@ def test_v208_shelf_backward_and_page1_protection():
     print("✅ Тест 74 успешно пройден!")
 
 
+def test_v208_eink_high_contrast_tabs_about_and_global_audit():
+    print("\n=== Тест 75: Максимальный E-Ink контраст вкладок, «О программе» и всего интерфейса ===")
+    tab_act = open("app/src/main/res/drawable/tab_eink_active.xml", encoding="utf-8").read()
+    tab_inact = open("app/src/main/res/drawable/tab_eink_inactive.xml", encoding="utf-8").read()
+    colors_xml = open("app/src/main/res/values/colors.xml", encoding="utf-8").read()
+    main_java = open("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java", encoding="utf-8").read()
+    about_java = open("app/src/main/java/com/onyx/yandexbooks/ui/AboutSupportDialogs.java", encoding="utf-8").read()
+    reader_java = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
+
+    # 1. Вкладки: активная — инвертированная чёрная с белым жирным текстом, неактивные — с чёткой чёрной рамкой (без #888888)
+    assert '<solid android:color="#000000"' in tab_act, "tab_eink_active must use solid black fill on E-Ink!"
+    assert '#888888' not in tab_inact and 'android:color="#000000"' in tab_inact, "tab_eink_inactive must use crisp black border!"
+    assert "btn.setTextColor(active ? Color.WHITE : Color.BLACK);" in main_java
+    assert "btn.setTypeface(null, Typeface.BOLD);" in main_java
+    assert "tabSp - 1.0f" not in main_java, "Main tabs must not artificially shrink font by 1sp!"
+
+    # 2. «О программе» и диагностика: без грязно-серых подложек (#FAFAF6, #F2F2EC) и без бледного шрифта
+    for banned_tint in ("#FAFAF6", "#F2F2EC", "#888888", "#999999", "#666666", "#777777", "#222222"):
+        assert banned_tint not in about_java, f"Low-contrast color {banned_tint} left in AboutSupportDialogs.java!"
+    assert "tvAboutText.setTextSize(13.5f);" in about_java
+    assert "tvAboutText.setTextColor(Color.BLACK);" in about_java
+    assert "buttons[i].setTextColor(active ? Color.WHITE : Color.BLACK);" in about_java
+
+    # 3. Весь интерфейс: без Color.DKGRAY, Color.GRAY и Color.LTGRAY в текстах/разделителях ReaderActivity и MainActivity
+    assert "Color.DKGRAY" not in reader_java and "Color.GRAY" not in reader_java and "Color.LTGRAY" not in reader_java
+    assert "Color.DKGRAY" not in main_java
+    assert '<color name="eink_dark_gray">#000000</color>' in colors_xml
+    assert '<color name="eink_gray">#000000</color>' in colors_xml
+    print("✅ Тест 75 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5797,6 +5828,7 @@ if __name__ == "__main__":
     test_v208_obsolete_apk_auto_cleanup()
     test_v208_sync_cfi_brackets_dom_fallback_and_format_nav()
     test_v208_shelf_backward_and_page1_protection()
+    test_v208_eink_high_contrast_tabs_about_and_global_audit()
     print("==================================================")
-    print("🎉 ВСЕ 74 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 75 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

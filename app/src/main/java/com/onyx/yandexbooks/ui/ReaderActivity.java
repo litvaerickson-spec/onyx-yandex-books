@@ -1299,21 +1299,21 @@ public class ReaderActivity extends Activity {
 
         if (btnSubtabView != null) {
             boolean active = "view".equals(subtab);
-            btnSubtabView.setBackgroundResource(active ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-            btnSubtabView.setTextColor(Color.BLACK);
-            btnSubtabView.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            btnSubtabView.setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+            btnSubtabView.setTextColor(active ? Color.WHITE : Color.BLACK);
+            btnSubtabView.setTypeface(null, Typeface.BOLD);
         }
         if (btnSubtabFormat != null) {
             boolean active = "format".equals(subtab);
-            btnSubtabFormat.setBackgroundResource(active ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-            btnSubtabFormat.setTextColor(Color.BLACK);
-            btnSubtabFormat.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            btnSubtabFormat.setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+            btnSubtabFormat.setTextColor(active ? Color.WHITE : Color.BLACK);
+            btnSubtabFormat.setTypeface(null, Typeface.BOLD);
         }
         if (btnSubtabSpacing != null) {
             boolean active = "spacing".equals(subtab);
-            btnSubtabSpacing.setBackgroundResource(active ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-            btnSubtabSpacing.setTextColor(Color.BLACK);
-            btnSubtabSpacing.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            btnSubtabSpacing.setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+            btnSubtabSpacing.setTextColor(active ? Color.WHITE : Color.BLACK);
+            btnSubtabSpacing.setTypeface(null, Typeface.BOLD);
         }
         if (readerFormatScroll != null) {
             readerFormatScroll.scrollTo(0, 0);
@@ -1405,7 +1405,7 @@ public class ReaderActivity extends Activity {
     }
 
     private SpannableString buildFormatArrowLabel(String word, boolean pointUp, boolean enabled, float density) {
-        int color = enabled ? Color.BLACK : 0xFF888888;
+        int color = enabled ? Color.BLACK : 0xFF555555;
         int wPx = Math.max(8, Math.round(9f * density));
         int hPx = Math.max(6, Math.round(6.5f * density));
         TriangleArrowDrawable arrow = new TriangleArrowDrawable(pointUp, color, wPx, hPx);
@@ -1574,18 +1574,18 @@ public class ReaderActivity extends Activity {
         if (btnFormatScrollUp != null) {
             btnFormatScrollUp.setEnabled(canUp);
             btnFormatScrollUp.setText(buildFormatArrowLabel("Выше", true, canUp, density));
-            btnFormatScrollUp.setTextColor(canUp ? Color.BLACK : 0xFF888888);
-            btnFormatScrollUp.setTypeface(null, canUp ? Typeface.BOLD : Typeface.NORMAL);
+            btnFormatScrollUp.setTextColor(canUp ? Color.BLACK : 0xFF555555);
+            btnFormatScrollUp.setTypeface(null, Typeface.BOLD);
             btnFormatScrollUp.setBackgroundResource((canUp && !canDown) ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-            btnFormatScrollUp.setAlpha(canUp ? 1.0f : 0.48f);
+            btnFormatScrollUp.setAlpha(canUp ? 1.0f : 0.65f);
         }
         if (btnFormatScrollDown != null) {
             btnFormatScrollDown.setEnabled(canDown);
             btnFormatScrollDown.setText(buildFormatArrowLabel("Ниже", false, canDown, density));
-            btnFormatScrollDown.setTextColor(canDown ? Color.BLACK : 0xFF888888);
-            btnFormatScrollDown.setTypeface(null, canDown ? Typeface.BOLD : Typeface.NORMAL);
+            btnFormatScrollDown.setTextColor(canDown ? Color.BLACK : 0xFF555555);
+            btnFormatScrollDown.setTypeface(null, Typeface.BOLD);
             btnFormatScrollDown.setBackgroundResource(canDown ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
-            btnFormatScrollDown.setAlpha(canDown ? 1.0f : 0.48f);
+            btnFormatScrollDown.setAlpha(canDown ? 1.0f : 0.65f);
         }
         if (formatScrollIndicator != null) {
             String badge = (hiddenBelow > 0)
@@ -2257,8 +2257,8 @@ public class ReaderActivity extends Activity {
 
         TextView subView = new TextView(this);
         subView.setText("Нажмите на любую из 9 зон для смены действия:");
-        subView.setTextSize(11);
-        subView.setTextColor(Color.DKGRAY);
+        subView.setTextSize(12);
+        subView.setTextColor(Color.BLACK);
         subView.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
         root.addView(subView);
 
@@ -2842,8 +2842,8 @@ public class ReaderActivity extends Activity {
 
         TextView tocHintView = new TextView(this);
         tocHintView.setText("Папки: тап — раскрыть, удержание — перейти");
-        tocHintView.setTextSize(10.5f);
-        tocHintView.setTextColor(Color.DKGRAY);
+        tocHintView.setTextSize(11.5f);
+        tocHintView.setTextColor(Color.BLACK);
         tocHintView.setGravity(Gravity.CENTER);
         tocHintView.setPadding(0, 0, 0, (int) (5 * density));
         root.addView(tocHintView);
@@ -2893,12 +2893,12 @@ public class ReaderActivity extends Activity {
 
         final Button btnTabChapters = new Button(this);
         btnTabChapters.setText("Оглавление (" + visibleTocNodes.size() + ")");
-        btnTabChapters.setTextSize(11);
+        btnTabChapters.setTextSize(11.5f);
         btnTabChapters.setSingleLine(true);
         btnTabChapters.setEllipsize(TextUtils.TruncateAt.END);
         btnTabChapters.setTypeface(null, Typeface.BOLD);
-        btnTabChapters.setBackgroundResource(R.drawable.btn_eink_primary);
-        btnTabChapters.setTextColor(Color.BLACK);
+        btnTabChapters.setBackgroundResource(R.drawable.tab_eink_active);
+        btnTabChapters.setTextColor(Color.WHITE);
         LinearLayout.LayoutParams tabLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
         tabLp1.setMargins(0, 0, (int) (2 * density), 0);
         btnTabChapters.setLayoutParams(tabLp1);
@@ -2906,11 +2906,11 @@ public class ReaderActivity extends Activity {
         final Button btnTabBookmarks = new Button(this);
         List<DatabaseHelper.Bookmark> initialBookmarks = dbHelper.getBookmarks(bookUuid);
         btnTabBookmarks.setText("Закладки (" + initialBookmarks.size() + ")");
-        btnTabBookmarks.setTextSize(11);
+        btnTabBookmarks.setTextSize(11.5f);
         btnTabBookmarks.setSingleLine(true);
         btnTabBookmarks.setEllipsize(TextUtils.TruncateAt.END);
         btnTabBookmarks.setTypeface(null, Typeface.BOLD);
-        btnTabBookmarks.setBackgroundResource(R.drawable.btn_eink);
+        btnTabBookmarks.setBackgroundResource(R.drawable.tab_eink_inactive);
         btnTabBookmarks.setTextColor(Color.BLACK);
         LinearLayout.LayoutParams tabLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
         tabLp2.setMargins((int) (2 * density), 0, (int) (2 * density), 0);
@@ -2919,11 +2919,11 @@ public class ReaderActivity extends Activity {
         final Button btnTabQuotes = new Button(this);
         List<Quote> initialQuotes = dbHelper.getQuotesForBook(bookUuid);
         btnTabQuotes.setText("Цитаты (" + initialQuotes.size() + ")");
-        btnTabQuotes.setTextSize(11);
+        btnTabQuotes.setTextSize(11.5f);
         btnTabQuotes.setSingleLine(true);
         btnTabQuotes.setEllipsize(TextUtils.TruncateAt.END);
         btnTabQuotes.setTypeface(null, Typeface.BOLD);
-        btnTabQuotes.setBackgroundResource(R.drawable.btn_eink);
+        btnTabQuotes.setBackgroundResource(R.drawable.tab_eink_inactive);
         btnTabQuotes.setTextColor(Color.BLACK);
         LinearLayout.LayoutParams tabLp3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
         tabLp3.setMargins((int) (2 * density), 0, 0, 0);
@@ -2942,7 +2942,7 @@ public class ReaderActivity extends Activity {
 
         // Контейнер 1: Оглавление (Древовидное оглавление NeoReader)
         final EinkListView listChaptersView = new EinkListView(this);
-        listChaptersView.setDivider(new ColorDrawable(Color.LTGRAY));
+        listChaptersView.setDivider(new ColorDrawable(Color.BLACK));
         listChaptersView.setDividerHeight((int) Math.max(1, density));
         EpdController.configureEinkListView(this, listChaptersView);
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
@@ -2991,7 +2991,8 @@ public class ReaderActivity extends Activity {
                     TextView tvPage = new TextView(ReaderActivity.this);
                     tvPage.setTag("page");
                     tvPage.setTextSize(12);
-                    tvPage.setTextColor(Color.DKGRAY);
+                    tvPage.setTypeface(null, Typeface.BOLD);
+                    tvPage.setTextColor(Color.BLACK);
                     tvPage.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                     LinearLayout.LayoutParams lpPg = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lpPg.setMargins((int) (6 * density), 0, (int) (4 * density), 0);
@@ -3014,7 +3015,7 @@ public class ReaderActivity extends Activity {
                     tvArrow.setVisibility(View.VISIBLE);
                 } else {
                     tvArrow.setText(node.level > 0 ? "•" : " ");
-                    tvArrow.setTextColor(Color.DKGRAY);
+                    tvArrow.setTextColor(Color.BLACK);
                     tvArrow.setVisibility(View.VISIBLE);
                 }
 
@@ -3097,7 +3098,7 @@ public class ReaderActivity extends Activity {
         bookmarksContainer.addView(btnAddBookmark);
 
         final EinkListView listBookmarksView = new EinkListView(this);
-        listBookmarksView.setDivider(new ColorDrawable(Color.LTGRAY));
+        listBookmarksView.setDivider(new ColorDrawable(Color.BLACK));
         listBookmarksView.setDividerHeight((int) Math.max(1, density));
         EpdController.configureEinkListView(this, listBookmarksView);
         LinearLayout.LayoutParams bmListLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
@@ -3107,8 +3108,8 @@ public class ReaderActivity extends Activity {
 
         final TextView emptyBookmarksView = new TextView(this);
         emptyBookmarksView.setText("Закладок пока нет.\nНажмите кнопку выше, чтобы сохранить место чтения.");
-        emptyBookmarksView.setTextSize(13);
-        emptyBookmarksView.setTextColor(Color.DKGRAY);
+        emptyBookmarksView.setTextSize(13.5f);
+        emptyBookmarksView.setTextColor(Color.BLACK);
         emptyBookmarksView.setGravity(Gravity.CENTER);
         emptyBookmarksView.setPadding((int) (12 * density), (int) (32 * density), (int) (12 * density), (int) (32 * density));
         bookmarksContainer.addView(emptyBookmarksView);
@@ -3151,16 +3152,16 @@ public class ReaderActivity extends Activity {
 
                     TextView tvSnippet = new TextView(ReaderActivity.this);
                     tvSnippet.setTag("snippet");
-                    tvSnippet.setTextSize(11);
-                    tvSnippet.setTextColor(Color.DKGRAY);
+                    tvSnippet.setTextSize(12);
+                    tvSnippet.setTextColor(Color.BLACK);
                     tvSnippet.setMaxLines(2);
                     tvSnippet.setEllipsize(TextUtils.TruncateAt.END);
                     textCol.addView(tvSnippet);
 
                     TextView tvDate = new TextView(ReaderActivity.this);
                     tvDate.setTag("date");
-                    tvDate.setTextSize(10);
-                    tvDate.setTextColor(Color.GRAY);
+                    tvDate.setTextSize(11);
+                    tvDate.setTextColor(Color.BLACK);
                     textCol.addView(tvDate);
 
                     itemLayout.addView(textCol);
@@ -3307,7 +3308,7 @@ public class ReaderActivity extends Activity {
         quotesContainer.addView(btnExportQuotes);
 
         final EinkListView listQuotesView = new EinkListView(this);
-        listQuotesView.setDivider(new ColorDrawable(Color.LTGRAY));
+        listQuotesView.setDivider(new ColorDrawable(Color.BLACK));
         listQuotesView.setDividerHeight((int) Math.max(1, density));
         EpdController.configureEinkListView(this, listQuotesView);
         LinearLayout.LayoutParams qListLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
@@ -3317,8 +3318,8 @@ public class ReaderActivity extends Activity {
 
         final TextView emptyQuotesView = new TextView(this);
         emptyQuotesView.setText("Цитат пока нет.\nУдерживайте палец на слове на странице, чтобы выделить фрагмент и сохранить цитату.");
-        emptyQuotesView.setTextSize(13);
-        emptyQuotesView.setTextColor(Color.DKGRAY);
+        emptyQuotesView.setTextSize(13.5f);
+        emptyQuotesView.setTextColor(Color.BLACK);
         emptyQuotesView.setGravity(Gravity.CENTER);
         emptyQuotesView.setPadding((int) (12 * density), (int) (32 * density), (int) (12 * density), (int) (32 * density));
         quotesContainer.addView(emptyQuotesView);
@@ -3364,14 +3365,14 @@ public class ReaderActivity extends Activity {
 
                     TextView tvMeta = new TextView(ReaderActivity.this);
                     tvMeta.setTag("qmeta");
-                    tvMeta.setTextSize(11);
+                    tvMeta.setTextSize(11.5f);
                     tvMeta.setTypeface(null, Typeface.BOLD);
-                    tvMeta.setTextColor(Color.DKGRAY);
+                    tvMeta.setTextColor(Color.BLACK);
                     col.addView(tvMeta);
 
                     TextView tvText = new TextView(ReaderActivity.this);
                     tvText.setTag("qtext");
-                    tvText.setTextSize(13);
+                    tvText.setTextSize(13.5f);
                     tvText.setTextColor(Color.BLACK);
                     tvText.setMaxLines(3);
                     tvText.setEllipsize(TextUtils.TruncateAt.END);
@@ -3379,9 +3380,9 @@ public class ReaderActivity extends Activity {
 
                     TextView tvNote = new TextView(ReaderActivity.this);
                     tvNote.setTag("qnote");
-                    tvNote.setTextSize(11);
+                    tvNote.setTextSize(12);
                     tvNote.setTypeface(null, Typeface.ITALIC);
-                    tvNote.setTextColor(Color.DKGRAY);
+                    tvNote.setTextColor(Color.BLACK);
                     tvNote.setMaxLines(2);
                     tvNote.setEllipsize(TextUtils.TruncateAt.END);
                     col.addView(tvNote);
@@ -3456,11 +3457,11 @@ public class ReaderActivity extends Activity {
         btnTabChapters.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                btnTabChapters.setBackgroundResource(R.drawable.btn_eink_primary);
-                btnTabChapters.setTextColor(Color.BLACK);
-                btnTabBookmarks.setBackgroundResource(R.drawable.btn_eink);
+                btnTabChapters.setBackgroundResource(R.drawable.tab_eink_active);
+                btnTabChapters.setTextColor(Color.WHITE);
+                btnTabBookmarks.setBackgroundResource(R.drawable.tab_eink_inactive);
                 btnTabBookmarks.setTextColor(Color.BLACK);
-                btnTabQuotes.setBackgroundResource(R.drawable.btn_eink);
+                btnTabQuotes.setBackgroundResource(R.drawable.tab_eink_inactive);
                 btnTabQuotes.setTextColor(Color.BLACK);
                 listChaptersView.setVisibility(View.VISIBLE);
                 bookmarksContainer.setVisibility(View.GONE);
@@ -3472,11 +3473,11 @@ public class ReaderActivity extends Activity {
         btnTabBookmarks.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                btnTabBookmarks.setBackgroundResource(R.drawable.btn_eink_primary);
-                btnTabBookmarks.setTextColor(Color.BLACK);
-                btnTabChapters.setBackgroundResource(R.drawable.btn_eink);
+                btnTabBookmarks.setBackgroundResource(R.drawable.tab_eink_active);
+                btnTabBookmarks.setTextColor(Color.WHITE);
+                btnTabChapters.setBackgroundResource(R.drawable.tab_eink_inactive);
                 btnTabChapters.setTextColor(Color.BLACK);
-                btnTabQuotes.setBackgroundResource(R.drawable.btn_eink);
+                btnTabQuotes.setBackgroundResource(R.drawable.tab_eink_inactive);
                 btnTabQuotes.setTextColor(Color.BLACK);
                 listChaptersView.setVisibility(View.GONE);
                 bookmarksContainer.setVisibility(View.VISIBLE);
@@ -3488,11 +3489,11 @@ public class ReaderActivity extends Activity {
         btnTabQuotes.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                btnTabQuotes.setBackgroundResource(R.drawable.btn_eink_primary);
-                btnTabQuotes.setTextColor(Color.BLACK);
-                btnTabChapters.setBackgroundResource(R.drawable.btn_eink);
+                btnTabQuotes.setBackgroundResource(R.drawable.tab_eink_active);
+                btnTabQuotes.setTextColor(Color.WHITE);
+                btnTabChapters.setBackgroundResource(R.drawable.tab_eink_inactive);
                 btnTabChapters.setTextColor(Color.BLACK);
-                btnTabBookmarks.setBackgroundResource(R.drawable.btn_eink);
+                btnTabBookmarks.setBackgroundResource(R.drawable.tab_eink_inactive);
                 btnTabBookmarks.setTextColor(Color.BLACK);
                 listChaptersView.setVisibility(View.GONE);
                 bookmarksContainer.setVisibility(View.GONE);

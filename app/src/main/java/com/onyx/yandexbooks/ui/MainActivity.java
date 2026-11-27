@@ -808,8 +808,8 @@ public class MainActivity extends Activity {
         float headerTitleSp = 14f;
         float headerBtnSp = 12.5f;
         int menuMinWDp = 76;
-        int tabsBarDp = 38;
-        int tabBtnDp = 32;
+        int tabsBarDp = 40;
+        int tabBtnDp = 34;
         float tabSp = 10.5f;
         int footerBarDp = 46;
         int footerBtnDp = 34;
@@ -818,15 +818,15 @@ public class MainActivity extends Activity {
 
         if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_COMPACT.equalsIgnoreCase(mode)) {
             headerBarDp = 36; headerBtnDp = 28; headerTitleSp = 13f; headerBtnSp = 11f; menuMinWDp = 62;
-            tabsBarDp = 32; tabBtnDp = 28; tabSp = 9.5f;
+            tabsBarDp = 34; tabBtnDp = 30; tabSp = 9.5f;
             footerBarDp = 38; footerBtnDp = 28; footerTextSp = 11.5f; footerBtnSp = 11f;
         } else if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_LARGE.equalsIgnoreCase(mode)) {
             headerBarDp = 52; headerBtnDp = 42; headerTitleSp = 15.5f; headerBtnSp = 14f; menuMinWDp = 88;
-            tabsBarDp = 44; tabBtnDp = 38; tabSp = 11.5f;
+            tabsBarDp = 46; tabBtnDp = 40; tabSp = 11.5f;
             footerBarDp = 54; footerBtnDp = 40; footerTextSp = 14f; footerBtnSp = 13.5f;
         } else if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_XLARGE.equalsIgnoreCase(mode)) {
             headerBarDp = 60; headerBtnDp = 48; headerTitleSp = 17f; headerBtnSp = 15.5f; menuMinWDp = 100;
-            tabsBarDp = 50; tabBtnDp = 44; tabSp = 12.5f;
+            tabsBarDp = 52; tabBtnDp = 46; tabSp = 12.5f;
             footerBarDp = 62; footerBtnDp = 46; footerTextSp = 15.5f; footerBtnSp = 15f;
         }
 
@@ -839,7 +839,7 @@ public class MainActivity extends Activity {
         stylePanelButton(btnMainMenu, headerBtnDp, menuMinWDp, headerBtnSp, 12, density);
 
         setViewHeightPx(mainTabsBar, Math.round(tabsBarDp * density));
-        float effectiveTabSp = Math.max(8.5f, tabSp - 1.0f);
+        float effectiveTabSp = Math.max(9.5f, tabSp);
         Button[] tabs = new Button[]{tabReadingBtn, tabToReadBtn, tabDoneBtn, tabUserBooksBtn, tabCatalogBtn, tabSearchBtn};
         for (Button t : tabs) {
             stylePanelButton(t, tabBtnDp, 0, effectiveTabSp, 1, density);
@@ -1063,8 +1063,8 @@ public class MainActivity extends Activity {
 
         TextView preHintView = new TextView(this);
         preHintView.setText("По умолчанию выключено: приходят только стабильные релизы (release).");
-        preHintView.setTextSize(11);
-        preHintView.setTextColor(Color.DKGRAY);
+        preHintView.setTextSize(12);
+        preHintView.setTextColor(Color.BLACK);
         preHintView.setPadding(0, 0, 0, (int) (6 * density));
         content.addView(preHintView);
 
@@ -1186,7 +1186,9 @@ public class MainActivity extends Activity {
         if (buttons == null || values == null) return;
         for (int i = 0; i < buttons.length && i < values.length; i++) {
             boolean sel = values[i].equalsIgnoreCase(activeValue);
-            buttons[i].setBackgroundResource(sel ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
+            buttons[i].setBackgroundResource(sel ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+            buttons[i].setTextColor(sel ? Color.WHITE : Color.BLACK);
+            buttons[i].setTypeface(null, Typeface.BOLD);
         }
     }
 
@@ -2328,6 +2330,13 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void styleShelfTab(Button btn, boolean active) {
+        if (btn == null) return;
+        btn.setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+        btn.setTextColor(active ? Color.WHITE : Color.BLACK);
+        btn.setTypeface(null, Typeface.BOLD);
+    }
+
     private void updateTabStyles() {
         boolean isReading = "reading".equals(currentShelf);
         boolean isToRead = "to_read".equals(currentShelf);
@@ -2336,33 +2345,12 @@ public class MainActivity extends Activity {
         boolean isCatalog = "catalog".equals(currentShelf);
         boolean isSearch = "search".equals(currentShelf);
 
-        tabReadingBtn.setBackgroundResource(isReading ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-        tabReadingBtn.setTextColor(Color.BLACK);
-        tabReadingBtn.setTypeface(null, isReading ? Typeface.BOLD : Typeface.NORMAL);
-
-        tabToReadBtn.setBackgroundResource(isToRead ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-        tabToReadBtn.setTextColor(Color.BLACK);
-        tabToReadBtn.setTypeface(null, isToRead ? Typeface.BOLD : Typeface.NORMAL);
-
-        if (tabDoneBtn != null) {
-            tabDoneBtn.setBackgroundResource(isDone ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-            tabDoneBtn.setTextColor(Color.BLACK);
-            tabDoneBtn.setTypeface(null, isDone ? Typeface.BOLD : Typeface.NORMAL);
-        }
-
-        if (tabUserBooksBtn != null) {
-            tabUserBooksBtn.setBackgroundResource(isUserBooks ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-            tabUserBooksBtn.setTextColor(Color.BLACK);
-            tabUserBooksBtn.setTypeface(null, isUserBooks ? Typeface.BOLD : Typeface.NORMAL);
-        }
-
-        tabCatalogBtn.setBackgroundResource(isCatalog ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-        tabCatalogBtn.setTextColor(Color.BLACK);
-        tabCatalogBtn.setTypeface(null, isCatalog ? Typeface.BOLD : Typeface.NORMAL);
-
-        tabSearchBtn.setBackgroundResource(isSearch ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-        tabSearchBtn.setTextColor(Color.BLACK);
-        tabSearchBtn.setTypeface(null, isSearch ? Typeface.BOLD : Typeface.NORMAL);
+        styleShelfTab(tabReadingBtn, isReading);
+        styleShelfTab(tabToReadBtn, isToRead);
+        styleShelfTab(tabDoneBtn, isDone);
+        styleShelfTab(tabUserBooksBtn, isUserBooks);
+        styleShelfTab(tabCatalogBtn, isCatalog);
+        styleShelfTab(tabSearchBtn, isSearch);
     }
 
     private void updateTabBadges() {

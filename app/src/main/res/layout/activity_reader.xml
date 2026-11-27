@@ -171,8 +171,8 @@
                     android:text="Вид"
                     android:textSize="12sp"
                     android:textStyle="bold"
-                    android:textColor="@color/btn_eink_text_color"
-                    android:background="@drawable/btn_eink"
+                    android:textColor="@color/eink_white"
+                    android:background="@drawable/tab_eink_active"
                     android:includeFontPadding="false"
                     android:layout_marginRight="3dp" />
 
@@ -185,8 +185,8 @@
                     android:text="Формат"
                     android:textSize="12sp"
                     android:textStyle="bold"
-                    android:textColor="@color/btn_eink_text_color"
-                    android:background="@drawable/btn_eink"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/tab_eink_inactive"
                     android:includeFontPadding="false"
                     android:layout_marginLeft="2dp"
                     android:layout_marginRight="2dp" />
@@ -200,8 +200,8 @@
                     android:text="Между строк"
                     android:textSize="12sp"
                     android:textStyle="bold"
-                    android:textColor="@color/btn_eink_text_color"
-                    android:background="@drawable/btn_eink"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/tab_eink_inactive"
                     android:includeFontPadding="false"
                     android:layout_marginLeft="3dp"
                     android:layout_marginRight="3dp" />

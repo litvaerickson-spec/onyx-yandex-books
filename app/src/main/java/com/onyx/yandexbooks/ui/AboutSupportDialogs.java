@@ -225,40 +225,40 @@ public final class AboutSupportDialogs {
         LinearLayout infoCard = new LinearLayout(activity);
         infoCard.setOrientation(LinearLayout.VERTICAL);
         infoCard.setBackgroundDrawable(makeBoxDrawable(
-                Color.parseColor("#FAFAF6"), Color.BLACK,
-                Math.max(1, Math.round(1.5f * density)), Math.round(3 * density)));
-        int cardPad = (int) (8 * density);
+                Color.WHITE, Color.BLACK,
+                Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
+        int cardPad = (int) (10 * density);
         infoCard.setPadding(cardPad, cardPad, cardPad, cardPad);
 
         String verName = AppUpdateManager.getInstance().getCurrentVersionName(activity);
         TextView tvVer = new TextView(activity);
         tvVer.setText("Яндекс Книги Lite v" + verName + " · Лицензия MIT");
-        tvVer.setTextSize(12);
+        tvVer.setTextSize(14);
         tvVer.setTypeface(null, Typeface.BOLD);
         tvVer.setTextColor(Color.BLACK);
         infoCard.addView(tvVer);
 
         TextView tvAboutText = new TextView(activity);
         tvAboutText.setText("Сделал это приложение для себя: чтобы удобно читать на E-Ink, быстро находить и добавлять книги, синхронизировать прогресс и заметки. Работает через ваш Яндекс ID — без рекламы и скрытых ограничений.");
-        tvAboutText.setTextSize(11.5f);
-        tvAboutText.setTextColor(Color.parseColor("#111111"));
-        tvAboutText.setLineSpacing(0f, 1.15f);
+        tvAboutText.setTextSize(13.5f);
+        tvAboutText.setTextColor(Color.BLACK);
+        tvAboutText.setLineSpacing(0f, 1.22f);
         LinearLayout.LayoutParams aboutTxtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        aboutTxtLp.setMargins(0, (int) (5 * density), 0, (int) (8 * density));
+        aboutTxtLp.setMargins(0, (int) (6 * density), 0, (int) (10 * density));
         tvAboutText.setLayoutParams(aboutTxtLp);
         infoCard.addView(tvAboutText);
 
         Button btnOpenPdf = new Button(activity);
         btnOpenPdf.setText("Руководство читателя (PDF)");
-        btnOpenPdf.setTextSize(12);
+        btnOpenPdf.setTextSize(13.5f);
         btnOpenPdf.setTypeface(null, Typeface.BOLD);
         btnOpenPdf.setTextColor(Color.BLACK);
         btnOpenPdf.setBackgroundResource(R.drawable.btn_eink);
         btnOpenPdf.setSingleLine(false);
         btnOpenPdf.setMaxLines(2);
-        btnOpenPdf.setMinHeight((int) (36 * density));
-        btnOpenPdf.setPadding((int) (8 * density), (int) (5 * density), (int) (8 * density), (int) (5 * density));
+        btnOpenPdf.setMinHeight((int) (38 * density));
+        btnOpenPdf.setPadding((int) (8 * density), (int) (6 * density), (int) (8 * density), (int) (6 * density));
         btnOpenPdf.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -314,25 +314,25 @@ public final class AboutSupportDialogs {
         qrCard.addView(topQrRow);
 
         final TextView tvUrl = new TextView(activity);
-        tvUrl.setTextSize(10.5f);
-        tvUrl.setTypeface(Typeface.MONOSPACE);
+        tvUrl.setTextSize(11.5f);
+        tvUrl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvUrl.setTextColor(Color.BLACK);
         tvUrl.setGravity(Gravity.CENTER);
         tvUrl.setBackgroundDrawable(makeBoxDrawable(
-                Color.parseColor("#F2F2EC"), Color.parseColor("#888888"),
-                1, Math.round(2 * density)));
-        tvUrl.setPadding((int) (6 * density), (int) (5 * density), (int) (6 * density), (int) (5 * density));
+                Color.WHITE, Color.BLACK,
+                Math.max(2, Math.round(1.5f * density)), Math.round(2 * density)));
+        tvUrl.setPadding((int) (6 * density), (int) (6 * density), (int) (6 * density), (int) (6 * density));
         LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        urlLp.setMargins(0, (int) (8 * density), 0, (int) (6 * density));
+        urlLp.setMargins(0, (int) (8 * density), 0, (int) (8 * density));
         tvUrl.setLayoutParams(urlLp);
         qrCard.addView(tvUrl);
 
         final TextView tvCaption = new TextView(activity);
-        tvCaption.setTextSize(11.5f);
-        tvCaption.setTextColor(Color.parseColor("#222222"));
+        tvCaption.setTextSize(13f);
+        tvCaption.setTextColor(Color.BLACK);
         tvCaption.setGravity(Gravity.CENTER);
-        tvCaption.setLineSpacing(0f, 1.15f);
+        tvCaption.setLineSpacing(0f, 1.22f);
         qrCard.addView(tvCaption, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -464,11 +464,11 @@ public final class AboutSupportDialogs {
     private static Button createQrModeButton(Activity activity, String text, float density, boolean topMargin) {
         Button btn = new Button(activity);
         btn.setText(text);
-        btn.setTextSize(11.5f);
+        btn.setTextSize(12.5f);
         btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         btn.setSingleLine(false);
         btn.setMaxLines(3);
-        int minH = (int) (36 * density);
+        int minH = (int) (38 * density);
         btn.setMinimumHeight(minH);
         btn.setMinHeight(minH);
         btn.setPadding((int) (8 * density), (int) (5 * density), (int) (8 * density), (int) (5 * density));
@@ -488,8 +488,8 @@ public final class AboutSupportDialogs {
         for (int i = 0; i < buttons.length; i++) {
             boolean active = (i == activeIdx);
             buttons[i].setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-            buttons[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            buttons[i].setTextColor(active ? Color.BLACK : Color.parseColor("#333333"));
+            buttons[i].setTypeface(null, Typeface.BOLD);
+            buttons[i].setTextColor(active ? Color.WHITE : Color.BLACK);
         }
         tvUrl.setText(url);
         tvCaption.setText(caption);
@@ -602,9 +602,9 @@ public final class AboutSupportDialogs {
 
         final EditText commentInput = new EditText(activity);
         commentInput.setHint("Коротко: что делали перед ошибкой...");
-        commentInput.setHintTextColor(Color.parseColor("#777777"));
+        commentInput.setHintTextColor(Color.parseColor("#333333"));
         commentInput.setTextColor(Color.BLACK);
-        commentInput.setTextSize(12);
+        commentInput.setTextSize(13);
         commentInput.setMinLines(2);
         commentInput.setMaxLines(4);
         commentInput.setGravity(Gravity.TOP | Gravity.LEFT);
@@ -621,23 +621,23 @@ public final class AboutSupportDialogs {
         LinearLayout privacyBox = new LinearLayout(activity);
         privacyBox.setOrientation(LinearLayout.VERTICAL);
         privacyBox.setBackgroundDrawable(makeBoxDrawable(
-                Color.parseColor("#FAFAF6"), Color.BLACK,
+                Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
         int pPad = (int) (9 * density);
         privacyBox.setPadding(pPad, pPad, pPad, pPad);
 
         TextView tvPrivTitle = new TextView(activity);
         tvPrivTitle.setText("Анонимность и состав отчёта:");
-        tvPrivTitle.setTextSize(12);
+        tvPrivTitle.setTextSize(13);
         tvPrivTitle.setTypeface(null, Typeface.BOLD);
         tvPrivTitle.setTextColor(Color.BLACK);
         privacyBox.addView(tvPrivTitle);
 
         TextView tvPrivText = new TextView(activity);
         tvPrivText.setText("Никакие личные данные не отправляются (без логина Яндекса, паролей, списка ваших книг и цитат). Передаётся только обезличенный технический лог, чтобы найти и исправить ошибку:");
-        tvPrivText.setTextSize(11);
-        tvPrivText.setTextColor(Color.parseColor("#111111"));
-        tvPrivText.setLineSpacing(0f, 1.15f);
+        tvPrivText.setTextSize(12.5f);
+        tvPrivText.setTextColor(Color.BLACK);
+        tvPrivText.setLineSpacing(0f, 1.2f);
         LinearLayout.LayoutParams privTxtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         privTxtLp.setMargins(0, (int) (4 * density), 0, (int) (6 * density));
@@ -646,11 +646,11 @@ public final class AboutSupportDialogs {
 
         TextView tvSpecLine = new TextView(activity);
         tvSpecLine.setText(preview.previewLine1 + "\n" + preview.previewLine2);
-        tvSpecLine.setTextSize(10.5f);
-        tvSpecLine.setTypeface(Typeface.MONOSPACE);
+        tvSpecLine.setTextSize(11.5f);
+        tvSpecLine.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvSpecLine.setTextColor(Color.BLACK);
         tvSpecLine.setBackgroundDrawable(makeBoxDrawable(
-                Color.WHITE, Color.parseColor("#999999"), 1, 0));
+                Color.WHITE, Color.BLACK, Math.max(2, Math.round(1.5f * density)), 0));
         tvSpecLine.setPadding((int) (6 * density), (int) (5 * density), (int) (6 * density), (int) (5 * density));
         privacyBox.addView(tvSpecLine, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -673,13 +673,13 @@ public final class AboutSupportDialogs {
         sentCard.setOrientation(LinearLayout.VERTICAL);
         sentCard.setGravity(Gravity.CENTER);
         sentCard.setBackgroundDrawable(makeBoxDrawable(
-                Color.parseColor("#FAFAF6"), Color.BLACK,
+                Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
         sentCard.setPadding((int) (14 * density), (int) (14 * density), (int) (14 * density), (int) (14 * density));
 
         TextView tvSentTitle = new TextView(activity);
         tvSentTitle.setText("Спасибо, отчёт отправлен");
-        tvSentTitle.setTextSize(14);
+        tvSentTitle.setTextSize(15);
         tvSentTitle.setTypeface(null, Typeface.BOLD);
         tvSentTitle.setTextColor(Color.BLACK);
         tvSentTitle.setGravity(Gravity.CENTER);
@@ -687,7 +687,7 @@ public final class AboutSupportDialogs {
 
         final TextView tvSentId = new TextView(activity);
         tvSentId.setText("#RPT-0000");
-        tvSentId.setTextSize(14);
+        tvSentId.setTextSize(15);
         tvSentId.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvSentId.setTextColor(Color.BLACK);
         tvSentId.setGravity(Gravity.CENTER);
@@ -701,8 +701,8 @@ public final class AboutSupportDialogs {
 
         TextView tvSentHint = new TextView(activity);
         tvSentHint.setText("Технический отчёт доставлен разработчику анонимно. Личные данные не передавались.");
-        tvSentHint.setTextSize(11.5f);
-        tvSentHint.setTextColor(Color.parseColor("#222222"));
+        tvSentHint.setTextSize(13f);
+        tvSentHint.setTextColor(Color.BLACK);
         tvSentHint.setGravity(Gravity.CENTER);
         sentCard.addView(tvSentHint);
 
@@ -851,8 +851,8 @@ public final class AboutSupportDialogs {
                 b.setTextColor(Color.WHITE);
                 b.setTypeface(null, Typeface.BOLD);
             } else {
-                b.setBackgroundDrawable(makeBoxDrawable(Color.WHITE, Color.parseColor("#666666"), strokeInactive, radius));
-                b.setTextColor(Color.parseColor("#111111"));
+                b.setBackgroundDrawable(makeBoxDrawable(Color.WHITE, Color.BLACK, strokeInactive, radius));
+                b.setTextColor(Color.BLACK);
                 b.setTypeface(null, Typeface.BOLD);
             }
         }
@@ -884,9 +884,9 @@ public final class AboutSupportDialogs {
 
         TextView tvLead = new TextView(activity);
         tvLead.setText("В прошлый раз программа закрылась с ошибкой. Отправить разработчику анонимный отчёт?");
-        tvLead.setTextSize(12);
+        tvLead.setTextSize(13.5f);
         tvLead.setTextColor(Color.BLACK);
-        tvLead.setLineSpacing(0f, 1.15f);
+        tvLead.setLineSpacing(0f, 1.2f);
         LinearLayout.LayoutParams leadLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         leadLp.setMargins(0, (int) (8 * density), 0, (int) (8 * density));
@@ -899,19 +899,19 @@ public final class AboutSupportDialogs {
 
         TextView tvCrashBox = new TextView(activity);
         tvCrashBox.setText(headerLine + "\n" + exLine);
-        tvCrashBox.setTextSize(10.5f);
-        tvCrashBox.setTypeface(Typeface.MONOSPACE);
+        tvCrashBox.setTextSize(11.5f);
+        tvCrashBox.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvCrashBox.setTextColor(Color.BLACK);
         tvCrashBox.setBackgroundDrawable(makeBoxDrawable(
-                Color.parseColor("#FAFAF6"), Color.BLACK, Math.max(1, Math.round(density)), 0));
+                Color.WHITE, Color.BLACK, Math.max(2, Math.round(1.5f * density)), 0));
         tvCrashBox.setPadding((int) (8 * density), (int) (7 * density), (int) (8 * density), (int) (7 * density));
         root.addView(tvCrashBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView tvNote = new TextView(activity);
         tvNote.setText("Без логина Яндекса и списка ваших книг.");
-        tvNote.setTextSize(11);
-        tvNote.setTextColor(Color.parseColor("#333333"));
+        tvNote.setTextSize(12.5f);
+        tvNote.setTextColor(Color.BLACK);
         LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         noteLp.setMargins(0, (int) (6 * density), 0, (int) (10 * density));
