@@ -4330,7 +4330,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     dca = rd(jb + "core/auth/DeviceCodeAuthManager.java")
     ma = rd(jb + "ui/MainActivity.java")
     assert "findLibraryCardObjectForBookSync" in api and "cardTs > 0 ? cardTs : 0L" in api
-    assert "stepCount >= 2 && (n % 2 == 0 || targetElemNum < 0)" in api
+    assert "bodyStartStepIdx" in api and "if (n % 2 == 0 || targetElemNum < 0)" in api
     assert "markBookSavedRecently" in sm and "wasBookSavedRecently" in sm
     assert "wasBookSavedRecently(book.getUuid(), 15000L)" in db
     assert "response.close();" in dca
@@ -5713,8 +5713,8 @@ def test_v208_shelf_backward_and_page1_protection():
 
     assert "boolean cloudIsUntouchedBookStart = (rawCloudPercent <= 1.0)" in ra_src, \
         "ReaderActivity must treat <=1% ch0 par0 char0 as untouched book start"
-    assert "if (cloudIsUntouchedBookStart && (curPercent >= 1.5 || currentChapterIndex > firstContentChapter))" in ra_src, \
-        "ReaderActivity must unconditionally ignore untouched book start when reading deeper"
+    assert "if (cloudIsUntouchedBookStart && (curPercent >= 0.3 || currentPageIndex > 0 || curPar > 0 || currentChapterIndex > firstContentChapter))" in ra_src, \
+        "ReaderActivity must unconditionally ignore untouched book start whenever reader moved past page 1"
     print("✅ Тест 74 успешно пройден!")
 
 
@@ -5771,6 +5771,36 @@ def test_v208_eink_high_contrast_tabs_about_and_global_audit():
     assert "UiScaleHelper.enhanceEinkContrast(" in reader_java
     assert "UiScaleHelper.enhanceEinkContrast(" in auth_java
     print("✅ Тест 75 успешно пройден!")
+
+
+def test_v208_real_hardware_reader_v2_cfi_and_sync_fixes():
+    print("\n=== Тест 76: Live Two-Device ReaderV2 CFI (!/2/4/...), безопасный endCfi и фиксы Darwin 5 ===")
+    api_src = open("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java", encoding="utf-8").read()
+    epub_src = open("app/src/main/java/com/onyx/yandexbooks/core/epub/EpubParser.java", encoding="utf-8").read()
+    ra_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
+    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read()
+
+    # 1. Исходящий wire-CFI для официального ReaderV2 обязан преобразовывать !/4/ -> !/2/4/
+    assert 'if (tailAfterBang.startsWith("/4/"))' in api_src
+    assert 's = s.substring(0, postBangIdx + 1) + "/2" + tailAfterBang;' in api_src
+
+    # 2. buildCanonicalCfiEndFromStart / buildCanonicalCfiEnd не должны прибавлять +100 (IndexSizeError на коротких абзацах)
+    assert "(baseOff + 100)" not in api_src, "buildCanonicalCfiEndFromStart must not blindly add +100!"
+    assert "int safeEnd = (baseOff == 0) ? 1 : baseOff;" in api_src
+
+    # 3. Входящий парсер CFI обязан снимать ведущий /2/4 (ReaderV2 <html>/<body>) и /4 (EPUB 3 <body>)
+    assert "rawSteps.size() >= 2 && rawSteps.get(0) == 2 && rawSteps.get(1) == 4" in api_src
+    assert "parsedStepNums.size() >= 2 && parsedStepNums.get(0) == 2 && parsedStepNums.get(1) == 4" in epub_src
+
+    # 4. Поддержка инлайн-обёрток (<p><em>...</em></p>) при генерации DOM-пути
+    assert 'pathSb.append("/2");' in epub_src
+
+    # 5. Человекочитаемое название главы в диалоге синхронизации + отсутствие спама duplicate column name
+    assert "String targetChapterLabel =" in ra_src
+    assert "PRAGMA table_info(book_reset_overrides)" in db_src
+    assert "resetOverridesSchemaChecked" in db_src
+
+    print("✅ Тест 76 успешно пройден!")
 
 
 if __name__ == "__main__":
@@ -5853,6 +5883,7 @@ if __name__ == "__main__":
     test_v208_sync_cfi_brackets_dom_fallback_and_format_nav()
     test_v208_shelf_backward_and_page1_protection()
     test_v208_eink_high_contrast_tabs_about_and_global_audit()
+    test_v208_real_hardware_reader_v2_cfi_and_sync_fixes()
     print("==================================================")
-    print("🎉 ВСЕ 75 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 76 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

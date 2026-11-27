@@ -2159,27 +2159,41 @@ public class EpubParser {
             List<Integer> targetChildIndices = new ArrayList<>();
             String lastIdAssertion = "";
             int lastIdElementStepIdx = -1;
+            List<Integer> parsedStepNums = new ArrayList<>();
+            List<String> parsedStepIds = new ArrayList<>();
             Matcher mStep = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?").matcher(elemPath);
-            boolean skippedBodyRoot = false;
             while (mStep.find()) {
-                int stepNum = Integer.parseInt(mStep.group(1));
-                String stepId = mStep.group(2);
-                if (!skippedBodyRoot && stepNum == 4) {
-                    skippedBodyRoot = true;
-                    if (stepId != null && !stepId.isEmpty()) {
-                        lastIdAssertion = stepId;
-                        lastIdElementStepIdx = -1;
-                    }
-                    continue;
+                parsedStepNums.add(Integer.parseInt(mStep.group(1)));
+                String sid = mStep.group(2);
+                parsedStepIds.add(sid != null ? sid : "");
+            }
+            // Пропускаем корневые шаги до <body>:
+            // - официальный ReaderV2 Яндекс Книг: /2/4/... (<html>=/2, <body>=/4)
+            // - стандартный EPUB 3 CFI: /4/... (<body>=/4)
+            int bodyStepStart = 0;
+            if (parsedStepNums.size() >= 2 && parsedStepNums.get(0) == 2 && parsedStepNums.get(1) == 4) {
+                bodyStepStart = 2;
+                if (!parsedStepIds.get(1).isEmpty()) {
+                    lastIdAssertion = parsedStepIds.get(1);
+                    lastIdElementStepIdx = -1;
                 }
-                skippedBodyRoot = true;
+            } else if (!parsedStepNums.isEmpty() && parsedStepNums.get(0) == 4) {
+                bodyStepStart = 1;
+                if (!parsedStepIds.get(0).isEmpty()) {
+                    lastIdAssertion = parsedStepIds.get(0);
+                    lastIdElementStepIdx = -1;
+                }
+            }
+            for (int si = bodyStepStart; si < parsedStepNums.size(); si++) {
+                int stepNum = parsedStepNums.get(si);
+                String stepId = parsedStepIds.get(si);
                 if (stepNum >= 2 && stepNum % 2 == 0) {
                     targetChildIndices.add(stepNum / 2);
-                    if (stepId != null && !stepId.isEmpty()) {
+                    if (!stepId.isEmpty()) {
                         lastIdAssertion = stepId;
                         lastIdElementStepIdx = targetChildIndices.size() - 1;
                     }
-                } else if (stepId != null && !stepId.isEmpty()) {
+                } else if (!stepId.isEmpty()) {
                     lastIdAssertion = stepId;
                 }
             }
@@ -2467,11 +2481,35 @@ public class EpubParser {
                     if (!isSelfClose && !isHtmlVoidTag(tagName)) {
                         if (isDomLeafBlockTag(tagName)) {
                             int blockEnd = findMatchingCloseTagEnd(html, cursor, tagName, bodyEnd);
-                            String snip = normalizeSnippetText(html.substring(cursor, Math.min(bodyEnd, blockEnd)));
+                            String innerHtml = html.substring(cursor, Math.min(bodyEnd, blockEnd));
+                            String snip = normalizeSnippetText(innerHtml);
                             if (!snip.isEmpty()) {
                                 StringBuilder pathSb = new StringBuilder("/4");
                                 for (int d = 0; d <= depth; d++) {
                                     pathSb.append('/').append(childCounters[d] * 2);
+                                }
+                                // Если абзац начинается сразу со встроенного тега (<p><em>Текст</em></p> или <p><span>...</span></p>)
+                                // без ведущего текста, спускаемся на шаг /2 внутрь первого инлайн-контейнера,
+                                // чтобы /1:0 указывал на реальный непустой TextNode в ReaderV2.
+                                String trimmedInner = innerHtml.trim();
+                                if (trimmedInner.startsWith("<") && !trimmedInner.startsWith("<!") && !trimmedInner.startsWith("</")) {
+                                    int firstGt = trimmedInner.indexOf('>');
+                                    if (firstGt > 1 && trimmedInner.charAt(firstGt - 1) != '/') {
+                                        String subRaw = trimmedInner.substring(1, firstGt).trim();
+                                        int subWs = -1;
+                                        for (int k = 0; k < subRaw.length(); k++) {
+                                            if (Character.isWhitespace(subRaw.charAt(k))) { subWs = k; break; }
+                                        }
+                                        String subTag = (subWs > 0 ? subRaw.substring(0, subWs) : subRaw).toLowerCase(java.util.Locale.US);
+                                        if (!isHtmlVoidTag(subTag) && ("em".equals(subTag) || "i".equals(subTag)
+                                                || "b".equals(subTag) || "strong".equals(subTag) || "span".equals(subTag) || "a".equals(subTag))) {
+                                            int subClose = findMatchingCloseTagEnd(trimmedInner, firstGt + 1, subTag, trimmedInner.length());
+                                            String subText = normalizeSnippetText(trimmedInner.substring(firstGt + 1, Math.min(trimmedInner.length(), subClose)));
+                                            if (!subText.isEmpty()) {
+                                                pathSb.append("/2");
+                                            }
+                                        }
+                                    }
                                 }
                                 String pref = snip.length() > 64 ? snip.substring(0, 64) : snip;
                                 blocks.add(new DomBlockStep(pathSb.toString(), pref));

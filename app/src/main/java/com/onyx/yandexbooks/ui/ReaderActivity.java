@@ -5091,9 +5091,9 @@ public class ReaderActivity extends Activity {
 
         int firstContentChapter = spineIndexToChapterIndex(0);
         boolean cloudIsUntouchedBookStart = (rawCloudPercent <= 1.0)
-                && (resolvedChapter <= firstContentChapter)
-                && (resolvedParagraph <= 0)
-                && (resolvedCharOff <= 0);
+                && (resolvedChapter <= firstContentChapter + 1)
+                && (resolvedParagraph <= 2)
+                && (rawCloudPercent <= 0.5 || resolvedCharOff <= 0);
         final double cloudPercent = (rawCloudPercent > 0.05 || resolvedChapter <= firstContentChapter)
                 ? rawCloudPercent
                 : estimatePercentForChapter(resolvedChapter);
@@ -5105,9 +5105,10 @@ public class ReaderActivity extends Activity {
 
         long localTs = (local != null) ? local.getTimestamp() : 0L;
         long cloudTs = cloudProgress.getTimestamp();
-        // Если облако указывает на нетронутую первую страницу (/6/2, <=1%, абз. 0), а на ридере уже идёт активное чтение,
-        // никогда не откатываемся назад на 1-ю страницу (даже если телефон обновил accessed_at при открытии книги)
-        if (cloudIsUntouchedBookStart && (curPercent >= 1.5 || currentChapterIndex > firstContentChapter)) {
+        int curPar = calculateCurrentParagraphIndex();
+        // Если облако указывает на нетронутую первую страницу (/6/2, <=1%, абз. 0), а на ридере уже идёт чтение
+        // (даже на 2–6 странице длинной книги, где curPercent ещё < 1.5%), никогда не предлагаем откат на 0%
+        if (cloudIsUntouchedBookStart && (curPercent >= 0.3 || currentPageIndex > 0 || curPar > 0 || currentChapterIndex > firstContentChapter)) {
             return;
         }
         // Если прогресс книги был недавно сохранён локально (в пределах 30с) или сброшен вручную,
@@ -5138,7 +5139,6 @@ public class ReaderActivity extends Activity {
         final int targetChapter = resolvedChapter;
         final int targetParagraph = resolvedParagraph;
         final int finalCharOff = resolvedCharOff;
-        int curPar = calculateCurrentParagraphIndex();
         int curPageStartOff = (currentPages != null && currentPageIndex >= 0 && currentPageIndex < currentPages.size())
                 ? Math.max(0, currentPages.get(currentPageIndex).startCharOffset) : -1;
         int curPageEndOff = (currentPages != null && currentPageIndex >= 0 && currentPageIndex < currentPages.size())
@@ -5183,6 +5183,14 @@ public class ReaderActivity extends Activity {
             isBackward = true;
         }
 
+        String targetChapterLabel = "Гл. " + Math.max(1, targetChapter + 1);
+        if (chapters != null && targetChapter >= 0 && targetChapter < chapters.size()) {
+            String chTitle = chapters.get(targetChapter).getTitle();
+            if (chTitle != null && !chTitle.trim().isEmpty()) {
+                targetChapterLabel = chTitle.trim();
+            }
+        }
+
         // 1. Читатель уже начал листать страницы книги на ридере во время сетевого запроса
         if (userHasInteracted) {
             long refLocalTs = (localTs > 0L && sessionOpenLocalTs > 0L)
@@ -5190,8 +5198,8 @@ public class ReaderActivity extends Activity {
                     : Math.max(localTs, sessionOpenLocalTs);
             if (isForward && ((cloudTs > refLocalTs && cloudTs > 0) || (cloudTs >= refLocalTs && cloudPercent > curPercent + 1.5))) {
                 String msg = String.format(Locale.getDefault(),
-                        "На другом устройстве вы остановились дальше:\nГл. %d (%.0f%%)\n\nПерейти к этому месту?",
-                        Math.max(1, targetChapter + 1), cloudPercent);
+                        "На другом устройстве вы остановились дальше:\n%s (%.0f%%)\n\nПерейти к этому месту?",
+                        targetChapterLabel, cloudPercent);
                 EinkNotice.showConfirm(ReaderActivity.this, "Синхронизация", msg, "Перейти", "Остаться",
                         new Runnable() {
                             @Override
@@ -5214,8 +5222,8 @@ public class ReaderActivity extends Activity {
         if (isBackward) {
             if (cloudTs > localTs && localTs > 0 && cloudTs > 0) {
                 String msg = String.format(Locale.getDefault(),
-                        "На другом устройстве открыта более ранняя позиция:\nГл. %d (%.0f%%)\n\nОткатиться назад к этому месту?",
-                        Math.max(1, targetChapter + 1), cloudPercent);
+                        "На другом устройстве открыта более ранняя позиция:\n%s (%.0f%%)\n\nОткатиться назад к этому месту?",
+                        targetChapterLabel, cloudPercent);
                 EinkNotice.showConfirm(ReaderActivity.this, "Синхронизация", msg, "Откатиться", "Остаться",
                         new Runnable() {
                             @Override

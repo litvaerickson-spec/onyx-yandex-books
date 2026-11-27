@@ -469,24 +469,34 @@ public class YandexBooksApiClient {
                 }
             }
             Matcher mElem = Pattern.compile("/(\\d+)").matcher(elemPath);
-            int targetElemNum = -1;
-            int stepCount = 0;
-            List<Integer> evenAfterBody = new ArrayList<>();
-            int lastRawStep = -1;
+            List<Integer> rawSteps = new ArrayList<>();
             while (mElem.find()) {
                 try {
-                    int n = Integer.parseInt(mElem.group(1));
-                    stepCount++;
-                    lastRawStep = n;
-                    // Шаг 1 (/4) — <body>; чётные шаги (>= 2) — DOM-элементы внутри тела
-                    // (берём последний чётный шаг, чтобы не застревать на обёртке <div class="section">/2)
-                    if (stepCount >= 2 && (n % 2 == 0 || targetElemNum < 0)) {
-                        targetElemNum = n;
-                    }
-                    if (stepCount >= 2 && n % 2 == 0) {
-                        evenAfterBody.add(n);
-                    }
+                    rawSteps.add(Integer.parseInt(mElem.group(1)));
                 } catch (Exception ignored) {}
+            }
+            // Поддержка обоих корневых префиксов:
+            // - официальный ReaderV2 Яндекс Книг: /2/4/... (<html>=/2, <body>=/4)
+            // - стандартный EPUB 3 CFI: /4/... (<body>=/4)
+            int bodyStartStepIdx = 0;
+            if (rawSteps.size() >= 2 && rawSteps.get(0) == 2 && rawSteps.get(1) == 4) {
+                bodyStartStepIdx = 2;
+            } else if (!rawSteps.isEmpty() && rawSteps.get(0) == 4) {
+                bodyStartStepIdx = 1;
+            }
+            int targetElemNum = -1;
+            List<Integer> evenAfterBody = new ArrayList<>();
+            int lastRawStep = rawSteps.isEmpty() ? -1 : rawSteps.get(rawSteps.size() - 1);
+            for (int si = bodyStartStepIdx; si < rawSteps.size(); si++) {
+                int n = rawSteps.get(si);
+                // Чётные шаги (>= 2) — DOM-элементы внутри <body>
+                // (берём последний чётный шаг, чтобы не застревать на обёртке <div class="section">/2)
+                if (n % 2 == 0 || targetElemNum < 0) {
+                    targetElemNum = n;
+                }
+                if (n % 2 == 0) {
+                    evenAfterBody.add(n);
+                }
             }
             // Если внутри абзаца CFI зашёл во вложенный инлайновый тег (например .../4/2/34/2/1:15),
             // не сбрасываем абзац /34 до 0 из-за инлайн-обёртки /2 перед текстовым узлом /1
@@ -532,7 +542,9 @@ public class YandexBooksApiClient {
     }
 
     public static String buildCanonicalCfiEnd(int originalOpfSpineIndex, String opfItemId, int paragraphDomIndex, int charOffset) {
-        return buildCanonicalCfi(originalOpfSpineIndex, opfItemId, paragraphDomIndex, Math.max(0, charOffset) + 100);
+        int safeStart = Math.max(0, charOffset);
+        int safeEnd = (safeStart == 0) ? 1 : safeStart;
+        return buildCanonicalCfi(originalOpfSpineIndex, opfItemId, paragraphDomIndex, safeEnd);
     }
 
     public static String buildCanonicalCfiEndFromStart(String startCfi, int fallbackSpine, String fallbackItemId, int fallbackPar, int fallbackOffset) {
@@ -543,7 +555,10 @@ public class YandexBooksApiClient {
                 String numPart = startCfi.substring(colon + 1, startCfi.length() - 1).trim();
                 try {
                     int baseOff = Math.max(0, Integer.parseInt(numPart));
-                    return startCfi.substring(0, colon + 1) + (baseOff + 100) + ")";
+                    // Не прибавляем +100, т.к. короткие абзацы диалогов (<100 символов) вызывают
+                    // IndexSizeError / ErrorDecodeCFI в официальном ReaderV2 при Range.setEnd()!
+                    int safeEnd = (baseOff == 0) ? 1 : baseOff;
+                    return startCfi.substring(0, colon + 1) + safeEnd + ")";
                 } catch (NumberFormatException ignored) {}
             }
         }
@@ -611,7 +626,18 @@ public class YandexBooksApiClient {
         if (s.indexOf('[') >= 0) {
             s = s.replaceAll("\\[[^\\]]*\\]", "");
         }
-        // Восстанавливаем пропущенный текстовый узел /1 перед :offset (например /4/10:0 -> /4/10/1:0)
+        // КРИТИЧНО (подтверждено на реальном Xiaomi Pad 6 / ru.plus.bookmate v6.85):
+        // официальный движок ReaderV2 отсчитывает корень документа от <html> (/2) -> <body> (/4),
+        // т.е. ожидает путь вида "/6/10!/2/4/2/24/1:0". Стандартный EPUB CFI "!/4/..." вызывает
+        // ReaderV2.JsError.ErrorDecodeCFI и откат на начало главы! Преобразуем "!/4/" -> "!/2/4/" идемпотентно.
+        int postBangIdx = s.indexOf('!');
+        if (postBangIdx > 0 && postBangIdx + 3 < s.length()) {
+            String tailAfterBang = s.substring(postBangIdx + 1);
+            if (tailAfterBang.startsWith("/4/")) {
+                s = s.substring(0, postBangIdx + 1) + "/2" + tailAfterBang;
+            }
+        }
+        // Восстанавливаем пропущенный текстовый узел /1 перед :offset (например /2/4/10:0 -> /2/4/10/1:0)
         int colonIdx = s.lastIndexOf(':');
         if (colonIdx > 0) {
             String beforeColon = s.substring(0, colonIdx);

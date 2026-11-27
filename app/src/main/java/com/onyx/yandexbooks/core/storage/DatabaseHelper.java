@@ -210,7 +210,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Exception ignored) {}
     }
 
+    private volatile boolean resetOverridesSchemaChecked = false;
+
     private void ensureBookResetOverridesTable(SQLiteDatabase db) {
+        if (resetOverridesSchemaChecked) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS book_reset_overrides (" +
                     "uuid TEXT PRIMARY KEY," +
@@ -218,9 +221,26 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "target_shelf TEXT," +
                     "needs_cloud_reset INTEGER DEFAULT 0" +
                     ")");
+            boolean hasNeedsCloudReset = false;
+            Cursor c = null;
             try {
+                c = db.rawQuery("PRAGMA table_info(book_reset_overrides)", null);
+                if (c != null) {
+                    int nameIdx = c.getColumnIndex("name");
+                    while (c.moveToNext()) {
+                        if (nameIdx >= 0 && "needs_cloud_reset".equalsIgnoreCase(c.getString(nameIdx))) {
+                            hasNeedsCloudReset = true;
+                            break;
+                        }
+                    }
+                }
+            } finally {
+                if (c != null) c.close();
+            }
+            if (!hasNeedsCloudReset) {
                 db.execSQL("ALTER TABLE book_reset_overrides ADD COLUMN needs_cloud_reset INTEGER DEFAULT 0");
-            } catch (Throwable ignored) {}
+            }
+            resetOverridesSchemaChecked = true;
         } catch (Exception ignored) {}
     }
 
