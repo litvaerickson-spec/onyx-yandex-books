@@ -5700,6 +5700,24 @@ def test_v208_sync_cfi_brackets_dom_fallback_and_format_nav():
     print("✅ Тест 73 успешно пройден!")
 
 
+def test_v208_shelf_backward_and_page1_protection():
+    print("\n=== Тест 74: Защита от скрытого отката (1% /6/2, офлайн-чтение и откат назад) на полке и в ридере ===")
+    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read()
+    ra_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
+
+    assert "boolean cloudIsAtBookStart =" in db_src, "DatabaseHelper must guard against cloud Page-1 (/6/2, <=1.5%)"
+    assert "boolean localHasSubstantialProgress =" in db_src, "DatabaseHelper must detect substantial local progress"
+    assert "boolean cloudIsBackwardFromLocal =" in db_src, "DatabaseHelper must prevent silent shelf rollback"
+    assert "&& !(cloudIsAtBookStart && localHasSubstantialProgress)" in db_src
+    assert "&& !cloudIsBackwardFromLocal" in db_src
+
+    assert "boolean cloudIsUntouchedBookStart = (rawCloudPercent <= 1.0)" in ra_src, \
+        "ReaderActivity must treat <=1% ch0 par0 char0 as untouched book start"
+    assert "if (cloudIsUntouchedBookStart && (curPercent >= 1.5 || currentChapterIndex > firstContentChapter))" in ra_src, \
+        "ReaderActivity must unconditionally ignore untouched book start when reading deeper"
+    print("✅ Тест 74 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5778,6 +5796,7 @@ if __name__ == "__main__":
     test_v208_prerelease_opt_in_and_multi_res_dialog_bounds()
     test_v208_obsolete_apk_auto_cleanup()
     test_v208_sync_cfi_brackets_dom_fallback_and_format_nav()
+    test_v208_shelf_backward_and_page1_protection()
     print("==================================================")
-    print("🎉 ВСЕ 73 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 74 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

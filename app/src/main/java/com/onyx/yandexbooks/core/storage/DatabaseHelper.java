@@ -598,8 +598,24 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 boolean cloudStaleFullOverLocal = book.getPercent() >= 99.0
                         && ("reading".equals(localShelfType) || "to_read".equals(localShelfType))
                         && (cloudTimestamp <= 0L || cloudTimestamp <= bestLocalTs);
+                // Защита от скрытого отката на полке: если книга уже читается локально, не затираем её
+                // ни «первой страницей» (/6/2, <=1.5%) со смартфона, ни несинхронизированным откатом,
+                // а осознанный откат назад (например 44% -> 18%) оставляем на подтверждение в ReaderActivity.
+                String cloudCfiStr = book.getCfi() != null ? book.getCfi() : "";
+                boolean cloudIsAtBookStart = (book.getPercent() <= 1.5)
+                        && (book.getCurrentChapterIndex() <= 0)
+                        && (book.getCurrentParagraphIndex() <= 0)
+                        && (cloudCfiStr.isEmpty() || cloudCfiStr.contains("/6/2!") || cloudCfiStr.contains("/6/2["));
+                boolean localHasSubstantialProgress = (bestLocalPercent >= 2.5 || bestLocalCh > 0);
+                boolean cloudIsBackwardFromLocal = localHasSubstantialProgress
+                        && (book.getPercent() + 1.5 < bestLocalPercent
+                        || (book.getCurrentChapterIndex() >= 0 && bestLocalCh > 0
+                            && book.getCurrentChapterIndex() < bestLocalCh
+                            && book.getPercent() < bestLocalPercent));
 
                 serverIsNewerAndFurther = !wasJustResetLocally && !cloudProbablyEchoOfLocal && !cloudStaleFullOverLocal
+                        && !(cloudIsAtBookStart && localHasSubstantialProgress)
+                        && !cloudIsBackwardFromLocal
                         && (!savedInRecentSession || cloudStrictlyNewerThanRecent) && cloudPercentValid && (
                         (cloudTimestamp > bestProgressTs && cloudTimestamp > 0)
                         || (bestLocalPercent <= 0.0 && bestLocalCh == 0 && hasAnyCloudProgress)
@@ -630,7 +646,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     effectiveChapter = bestLocalCh;
                     effectiveParagraph = bestLocalPar;
                     if (!localFullySynced || cloudTimestamp <= 0L) {
-                        effectiveTimestamp = Math.max(bestLocalTs, effectiveTimestamp);
+                        effectiveTimestamp = Math.max(bestLocalTs, bestProgressTs);
                     } else if (!localReadAfterReset && !cloudDoneBlockedByReset
                             && Math.abs(book.getPercent() - bestLocalPercent) <= 3.5) {
                         effectiveTimestamp = Math.max(bestLocalTs, cloudTimestamp);
@@ -844,9 +860,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 boolean existingCorrupted = (existingPercent >= 99.0 && existingChapter == 0);
                 if (existingCorrupted || forceCloudUpdate) {
                     shouldUpdate = true;
-                } else if (book.getLastReadTimestamp() > existingTs && book.getLastReadTimestamp() > 0 && book.getPercent() >= existingPercent) {
-                    shouldUpdate = true;
-                } else if (existingPercent > book.getPercent() || existingChapter > book.getCurrentChapterIndex() || existingTs >= book.getLastReadTimestamp()) {
+                } else {
+                    // Локальный прогресс приоритетнее (forceCloudUpdate == false):
+                    // сохраняем точный page_index, cfi и флаг is_synced локальной записи progress.
                     shouldUpdate = false;
                 }
             }

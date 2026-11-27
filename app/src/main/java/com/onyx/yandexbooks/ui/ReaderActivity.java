@@ -5059,7 +5059,7 @@ public class ReaderActivity extends Activity {
         }
 
         int firstContentChapter = spineIndexToChapterIndex(0);
-        boolean cloudIsUntouchedBookStart = (rawCloudPercent <= 0.05)
+        boolean cloudIsUntouchedBookStart = (rawCloudPercent <= 1.0)
                 && (resolvedChapter <= firstContentChapter)
                 && (resolvedParagraph <= 0)
                 && (resolvedCharOff <= 0);
@@ -5074,10 +5074,9 @@ public class ReaderActivity extends Activity {
 
         long localTs = (local != null) ? local.getTimestamp() : 0L;
         long cloudTs = cloudProgress.getTimestamp();
-        // Если облако указывает на нетронутую первую страницу (/6/2, 0%), а на ридере уже идёт активное чтение,
-        // не откатываемся назад на 1-ю страницу (например, если книгу просто открыли на телефоне до синхронизации)
-        if (cloudIsUntouchedBookStart && (curPercent >= 1.0 || currentChapterIndex > firstContentChapter)
-                && (local == null || !local.isSyncedWithServer() || cloudTs <= localTs + 5000L)) {
+        // Если облако указывает на нетронутую первую страницу (/6/2, <=1%, абз. 0), а на ридере уже идёт активное чтение,
+        // никогда не откатываемся назад на 1-ю страницу (даже если телефон обновил accessed_at при открытии книги)
+        if (cloudIsUntouchedBookStart && (curPercent >= 1.5 || currentChapterIndex > firstContentChapter)) {
             return;
         }
         // Если прогресс книги был недавно сохранён локально (в пределах 30с) или сброшен вручную,
