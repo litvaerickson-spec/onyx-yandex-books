@@ -28,18 +28,51 @@ fi
 BUILD_TOOLS="$SDK_ROOT/build-tools/30.0.3"
 PLATFORM="$SDK_ROOT/platforms/android-19/android.jar"
 
+# Платформа API >= 26 для упаковки Adaptive Icon (mipmap-anydpi-v26, VectorDrawable, android:roundIcon)
+RES_PLATFORM=""
+for api in 30 29 28 27 26; do
+    for base in "$SDK_ROOT/platforms" "$HOME/.local/share/android-sdk/platforms"; do
+        if [ -f "$base/android-${api}/android.jar" ]; then
+            RES_PLATFORM="$base/android-${api}/android.jar"
+            break 2
+        fi
+    done
+done
+if [ -z "$RES_PLATFORM" ]; then
+    RES_PLATFORM="$PLATFORM"
+fi
+
 cd "$PROJECT_DIR"
 
-rm -rf build/classes build/lib build/classes.dex
+rm -rf build/classes build/lib build/classes.dex build/res_compiled.zip
 mkdir -p build/classes build/lib
 rm -f "$PROJECT_DIR"/build/*.apk*
 
-echo "[1/6] Генерация R.java через AAPT..."
-"$BUILD_TOOLS/aapt" package -m \
-  -J app/src/main/java \
-  -M app/src/main/AndroidManifest.xml \
-  -S app/src/main/res \
-  -I "$PLATFORM"
+echo "[1/6] Компиляция ресурсов и генерация R.java через AAPT2..."
+USER_GUIDE_EPUB_SRC="docs/guides/YandexBooksLite_UserGuide_v${VERSION}.epub"
+if [ ! -f "$USER_GUIDE_EPUB_SRC" ]; then
+  USER_GUIDE_EPUB_SRC="$(ls -t docs/guides/YandexBooksLite_UserGuide*.epub 2>/dev/null | head -n1 || true)"
+fi
+if [ -n "$USER_GUIDE_EPUB_SRC" ] && [ -f "$USER_GUIDE_EPUB_SRC" ]; then
+  mkdir -p app/src/main/assets
+  cp -f "$USER_GUIDE_EPUB_SRC" app/src/main/assets/user_guide.epub
+fi
+rm -f app/src/main/assets/user_guide.pdf
+
+"$BUILD_TOOLS/aapt2" compile \
+  --dir app/src/main/res \
+  -o build/res_compiled.zip
+
+"$BUILD_TOOLS/aapt2" link \
+  --manifest app/src/main/AndroidManifest.xml \
+  -I "$RES_PLATFORM" \
+  -A app/src/main/assets \
+  --java app/src/main/java \
+  --min-sdk-version 17 \
+  --target-sdk-version 28 \
+  --no-version-vectors \
+  -o build/unaligned.apk \
+  build/res_compiled.zip
 
 echo "[2/6] Компиляция Java исходников..."
 "$JAVA_HOME/bin/javac" \
@@ -71,23 +104,7 @@ echo "[3/6] Конвертация в Dalvik DEX (D8)..."
   --output build/ \
   $(find build/classes -name "*.class") libs/*.jar
 
-echo "[4/6] Упаковка ресурсов и манифеста в APK..."
-USER_GUIDE_EPUB_SRC="docs/guides/YandexBooksLite_UserGuide_v${VERSION}.epub"
-if [ ! -f "$USER_GUIDE_EPUB_SRC" ]; then
-  USER_GUIDE_EPUB_SRC="$(ls -t docs/guides/YandexBooksLite_UserGuide*.epub 2>/dev/null | head -n1 || true)"
-fi
-if [ -n "$USER_GUIDE_EPUB_SRC" ] && [ -f "$USER_GUIDE_EPUB_SRC" ]; then
-  mkdir -p app/src/main/assets
-  cp -f "$USER_GUIDE_EPUB_SRC" app/src/main/assets/user_guide.epub
-fi
-rm -f app/src/main/assets/user_guide.pdf
-"$BUILD_TOOLS/aapt" package -f \
-  -M app/src/main/AndroidManifest.xml \
-  -S app/src/main/res \
-  -A app/src/main/assets \
-  -I "$PLATFORM" \
-  -F build/unaligned.apk
-
+echo "[4/6] Упаковка DEX и JNI-библиотек в APK..."
 cd build
 "$BUILD_TOOLS/aapt" add unaligned.apk classes.dex
 mkdir -p lib
