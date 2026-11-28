@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import glob
 import html
 import os
 import re
@@ -782,9 +783,10 @@ def find_chromium_binary() -> Optional[str]:
         shutil.which("google-chrome"),
         shutil.which("chromium"),
         shutil.which("chromium-browser"),
-        "/home/sergej/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome",
-        "/home/sergej/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell",
     ]
+    pw_cache = os.path.expanduser("~/.cache/ms-playwright")
+    candidates.extend(sorted(glob.glob(os.path.join(pw_cache, "chromium-*", "chrome-linux*", "chrome")), reverse=True))
+    candidates.extend(sorted(glob.glob(os.path.join(pw_cache, "chromium_headless_shell-*", "chrome-headless-shell-*", "chrome-headless-shell")), reverse=True))
     for path in candidates:
         if path and os.path.isfile(path) and os.access(path, os.X_OK):
             return path
