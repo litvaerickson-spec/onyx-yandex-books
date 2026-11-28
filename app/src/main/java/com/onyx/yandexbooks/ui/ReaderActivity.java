@@ -1731,9 +1731,10 @@ public class ReaderActivity extends Activity {
             int itemPadH = (int) (8 * density);
             int itemPadV = (int) (4 * density);
             itemLayout.setPadding(itemPadH, itemPadV, itemPadH, itemPadV);
-            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density));
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             itemLp.setMargins(0, (int) (2 * density), 0, (int) (2 * density));
             itemLayout.setLayoutParams(itemLp);
+            itemLayout.setMinimumHeight((int) (36 * density));
 
             TextView bulletView = new TextView(this);
             bulletView.setText(isSelected ? "● " : "○ ");
@@ -1741,6 +1742,10 @@ public class ReaderActivity extends Activity {
             bulletView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             bulletView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
             itemLayout.addView(bulletView);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
             TextView fontNameView = new TextView(this);
             fontNameView.setText(fontItem.name);
@@ -1750,21 +1755,19 @@ public class ReaderActivity extends Activity {
             fontNameView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
             fontNameView.setSingleLine(true);
             fontNameView.setEllipsize(TextUtils.TruncateAt.END);
-            itemLayout.addView(fontNameView);
+            textCol.addView(fontNameView);
 
-            View spacer = new View(this);
-            LinearLayout.LayoutParams spacerLp = new LinearLayout.LayoutParams(0, 1, 1.0f);
-            itemLayout.addView(spacer, spacerLp);
-
-            TextView badgeView = new TextView(this);
-            badgeView.setText(fontItem.subtitle);
-            badgeView.setTextSize(11.5f);
-            badgeView.setTypeface(null, Typeface.BOLD);
-            badgeView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
-            badgeView.setSingleLine(true);
-            badgeView.setEllipsize(TextUtils.TruncateAt.END);
-            badgeView.setPadding((int) (4 * density), 0, 0, 0);
-            itemLayout.addView(badgeView);
+            if (fontItem.subtitle != null && !fontItem.subtitle.isEmpty()) {
+                TextView badgeView = new TextView(this);
+                badgeView.setText(fontItem.subtitle);
+                badgeView.setTextSize(11.0f);
+                badgeView.setTypeface(null, Typeface.NORMAL);
+                badgeView.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
+                badgeView.setMaxLines(2);
+                badgeView.setPadding(0, (int) (1 * density), 0, 0);
+                textCol.addView(badgeView);
+            }
+            itemLayout.addView(textCol);
 
             itemLayout.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -1947,15 +1950,21 @@ public class ReaderActivity extends Activity {
             boolean highlighted = (isFocused || isCurrentActive);
             item.setBackgroundResource(highlighted ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
             int fgColor = highlighted ? Color.WHITE : Color.BLACK;
-            for (int c = 0; c < item.getChildCount(); c++) {
-                View child = item.getChildAt(c);
-                if (child instanceof TextView) {
-                    ((TextView) child).setTextColor(fgColor);
-                }
-            }
+            setTextColorRecursive(item, fgColor);
             TextView bullet = (TextView) item.getChildAt(0);
             if (bullet != null) {
                 bullet.setText(isCurrentActive ? "● " : (isFocused ? "▶ " : "○ "));
+            }
+        }
+    }
+
+    private static void setTextColorRecursive(View view, int color) {
+        if (view instanceof TextView) {
+            ((TextView) view).setTextColor(color);
+        } else if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                setTextColorRecursive(vg.getChildAt(i), color);
             }
         }
     }

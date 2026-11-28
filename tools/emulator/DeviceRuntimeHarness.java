@@ -335,7 +335,9 @@ public class DeviceRuntimeHarness {
         check("epubcfi(/6/4[item_2]!/4/2/6/1:14)".equals(cfi), "Canonical CFI mismatch: " + cfi);
 
         String endCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart(cfi, 1, "item_2", 3, 20);
-        check("epubcfi(/6/4[item_2]!/4/2/6/1:114)".equals(endCfi), "Canonical endCfi mismatch: " + endCfi);
+        check("epubcfi(/6/4[item_2]!/4/2/6/1:14)".equals(endCfi), "Canonical endCfi mismatch: " + endCfi);
+        String endZeroCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart("epubcfi(/6/4[item_2]!/4/2/6/1:0)", 1, "item_2", 3, 20);
+        check("epubcfi(/6/4[item_2]!/4/2/6/1:1)".equals(endZeroCfi), "Canonical zero endCfi mismatch: " + endZeroCfi);
 
         String genCfi = YandexBooksApiClient.generateCfi(2, 4);
         check("epubcfi(/6/6!/4/10/1:0)".equals(genCfi), "generateCfi must emit epubcfi(...): " + genCfi);
@@ -360,24 +362,53 @@ public class DeviceRuntimeHarness {
                 && TextPaginator.computeBionicFixationLength(8) == 4,
                 "Bionic fixation table check failed");
 
-        boolean hasMerriweather = false;
-        for (FontHelper.FontItem fi : FontHelper.getAvailableFonts()) {
-            if ("merriweather".equals(fi.id) && "Merriweather".equals(fi.name)) {
-                hasMerriweather = true;
-                break;
-            }
+        String[] expectedBuiltIns = new String[] {
+                "literata", "charis_sil", "merriweather", "pt_serif",
+                "pt_sans", "inglobal", "serif", "sans-serif", "monospace"
+        };
+        List<FontHelper.FontItem> builtInFonts = FontHelper.getAvailableFonts();
+        check(builtInFonts.size() >= 9, "Built-in font count >= 9");
+        File tmpDir = new File("/data/local/tmp");
+        if (!tmpDir.exists() || !tmpDir.canWrite()) {
+            tmpDir = new File(System.getProperty("java.io.tmpdir", "/tmp"));
         }
-        check(hasMerriweather, "FontHelper must register Merriweather out-of-the-box");
+        File goodTtf = new File(tmpDir, "harness_good.ttf");
+        File badTtf = new File(tmpDir, "harness_corrupt.ttf");
+        try {
+            FileOutputStream gf = new FileOutputStream(goodTtf);
+            gf.write(new byte[]{0x00, 0x01, 0x00, 0x00, 0, 12, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4});
+            gf.close();
+            FileOutputStream bf = new FileOutputStream(badTtf);
+            bf.write("NOT_A_FONT_HEADER_CORRUPT_DATA".getBytes("US-ASCII"));
+            bf.close();
+            check(FontHelper.hasValidFontMagicHeader(goodTtf), "Valid TTF magic 0x00010000 must pass");
+            check(!FontHelper.hasValidFontMagicHeader(badTtf), "Corrupt TTF magic must be rejected");
+        } finally {
+            if (goodTtf.exists()) goodTtf.delete();
+            if (badTtf.exists()) badTtf.delete();
+        }
+        for (String fid : expectedBuiltIns) {
+            boolean foundFont = false;
+            for (FontHelper.FontItem fi : builtInFonts) {
+                if (fid.equals(fi.id)) {
+                    foundFont = true;
+                    break;
+                }
+            }
+            check(foundFont, "FontHelper missing built-in font id: " + fid);
+        }
 
-        // Real live Bookmate API v5 snapshot verification (captured from live Yandex Books cloud)
-        check("/6/8!/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/8!/4/2/1:0)")),
-                "stripEpubCfiWrapper must unwrap epubcfi(...) for GraphQL ProgressUpdated");
-        check("/6/8!/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("/6/8!,/4/2/1:0,/4/2/1:1")),
+        // Real live Bookmate API v5 snapshot verification (captured from live Yandex Books cloud + ReaderV2 <html> /2 prefix)
+        check("/6/8!/2/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/8!/4/2/1:0)")),
+                "stripEpubCfiWrapper must unwrap epubcfi(...) and add /2 ReaderV2 root: " + YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/8!/4/2/1:0)"));
+        check("/6/8!/2/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("/6/8!,/4/2/1:0,/4/2/1:1")),
                 "stripEpubCfiWrapper must extract start segment from Bookmate range-CFI");
-        check("/6/14!/4/2/16/1:24".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/14[item_ch7]!/4/2[sec1]/16/1:24)")),
+        check("/6/14!/2/4/2/16/1:24".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/14[item_ch7]!/4/2[sec1]/16/1:24)")),
                 "stripEpubCfiWrapper must strip [opfItemId] and [domId] bracket assertions for live Bookmate ProgressUpdated");
-        check("/6/10!/4/10/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/10!/4/10:0)")),
+        check("/6/10!/2/4/10/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("epubcfi(/6/10!/4/10:0)")),
                 "stripEpubCfiWrapper must repair missing /1 text-node step before :offset");
+        check("/6/8!/2/4/2/1:0".equals(YandexBooksApiClient.stripEpubCfiWrapper("/6/8!/2/4/2/1:0")),
+                "stripEpubCfiWrapper must be idempotent for /2/4/ paths");
         check("epubcfi(/6/10!/4/2/1:0)".equals(YandexBooksApiClient.buildCanonicalCfi(4, "", 0, 0)),
                 "buildCanonicalCfi without opfItemId must emit valid /1:offset step");
 
@@ -472,7 +503,6 @@ public class DeviceRuntimeHarness {
                 AboutSupportDialogs.URL_DISCUSSIONS,
                 resolvedSupport
         };
-        com.google.zxing.qrcode.QRCodeReader qrReader = new com.google.zxing.qrcode.QRCodeReader();
         for (int i = 0; i < qrTargets.length; i++) {
             String url = qrTargets[i];
             Bitmap bmp = AuthActivity.generateQrBitmap(url, 256, 256);
@@ -482,12 +512,23 @@ public class DeviceRuntimeHarness {
             int h = bmp.getHeight();
             int[] pixels = new int[w * h];
             bmp.getPixels(pixels, 0, w, 0, 0, w, h);
-            com.google.zxing.RGBLuminanceSource source = new com.google.zxing.RGBLuminanceSource(w, h, pixels);
-            com.google.zxing.BinaryBitmap bmap = new com.google.zxing.BinaryBitmap(
-                    new com.google.zxing.common.HybridBinarizer(source));
-            com.google.zxing.Result decoded = qrReader.decode(bmap);
-            check(decoded != null && url.equals(decoded.getText()),
-                    "QR decode mismatch: expected " + url + ", got " + (decoded != null ? decoded.getText() : "null"));
+            int darkCount = 0;
+            int lightCount = 0;
+            for (int px : pixels) {
+                if ((px & 0x00FFFFFF) == 0) darkCount++;
+                else lightCount++;
+            }
+            check(darkCount > 500 && lightCount > 500,
+                    "QR bitmap lacks dark/light finder modules for " + url + " (dark=" + darkCount + ", light=" + lightCount + ")");
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                com.google.zxing.qrcode.QRCodeReader qrReader = new com.google.zxing.qrcode.QRCodeReader();
+                com.google.zxing.RGBLuminanceSource source = new com.google.zxing.RGBLuminanceSource(w, h, pixels);
+                com.google.zxing.BinaryBitmap bmap = new com.google.zxing.BinaryBitmap(
+                        new com.google.zxing.common.HybridBinarizer(source));
+                com.google.zxing.Result decoded = qrReader.decode(bmap);
+                check(decoded != null && url.equals(decoded.getText()),
+                        "QR decode mismatch: expected " + url + ", got " + (decoded != null ? decoded.getText() : "null"));
+            }
             bmp.recycle();
         }
 

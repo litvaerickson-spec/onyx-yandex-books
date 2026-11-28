@@ -1018,7 +1018,7 @@ public class MainActivity extends Activity {
 
         // 4. Глобальный масштаб диалогов и текстов ОС
         addAppearanceSectionLabel(content, "4. Общий масштаб текста и диалогов:", density);
-        Button btnGlobalScale = createMenuButton("Масштаб ОС: " + getUiScaleLabel() + "  (выбрать...)", new View.OnClickListener() {
+        Button btnGlobalScale = createMenuButton("Масштаб ОС: " + getUiScaleLabel() + " (изменить)", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
@@ -1994,6 +1994,10 @@ public class MainActivity extends Activity {
         boolean isSearch = "search".equals(shelf);
         boolean isCatalog = "catalog".equals(shelf);
 
+        if (!isSearch) {
+            hideSearchKeyboard();
+        }
+
         if (isSearch) {
             loadingTextView.setVisibility(View.GONE);
             currentBooks.clear();
@@ -2160,6 +2164,7 @@ public class MainActivity extends Activity {
                 }
                 loadingTextView.setVisibility(View.GONE);
                 if (books != null) {
+                    enrichBooksWithLocalState(books);
                     currentBooks = books;
                 } else {
                     currentBooks = new ArrayList<>();
@@ -2260,6 +2265,45 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void hideSearchKeyboard() {
+        try {
+            if (searchQueryInput != null) {
+                searchQueryInput.clearFocus();
+                android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null && searchQueryInput.getWindowToken() != null) {
+                    imm.hideSoftInputFromWindow(searchQueryInput.getWindowToken(), 0);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void enrichBooksWithLocalState(List<Book> books) {
+        if (books == null || books.isEmpty() || dbHelper == null) return;
+        for (Book b : books) {
+            if (b == null || b.getUuid() == null || b.getUuid().isEmpty()) continue;
+            Book local = dbHelper.getBookByUuid(b.getUuid());
+            if (local != null) {
+                if (local.getShelfType() != null && !local.getShelfType().isEmpty()) {
+                    b.setShelfType(local.getShelfType());
+                }
+                if (local.getLibraryCardId() != null && !local.getLibraryCardId().isEmpty()) {
+                    b.setLibraryCardId(local.getLibraryCardId());
+                }
+                if (local.getDocumentUuid() != null && !local.getDocumentUuid().isEmpty()) {
+                    b.setDocumentUuid(local.getDocumentUuid());
+                }
+                if (local.getPercent() > b.getPercent()) {
+                    b.setPercent(local.getPercent());
+                }
+                b.setDownloaded(local.isDownloaded() || b.isDownloaded());
+            }
+            ReadingProgress rp = dbHelper.getProgress(b.getUuid());
+            if (rp != null && rp.getPercent() > b.getPercent()) {
+                b.setPercent(rp.getPercent());
+            }
+        }
+    }
+
     private void executeSearch(final String query) {
         if (query == null || query.trim().isEmpty()) {
             EinkNotice.show(this, "Поиск", "Введите поисковый запрос.");
@@ -2302,6 +2346,7 @@ public class MainActivity extends Activity {
                 }
                 loadingTextView.setVisibility(View.GONE);
                 if (books != null) {
+                    enrichBooksWithLocalState(books);
                     currentBooks = books;
                 } else {
                     currentBooks = new ArrayList<>();

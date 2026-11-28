@@ -41,4 +41,4 @@
 ## Контроль сборки
 
 - **Файл:** `yandex-books-lite-v2.0.8.apk` (`versionCode 71`, `6 008 601` байт)
-- **SHA-256:** `1bd97fc7ac59314e2494782a2d0aee9b59f53b27809033cf60d713ef88e9b0fb`
+- **SHA-256:** `77679bd2366fd9c2bc25fff1e35986e8071bfefa7e60ef2e971115ab82de6335`

@@ -371,7 +371,7 @@ public class FontHelper {
                 out.write(buf, 0, r);
             }
             out.flush();
-            if (dst.exists() && dst.length() > 1024) {
+            if (dst.exists() && dst.length() > 1024 && hasValidFontMagicHeader(dst)) {
                 Typeface test = Typeface.createFromFile(dst);
                 if (test != null) {
                     String id = CUSTOM_PREFIX + dst.getAbsolutePath();
@@ -388,6 +388,25 @@ public class FontHelper {
             try { if (in != null) in.close(); } catch (Throwable ignored) {}
         }
         return null;
+    }
+
+    /** Проверяет заголовок TTF/OTF/TTC (0x00010000, OTTO, true, typ1, ttcf), отсеивая битые файлы. */
+    public static boolean hasValidFontMagicHeader(File file) {
+        if (file == null || !file.isFile() || file.length() < 12) return false;
+        java.io.FileInputStream fis = null;
+        try {
+            fis = new java.io.FileInputStream(file);
+            byte[] h = new byte[4];
+            if (fis.read(h) != 4) return false;
+            int b0 = h[0] & 0xFF, b1 = h[1] & 0xFF, b2 = h[2] & 0xFF, b3 = h[3] & 0xFF;
+            if (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return true; // TrueType
+            String tag = new String(h, "US-ASCII");
+            return "OTTO".equals(tag) || "true".equals(tag) || "typ1".equals(tag) || "ttcf".equals(tag);
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+        }
     }
 
     private static String resolveUriFileName(Context context, Uri uri) {

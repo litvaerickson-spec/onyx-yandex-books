@@ -5846,6 +5846,28 @@ def test_v208_epub_user_guide_and_local_reader_isolation():
     print("✅ Тест 77 успешно пройден!")
 
 
+def test_v208_iter1_qa_fixes():
+    print("\n--- [ТЕСТ 78] v2.0.8 Iteration 1 QA fixes (FontPicker 2-line, Catalog local enrich, IME hide, Font magic) ---")
+    main_src = open("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java", encoding="utf-8").read()
+    reader_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
+    font_src = open("app/src/main/java/com/onyx/yandexbooks/core/typography/FontHelper.java", encoding="utf-8").read()
+
+    assert "Масштаб ОС: \" + getUiScaleLabel() + \" (изменить)" in main_src
+    assert "(выбрать...)" not in main_src
+    assert "void hideSearchKeyboard()" in main_src
+    assert "void enrichBooksWithLocalState(" in main_src
+    assert "enrichBooksWithLocalState(books);" in main_src
+    assert "if (!isSearch) {\n            hideSearchKeyboard();" in main_src
+
+    assert "textCol.setOrientation(LinearLayout.VERTICAL);" in reader_src
+    assert "setTextColorRecursive(item, fgColor);" in reader_src
+    assert "badgeView.setMaxLines(2);" in reader_src
+
+    assert "public static boolean hasValidFontMagicHeader(" in font_src
+    assert "hasValidFontMagicHeader(dst)" in font_src
+    print("✅ Тест 78 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5928,6 +5950,7 @@ if __name__ == "__main__":
     test_v208_eink_high_contrast_tabs_about_and_global_audit()
     test_v208_real_hardware_reader_v2_cfi_and_sync_fixes()
     test_v208_epub_user_guide_and_local_reader_isolation()
+    test_v208_iter1_qa_fixes()
     print("==================================================")
-    print("🎉 ВСЕ 77 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 78 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")
