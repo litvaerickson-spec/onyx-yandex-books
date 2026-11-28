@@ -35,14 +35,16 @@ import com.onyx.yandexbooks.core.diag.CrashHandler;
 import com.onyx.yandexbooks.core.diag.DiagSanitizer;
 import com.onyx.yandexbooks.core.eink.EinkScrollView;
 import com.onyx.yandexbooks.core.eink.EpdController;
+import com.onyx.yandexbooks.core.storage.CacheManager;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
-import com.onyx.yandexbooks.core.update.LocalFileProvider;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.util.List;
+import java.util.zip.CRC32;
 
 /**
  * Диалоги раздела «О программе / Сообщить об ошибке» и автоматическое окно после сбоя.
@@ -57,8 +59,8 @@ public final class AboutSupportDialogs {
     public static final String URL_USER_GUIDE_GITHUB =
             "https://github.com/litvaerickson-spec/onyx-yandex-books/blob/main/docs/guides/user_guide.md";
 
-    private static final String ASSET_USER_GUIDE = "user_guide.pdf";
-    private static final String CACHE_PDF_NAME = "YandexBooksLite_UserGuide.pdf";
+    private static final String ASSET_USER_GUIDE = "user_guide.epub";
+    private static final String GUIDE_CRC_FILE = "guide_crc.txt";
 
     private AboutSupportDialogs() {}
 
@@ -221,7 +223,7 @@ public final class AboutSupportDialogs {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, (int) (2 * density), (int) (2 * density), (int) (2 * density));
 
-        // 1. Верхний блок «О программе» + «Руководство читателя (PDF)»
+        // 1. Верхний блок «О программе» + «Руководство читателя (EPUB)»
         LinearLayout infoCard = new LinearLayout(activity);
         infoCard.setOrientation(LinearLayout.VERTICAL);
         infoCard.setBackgroundDrawable(makeBoxDrawable(
@@ -250,23 +252,24 @@ public final class AboutSupportDialogs {
         tvAboutText.setLayoutParams(aboutTxtLp);
         infoCard.addView(tvAboutText);
 
-        Button btnOpenPdf = new Button(activity);
-        btnOpenPdf.setText("Руководство читателя (PDF)");
-        btnOpenPdf.setTextSize(13.5f);
-        btnOpenPdf.setTypeface(null, Typeface.BOLD);
-        btnOpenPdf.setTextColor(Color.BLACK);
-        btnOpenPdf.setBackgroundResource(R.drawable.btn_eink);
-        btnOpenPdf.setSingleLine(false);
-        btnOpenPdf.setMaxLines(2);
-        btnOpenPdf.setMinHeight((int) (38 * density));
-        btnOpenPdf.setPadding((int) (8 * density), (int) (6 * density), (int) (8 * density), (int) (6 * density));
-        btnOpenPdf.setOnClickListener(new View.OnClickListener() {
+        Button btnOpenGuide = new Button(activity);
+        btnOpenGuide.setText("Руководство читателя (EPUB)");
+        btnOpenGuide.setTextSize(13.5f);
+        btnOpenGuide.setTypeface(null, Typeface.BOLD);
+        btnOpenGuide.setTextColor(Color.BLACK);
+        btnOpenGuide.setBackgroundResource(R.drawable.btn_eink);
+        btnOpenGuide.setSingleLine(false);
+        btnOpenGuide.setMaxLines(2);
+        btnOpenGuide.setMinHeight((int) (38 * density));
+        btnOpenGuide.setPadding((int) (8 * density), (int) (6 * density), (int) (8 * density), (int) (6 * density));
+        btnOpenGuide.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openUserGuidePdf(activity);
+                dialog.dismiss();
+                openUserGuideEpub(activity);
             }
         });
-        infoCard.addView(btnOpenPdf, new LinearLayout.LayoutParams(
+        infoCard.addView(btnOpenGuide, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams infoCardLp = new LinearLayout.LayoutParams(
@@ -1023,91 +1026,90 @@ public final class AboutSupportDialogs {
         }
     }
 
-    private static void openUserGuidePdf(Activity activity) {
+    private static void openUserGuideEpub(Activity activity) {
         if (!isActivityAlive(activity)) return;
-        File pdfFile = extractAssetPdfToCache(activity);
-        if (pdfFile == null || !pdfFile.exists() || pdfFile.length() == 0L) {
-            showNoPdfViewerNotice(activity);
+        File epubFile = extractAssetEpubToReaderCache(activity);
+        if (epubFile == null || !epubFile.exists() || epubFile.length() == 0L) {
+            showGuideOpenFallbackNotice(activity);
             return;
         }
-
-        Uri contentUri = LocalFileProvider.getUriForFile(pdfFile);
-        Intent viewIntent = new Intent(Intent.ACTION_VIEW);
-        viewIntent.setDataAndType(contentUri, "application/pdf");
-        viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-
-        PackageManager pm = activity.getPackageManager();
-        List<ResolveInfo> handlers = pm.queryIntentActivities(viewIntent, PackageManager.MATCH_DEFAULT_ONLY);
-        if (handlers != null && !handlers.isEmpty()) {
-            for (ResolveInfo ri : handlers) {
-                if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                    try {
-                        activity.grantUriPermission(ri.activityInfo.packageName, contentUri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    } catch (Throwable ignored) {}
-                }
-            }
-            try {
-                activity.startActivity(viewIntent);
-                return;
-            } catch (ActivityNotFoundException ignored) {
-            } catch (Throwable ignored) {}
+        String verName = AppUpdateManager.getInstance().getCurrentVersionName(activity);
+        Intent intent = new Intent(activity, ReaderActivity.class);
+        intent.putExtra("book_uuid", ReaderActivity.LOCAL_USER_GUIDE_UUID);
+        intent.putExtra("book_title", "Руководство читателя Lite v" + verName);
+        intent.putExtra(ReaderActivity.EXTRA_LOCAL_ONLY_BOOK, true);
+        try {
+            activity.startActivity(intent);
+        } catch (Throwable t) {
+            showGuideOpenFallbackNotice(activity);
         }
-
-        // Fallback на file:// для старых Android 4.2–4.4 просмотрщиков без поддержки content://
-        if (Build.VERSION.SDK_INT < 24) {
-            File extPdf = exportPdfForLegacyViewer(activity, pdfFile);
-            if (extPdf != null && extPdf.exists()) {
-                Intent legacyIntent = new Intent(Intent.ACTION_VIEW);
-                legacyIntent.setDataAndType(Uri.fromFile(extPdf), "application/pdf");
-                legacyIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                List<ResolveInfo> legacyHandlers = pm.queryIntentActivities(
-                        legacyIntent, PackageManager.MATCH_DEFAULT_ONLY);
-                if (legacyHandlers != null && !legacyHandlers.isEmpty()) {
-                    try {
-                        activity.startActivity(legacyIntent);
-                        return;
-                    } catch (Throwable ignored) {}
-                }
-            }
-        }
-
-        showNoPdfViewerNotice(activity);
     }
 
-    private static void showNoPdfViewerNotice(Activity activity) {
+    private static void showGuideOpenFallbackNotice(Activity activity) {
         EinkNotice.show(
                 activity,
-                "Руководство читателя (PDF)",
-                "На устройстве не найдено приложение для просмотра PDF.\n\n"
-                        + "Руководство можно открыть в браузере или на странице GitHub (QR-код «Отзывы и GitHub»):\n"
+                "Руководство читателя (EPUB)",
+                "Не удалось подготовить встроенный EPUB-файл руководства.\n\n"
+                        + "Руководство (EPUB и PDF) доступно на странице GitHub (QR-код «Отзывы и GitHub»):\n"
                         + URL_USER_GUIDE_GITHUB
         );
     }
 
-    private static File extractAssetPdfToCache(Activity activity) {
-        File outFile = new File(activity.getCacheDir(), CACHE_PDF_NAME);
+    private static File extractAssetEpubToReaderCache(Activity activity) {
         InputStream in = null;
         FileOutputStream out = null;
         try {
             in = activity.getAssets().open(ASSET_USER_GUIDE);
-            int expectedSize = -1;
-            try {
-                expectedSize = in.available();
-            } catch (Throwable ignored) {}
-            if (outFile.exists() && outFile.length() > 1024L && (expectedSize <= 0 || outFile.length() == expectedSize)) {
-                return outFile;
-            }
-            out = new FileOutputStream(outFile, false);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(49152);
             byte[] buf = new byte[16384];
             int len;
             while ((len = in.read(buf)) != -1) {
-                out.write(buf, 0, len);
+                baos.write(buf, 0, len);
             }
+            byte[] data = baos.toByteArray();
+            if (data.length == 0) return null;
+
+            CRC32 crc = new CRC32();
+            crc.update(data);
+            String sig = crc.getValue() + ":" + data.length;
+
+            CacheManager cm = new CacheManager(activity, null);
+            File epubFile = cm.getEpubFile(ReaderActivity.LOCAL_USER_GUIDE_UUID);
+            File guideDir = epubFile.getParentFile();
+            if (guideDir != null && !guideDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                guideDir.mkdirs();
+            }
+
+            File sigFile = (guideDir != null) ? new File(guideDir, GUIDE_CRC_FILE) : null;
+            String savedSig = readShortTextFile(sigFile);
+            if (epubFile.exists() && epubFile.length() == data.length && sig.equals(savedSig)) {
+                return epubFile;
+            }
+
+            // При обновлении версии руководства очищаем старые распарсенные главы и кеш оглавления
+            if (guideDir != null && guideDir.isDirectory()) {
+                File[] oldFiles = guideDir.listFiles();
+                if (oldFiles != null) {
+                    for (File f : oldFiles) {
+                        String n = f.getName();
+                        if ((n.startsWith("ch_") && n.endsWith(".txt"))
+                                || "toc.json".equals(n)
+                                || "footnotes.json".equals(n)
+                                || "page_counts.json".equals(n)
+                                || "format_version.txt".equals(n)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            f.delete();
+                        }
+                    }
+                }
+            }
+
+            out = new FileOutputStream(epubFile, false);
+            out.write(data);
             out.flush();
-            //noinspection ResultOfMethodCallIgnored
-            outFile.setReadable(true, false);
-            return outFile;
+            writeShortTextFile(sigFile, sig);
+            return epubFile;
         } catch (Throwable ignored) {
             return null;
         } finally {
@@ -1120,45 +1122,35 @@ public final class AboutSupportDialogs {
         }
     }
 
-    private static File exportPdfForLegacyViewer(Activity activity, File sourcePdf) {
-        File[] dirs = new File[] {
-                activity.getExternalCacheDir(),
-                new File(Environment.getExternalStorageDirectory(), "Books/YandexBooks")
-        };
-        for (File d : dirs) {
-            if (d == null) continue;
-            java.io.FileInputStream fis = null;
-            FileOutputStream fos = null;
-            try {
-                if (!d.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    d.mkdirs();
-                }
-                File dst = new File(d, CACHE_PDF_NAME);
-                if (dst.exists() && dst.length() == sourcePdf.length()) {
-                    return dst;
-                }
-                fis = new java.io.FileInputStream(sourcePdf);
-                fos = new FileOutputStream(dst, false);
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = fis.read(buf)) != -1) {
-                    fos.write(buf, 0, n);
-                }
-                fos.flush();
-                //noinspection ResultOfMethodCallIgnored
-                dst.setReadable(true, false);
-                return dst;
-            } catch (Throwable ignored) {
-            } finally {
-                if (fis != null) {
-                    try { fis.close(); } catch (Throwable ignored) {}
-                }
-                if (fos != null) {
-                    try { fos.close(); } catch (Throwable ignored) {}
-                }
+    private static String readShortTextFile(File f) {
+        if (f == null || !f.exists() || f.length() == 0L || f.length() > 1024L) return "";
+        FileInputStream fis = null;
+        try {
+            fis = new FileInputStream(f);
+            byte[] buf = new byte[(int) f.length()];
+            int n = fis.read(buf);
+            return (n > 0) ? new String(buf, 0, n, "UTF-8").trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (fis != null) {
+                try { fis.close(); } catch (Throwable ignored) {}
             }
         }
-        return null;
+    }
+
+    private static void writeShortTextFile(File f, String content) {
+        if (f == null || content == null) return;
+        FileOutputStream fos = null;
+        try {
+            fos = new FileOutputStream(f, false);
+            fos.write(content.getBytes("UTF-8"));
+            fos.flush();
+        } catch (Throwable ignored) {
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 }

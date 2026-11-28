@@ -1438,7 +1438,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public synchronized void enqueueOfflineProgress(ReadingProgress p) {
-        if (p == null || p.getBookUuid() == null || p.getBookUuid().isEmpty()) return;
+        if (p == null || p.getBookUuid() == null || p.getBookUuid().isEmpty()
+                || p.getBookUuid().startsWith("__local_")) return;
         try {
             internalEnqueueOfflineProgress(p);
         } catch (Throwable t) {
@@ -1505,7 +1506,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (c != null) {
                 while (c.moveToNext()) {
                     String uuid = c.getString(c.getColumnIndex("book_uuid"));
-                    if (!seenUuids.contains(uuid)) {
+                    if (uuid != null && !uuid.startsWith("__local_") && !seenUuids.contains(uuid)) {
                         ReadingProgress p = new ReadingProgress();
                         p.setBookUuid(uuid);
                         p.setPercent(c.getDouble(c.getColumnIndex("percent")));

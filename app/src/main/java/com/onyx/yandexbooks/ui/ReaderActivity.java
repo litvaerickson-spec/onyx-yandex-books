@@ -173,6 +173,9 @@ public class ReaderActivity extends Activity {
 
     private String bookUuid;
     private String bookTitle;
+    public static final String EXTRA_LOCAL_ONLY_BOOK = "local_only_book";
+    public static final String LOCAL_USER_GUIDE_UUID = "__local_user_guide__";
+    private boolean isLocalOnlyBook = false;
     private List<Chapter> chapters = new ArrayList<>();
     private int currentChapterIndex = 0;
     private List<TextPaginator.Page> currentPages = new ArrayList<>();
@@ -277,6 +280,8 @@ public class ReaderActivity extends Activity {
 
         bookUuid = getIntent().getStringExtra("book_uuid");
         bookTitle = getIntent().getStringExtra("book_title");
+        isLocalOnlyBook = getIntent().getBooleanExtra(EXTRA_LOCAL_ONLY_BOOK, false)
+                || LOCAL_USER_GUIDE_UUID.equals(bookUuid);
         String intentAudioUuid = getIntent().getStringExtra("linked_audio_uuid");
         if (intentAudioUuid != null && !intentAudioUuid.trim().isEmpty()) {
             hasLinkedAudio = true;
@@ -3450,7 +3455,7 @@ public class ReaderActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         dbHelper.deleteQuote(q.id);
-                        if (q.quoteUuid != null && !q.quoteUuid.isEmpty()) {
+                        if (!isLocalOnlyBook && q.quoteUuid != null && !q.quoteUuid.isEmpty()) {
                             apiClient.deleteBookQuote(q.quoteUuid, null);
                         }
                         quotesList.remove(pos);
@@ -3660,8 +3665,9 @@ public class ReaderActivity extends Activity {
                 + String.format(Locale.getDefault(), "Прочитано: %.1f%%\n", percent)
                 + "Глава: " + (currentChapterIndex + 1) + " из " + totalCh + "\n"
                 + "Страница главы: " + (currentPageIndex + 1) + " из " + totalP + "\n\n"
-                + "Автосинхронизация срабатывает при открытии и закрытии книги.\n"
-                + "Кнопка ниже сверяет позицию с облаком в обе стороны.";
+                + (isLocalOnlyBook
+                    ? "Встроенное офлайн-руководство.\nПозиция чтения сохраняется локально на устройстве."
+                    : "Автосинхронизация срабатывает при открытии и закрытии книги.\nКнопка ниже сверяет позицию с облаком в обе стороны.");
         infoView.setText(info);
         root.addView(infoView);
 
@@ -3674,6 +3680,9 @@ public class ReaderActivity extends Activity {
         btnSyncNow.setPadding(0, 0, 0, 0);
         btnSyncNow.setSingleLine(true);
         btnSyncNow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (42 * density)));
+        if (isLocalOnlyBook) {
+            btnSyncNow.setVisibility(View.GONE);
+        }
         btnSyncNow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -4397,14 +4406,18 @@ public class ReaderActivity extends Activity {
 
     private void loadBookData() {
         if (bookUuid != null && !bookUuid.isEmpty()) {
-            Book localMeta = (dbHelper != null) ? dbHelper.getBookByUuid(bookUuid) : null;
-            String curShelf = (localMeta != null) ? localMeta.getShelfType() : null;
-            if (localMeta == null || curShelf == null || curShelf.isEmpty()
-                    || "to_read".equals(curShelf) || "catalog".equals(curShelf) || "search".equals(curShelf)) {
-                dbHelper.updateBookShelf(bookUuid, "reading");
+            if (!isLocalOnlyBook) {
+                Book localMeta = (dbHelper != null) ? dbHelper.getBookByUuid(bookUuid) : null;
+                String curShelf = (localMeta != null) ? localMeta.getShelfType() : null;
+                if (localMeta == null || curShelf == null || curShelf.isEmpty()
+                        || "to_read".equals(curShelf) || "catalog".equals(curShelf) || "search".equals(curShelf)) {
+                    dbHelper.updateBookShelf(bookUuid, "reading");
+                }
             }
             loadBookFootnotesAsync();
-            loadBookQuotesCloudSyncAsync();
+            if (!isLocalOnlyBook) {
+                loadBookQuotesCloudSyncAsync();
+            }
         }
         // Проверяем, есть ли уже главы в локальной БД
         List<Chapter> localChapters = dbHelper.getChapters(bookUuid);
@@ -4489,6 +4502,9 @@ public class ReaderActivity extends Activity {
             });
         }
 
+        if (isLocalOnlyBook) {
+            return;
+        }
         // Запрашиваем актуальный прогресс из облака Яндекса только после завершения
         // активной отправки предыдущей сессии (исключает возврат устаревшей позиции при быстром переоткрытии)
         Runnable fetchCloudProgressTask = new Runnable() {
@@ -5601,7 +5617,7 @@ public class ReaderActivity extends Activity {
         }
         EinkNotice.show(this, "Цитаты", "Цитата сохранена.");
 
-        if (apiClient != null && localId > 0) {
+        if (!isLocalOnlyBook && apiClient != null && localId > 0) {
             apiClient.createBookQuote(q, new YandexBooksApiClient.ApiCallback<String>() {
                 @Override
                 public void onSuccess(String remoteUuid) {
@@ -6612,6 +6628,14 @@ public class ReaderActivity extends Activity {
                     || currentPageIndex < currentPages.size() - 1) {
                 return;
             }
+            if (isLocalOnlyBook) {
+                ReadingProgress localEnd = buildCurrentProgressSnapshot(100.0, System.currentTimeMillis());
+                if (dbHelper != null) {
+                    dbHelper.saveProgress(localEnd);
+                }
+                EinkNotice.show(this, "Руководство", "Конец руководства.");
+                return;
+            }
             boolean alreadyDone = false;
             String cardId = null;
             String docUuid = null;
@@ -6786,6 +6810,10 @@ public class ReaderActivity extends Activity {
                 now
         );
         progress.setCfi(cfi);
+        if (isLocalOnlyBook) {
+            progress.setSyncedWithServer(true);
+            return progress;
+        }
 
         try {
             Book b = dbHelper.getBookByUuid(bookUuid);
@@ -6824,6 +6852,9 @@ public class ReaderActivity extends Activity {
             // Мгновенно сохраняем в локальную SQLite базу ридера
             if (dbHelper != null) {
                 dbHelper.saveProgress(progress);
+            }
+            if (isLocalOnlyBook) {
+                return;
             }
 
             String sig = bookUuid + "|" + currentChapterIndex + "|" + progress.getParagraphIndex()
@@ -6879,7 +6910,9 @@ public class ReaderActivity extends Activity {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
             saveProgress();
-            syncManager.flushOfflineQueue();
+            if (!isLocalOnlyBook && syncManager != null) {
+                syncManager.flushOfflineQueue();
+            }
         }
     }
 
@@ -6902,7 +6935,9 @@ public class ReaderActivity extends Activity {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
             saveProgress();
-            syncManager.flushOfflineQueue();
+            if (!isLocalOnlyBook && syncManager != null) {
+                syncManager.flushOfflineQueue();
+            }
         }
         super.onBackPressed();
     }

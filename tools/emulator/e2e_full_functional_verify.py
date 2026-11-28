@@ -1007,7 +1007,7 @@ def step_4_ui_scale_roundtrip(args):
     tap_node(about_menu_node, "Open About at 180% scale")
     wait_for_node(text_equals="О программе", timeout=8)
     about_180_top = dump_ui()
-    for lbl in ("Руководство читателя (PDF)", "Сообщить об ошибке"):
+    for lbl in ("Руководство читателя (EPUB)", "Сообщить об ошибке"):
         n_lbl = find_node(about_180_top, text_contains=lbl)
         if not n_lbl:
             raise AssertionError(f"Button '{lbl}' not visible in About dialog at 180% scale!")
@@ -1085,16 +1085,18 @@ def step_4_ui_scale_roundtrip(args):
     tap_node(find_node(dump_ui(), text_equals="Поделиться с друзьями"), "Switch About QR -> Releases")
     wait_for_node(text_contains="releases/latest", timeout=6)
 
-    tap_node(find_node(dump_ui(), text_contains="Руководство читателя"), "Open embedded User Guide PDF")
-    time.sleep(1.5)
-    pdf_root = dump_ui()
-    if find_node(pdf_root, text_equals="ОК", clickable_only=True):
-        tap_node(find_node(pdf_root, text_equals="ОК", clickable_only=True), "Dismiss no-PDF-viewer notice")
+    tap_node(find_node(dump_ui(), text_contains="Руководство читателя"), "Open embedded User Guide EPUB")
+    time.sleep(2.5)
+    guide_root = dump_ui()
+    if find_node(guide_root, text_equals="ОК", clickable_only=True):
+        tap_node(find_node(guide_root, text_equals="ОК", clickable_only=True), "Dismiss guide fallback notice")
         time.sleep(0.5)
     else:
         shell("input keyevent 4")
-        time.sleep(1.0)
-        wait_for_node(text_equals="О программе", timeout=8)
+        time.sleep(1.5)
+        if not find_node(dump_ui(), text_equals="Сообщить об ошибке"):
+            tap_node(find_node(dump_ui(), res_id_contains="btn_main_menu"), "Reopen Main Menu after guide")
+            tap_node(wait_for_node(text_contains="О программе / Сообщить об ошибке", timeout=6)[1], "Reopen About at 100%")
 
     tap_node(find_node(dump_ui(), text_equals="Сообщить об ошибке"), "Open Bug Report form")
     wait_for_node(text_contains="Анонимность и состав отчёта", timeout=8)

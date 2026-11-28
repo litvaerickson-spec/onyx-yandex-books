@@ -5301,7 +5301,7 @@ def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
 def test_v208_about_support_diagnostics_and_cloud_relay():
     """[ТЕСТ 69] Раздел «О программе / Сообщить об ошибке», анонимная диагностика и Cloud Relay"""
     import json
-    print("🩺 [Тест 69] Проверка «О программе», PDF-руководства, QR, DiagSanitizer/CrashHandler и Cloud Relay...")
+    print("🩺 [Тест 69] Проверка «О программе», EPUB/PDF-руководства, QR, DiagSanitizer/CrashHandler и Cloud Relay...")
     jb = "app/src/main/java/com/onyx/yandexbooks/"
 
     def rd(rel):
@@ -5318,7 +5318,7 @@ def test_v208_about_support_diagnostics_and_cloud_relay():
 
     asd = rd(jb + "ui/AboutSupportDialogs.java")
     for s in (
-        "Руководство читателя (PDF)",
+        "Руководство читателя (EPUB)",
         "Поделиться с друзьями",
         "Отзывы и GitHub",
         "Угостить автора кофе",
@@ -5333,7 +5333,8 @@ def test_v208_about_support_diagnostics_and_cloud_relay():
         "Не отправлять",
         "Спасибо, отчёт отправлен",
         "AuthActivity.generateQrBitmap(",
-        "LocalFileProvider.getUriForFile(",
+        "ReaderActivity.LOCAL_USER_GUIDE_UUID",
+        "ReaderActivity.EXTRA_LOCAL_ONLY_BOOK",
     ):
         assert s in asd, f"Отсутствует '{s}' в AboutSupportDialogs.java!"
     assert "читалк" not in asd.lower(), "Запрещённое слово в AboutSupportDialogs.java!"
@@ -5371,7 +5372,10 @@ def test_v208_about_support_diagnostics_and_cloud_relay():
     assert vj["versionName"] == "2.0.8" and vj["versionCode"] == 71
     assert vj.get("supportUrl") == "https://pay.cloudtips.ru/p/e9104d63"
     assert "reportUrl" in vj
-    assert os.path.exists(os.path.join(PROJECT_DIR, "app/src/main/assets/user_guide.pdf"))
+    assert os.path.exists(os.path.join(PROJECT_DIR, "app/src/main/assets/user_guide.epub"))
+    assert not os.path.exists(os.path.join(PROJECT_DIR, "app/src/main/assets/user_guide.pdf"))
+    assert os.path.exists(os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.8.epub"))
+    assert os.path.exists(os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.8.pdf"))
 
     # 4. Живой тест серверного ретранслятора tools/cloud_relay/index.py (схема, rate-limit, дедупликация, 0 IP в письме)
     relay_readme = rd("tools/cloud_relay/README.md")
@@ -5803,6 +5807,45 @@ def test_v208_real_hardware_reader_v2_cfi_and_sync_fixes():
     print("✅ Тест 76 успешно пройден!")
 
 
+def test_v208_epub_user_guide_and_local_reader_isolation():
+    import zipfile
+    print("\n=== Тест 77: Встроенное руководство EPUB, изоляция local_only_book и PDF на GitHub ===")
+    epub_asset = os.path.join(PROJECT_DIR, "app/src/main/assets/user_guide.epub")
+    epub_doc = os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.8.epub")
+    pdf_doc = os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.8.pdf")
+    assert os.path.exists(epub_asset) and os.path.getsize(epub_asset) > 10000
+    assert os.path.exists(epub_doc) and os.path.getsize(epub_doc) == os.path.getsize(epub_asset)
+    assert os.path.exists(pdf_doc) and os.path.getsize(pdf_doc) > 100000
+
+    with zipfile.ZipFile(epub_asset, "r") as zf:
+        names = zf.namelist()
+        assert names[0] == "mimetype" and zf.read("mimetype") == b"application/epub+zip"
+        assert "META-INF/container.xml" in names
+        assert "OEBPS/content.opf" in names and "OEBPS/toc.ncx" in names
+        xhtmls = [n for n in names if n.startswith("OEBPS/ch") and n.endswith(".xhtml")]
+        assert len(xhtmls) >= 7, f"Ожидалось >=7 глав руководства, получено: {len(xhtmls)}"
+        toc_txt = zf.read("OEBPS/toc.ncx").decode("utf-8")
+        assert "О программе / Сообщить об ошибке" in toc_txt
+        assert "`" not in toc_txt, "toc.ncx must not contain raw markdown backticks!"
+        ch_all = "\n".join(zf.read(n).decode("utf-8") for n in xhtmls)
+        assert "Руководство читателя (EPUB)" in ch_all
+
+    ra_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
+    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read()
+    assert "EXTRA_LOCAL_ONLY_BOOK" in ra_src and "LOCAL_USER_GUIDE_UUID" in ra_src
+    assert "if (isLocalOnlyBook)" in ra_src
+    assert 'progress.setSyncedWithServer(true);' in ra_src
+    assert 'p.getBookUuid().startsWith("__local_")' in db_src
+    assert '!uuid.startsWith("__local_")' in db_src
+
+    guide_md = open("docs/guides/user_guide.md", encoding="utf-8").read()
+    assert "YandexBooksLite_UserGuide_v2.0.8.epub" in guide_md
+    assert "YandexBooksLite_UserGuide_v2.0.8.pdf" in guide_md
+    assert "3.5. Окно «О программе / Сообщить об ошибке»" in guide_md
+    assert "pre-release" in guide_md
+    print("✅ Тест 77 успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -5884,6 +5927,7 @@ if __name__ == "__main__":
     test_v208_shelf_backward_and_page1_protection()
     test_v208_eink_high_contrast_tabs_about_and_global_audit()
     test_v208_real_hardware_reader_v2_cfi_and_sync_fixes()
+    test_v208_epub_user_guide_and_local_reader_isolation()
     print("==================================================")
-    print("🎉 ВСЕ 76 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 77 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

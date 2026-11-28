@@ -72,14 +72,15 @@ echo "[3/6] Конвертация в Dalvik DEX (D8)..."
   $(find build/classes -name "*.class") libs/*.jar
 
 echo "[4/6] Упаковка ресурсов и манифеста в APK..."
-USER_GUIDE_SRC="docs/guides/YandexBooksLite_UserGuide_v${VERSION}.pdf"
-if [ ! -f "$USER_GUIDE_SRC" ]; then
-  USER_GUIDE_SRC="$(ls -t docs/guides/YandexBooksLite_UserGuide*.pdf 2>/dev/null | head -n1 || true)"
+USER_GUIDE_EPUB_SRC="docs/guides/YandexBooksLite_UserGuide_v${VERSION}.epub"
+if [ ! -f "$USER_GUIDE_EPUB_SRC" ]; then
+  USER_GUIDE_EPUB_SRC="$(ls -t docs/guides/YandexBooksLite_UserGuide*.epub 2>/dev/null | head -n1 || true)"
 fi
-if [ -n "$USER_GUIDE_SRC" ] && [ -f "$USER_GUIDE_SRC" ]; then
+if [ -n "$USER_GUIDE_EPUB_SRC" ] && [ -f "$USER_GUIDE_EPUB_SRC" ]; then
   mkdir -p app/src/main/assets
-  cp -f "$USER_GUIDE_SRC" app/src/main/assets/user_guide.pdf
+  cp -f "$USER_GUIDE_EPUB_SRC" app/src/main/assets/user_guide.epub
 fi
+rm -f app/src/main/assets/user_guide.pdf
 "$BUILD_TOOLS/aapt" package -f \
   -M app/src/main/AndroidManifest.xml \
   -S app/src/main/res \
