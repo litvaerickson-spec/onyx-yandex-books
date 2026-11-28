@@ -4,16 +4,16 @@
 
 # 📚 Яндекс Книги Lite для Onyx Boox
 
-[![Latest Release](https://img.shields.io/github/v/release/litvaerickson-spec/onyx-yandex-books?style=for-the-badge&logo=github&color=brightgreen)](https://github.com/litvaerickson-spec/onyx-yandex-books/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v2.0.8-blue?style=for-the-badge&logo=android)](https://github.com/litvaerickson-spec/onyx-yandex-books/releases/tag/v2.0.8)
+[![Latest Release](https://img.shields.io/github/v/release/litvaerickson-spec/onyx-yandex-books?include_prereleases&style=for-the-badge&logo=github&color=brightgreen)](https://github.com/litvaerickson-spec/onyx-yandex-books/releases/tag/v2.0.8)
+[![Version](https://img.shields.io/badge/Pre--release-v2.0.8-orange?style=for-the-badge&logo=android)](https://github.com/litvaerickson-spec/onyx-yandex-books/releases/tag/v2.0.8)
 [![Android](https://img.shields.io/badge/Android-4.2.2%20--%2014%2B-gray?style=for-the-badge&logo=android)](https://github.com/litvaerickson-spec/onyx-yandex-books)
 [![E-Ink](https://img.shields.io/badge/Screen-E--Ink%20Carta%20Plus-white?style=for-the-badge)](https://github.com/litvaerickson-spec/onyx-yandex-books)
 [![RAM Footprint](https://img.shields.io/badge/RAM_Usage-15--20_MB-brightgreen?style=for-the-badge)]()
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-> **Стабильный релиз v2.0.8 (`versionCode 71`) легковесного клиента сервиса «Яндекс Книги»** для электронных книг **Onyx Boox** (Darwin 1–7, Vasco da Gama, Faust, Monte Cristo, Livingstone, Leaf, Poke, Palma, Nova, Note, Tab, Go 10.3), Bigme B6 и любых ридеров/планшетов на базе **Android 4.2.2 – Android 14+**: с **гибридным книжным форматированием EPUB и встроенными шрифтами**, **всплывающими сносками и предпросмотром локальных `#якорей`**, **выделением цитат в обе стороны, заметками и экспортом в `.md`**, **настраиваемой сеткой тапов 3×3**, **дизерингом обложек Флойда–Стейнберга**, **полкой «Мои файлы» (`user_books`)**, **мобильным GraphQL Gateway + точным DOM EPUB CFI**, **прямой интеграцией NeoReader / AlReader**, **устойчивым масштабированием интерфейса 100%–200%**, **встроенным набором 148 сертификатов CA для Android 4.2–4.4**, **архивом версий и резервным копированием с безопасным откатом**.
+> **Пре-релиз `v2.0.8` (`versionCode 71`) легковесного клиента сервиса «Яндекс Книги»** для электронных книг **Onyx Boox** (Darwin 1–7, Vasco da Gama, Faust, Monte Cristo, Livingstone, Leaf, Poke, Palma, Nova, Note, Tab, Go 10.3), Bigme B6 и любых ридеров/планшетов на базе **Android 4.2.2 – Android 14+**: с **новой иконкой в стиле нео-супрематизма**, **гибридным книжным форматированием EPUB и встроенными шрифтами**, **всплывающими сносками и предпросмотром локальных `#якорей`**, **выделением цитат в обе стороны, заметками и экспортом в `.md`**, **настраиваемой сеткой тапов 3×3**, **дизерингом обложек Флойда–Стейнберга**, **полкой «Мои файлы» (`user_books`)**, **мобильным GraphQL Gateway + точным DOM EPUB CFI**, **прямой интеграцией NeoReader / AlReader**, **устойчивым масштабированием интерфейса 100%–200%**, **встроенным набором 148 сертификатов CA для Android 4.2–4.4**, **архивом версий и резервным копированием с безопасным откатом**.
 >
-> **Статус тестирования:** все модули ядра (**77 автотестов**), среда Android ART/Dalvik (`DeviceRuntimeHarness`), сложные EPUB-файлы, 5-эмуляторная матрица Android 4.2.2–9.0 и живое сквозное тестирование **Onyx Boox Darwin 5** ↔ **Xiaomi Pad 6** (официальное приложение Яндекс Книг `v6.85`) пройдены с нулём сбоев. На физических устройствах с Android 10–14 при необходимости предусмотрен встроенный **«Архив версий и откат ПО»** *(при откате на `v1.6.0` потребуется заново войти в аккаунт и повторно скачать книги — см. раздел 7 руководства)*.
+> **Статус тестирования:** все модули ядра (**78 автотестов**), среда Android ART/Dalvik (`DeviceRuntimeHarness`), сложные EPUB-файлы, 5-эмуляторная матрица Android 4.2.2–9.0 и живое сквозное тестирование на реальных устройствах (**Onyx Boox Darwin 5** ↔ **Xiaomi Pad 6** с официальным клиентом Яндекс Книг `v6.85` и установленной `Lite v2.0.8`) пройдены без сбоев. Чтобы получать пре-релизные сборки по OTA на устройстве, включите **«Меню → Внешний вид и интерфейс ПО → Получать тестовые версии (pre-release)»**. На физических устройствах при необходимости предусмотрен встроенный **«Архив версий и откат ПО»** *(при откате на `v1.6.0` потребуется заново войти в аккаунт и повторно скачать книги — см. раздел 7 руководства)*.
 
 > [!IMPORTANT]
 > **⚖️ Правовой статус и отказ от ответственности / Legal Disclaimer & Educational Use:**
@@ -109,6 +109,16 @@ flowchart TD
 
 ---
 
+## 📸 Скриншоты интерфейса (`Pre-release v2.0.8`)
+
+Реальные снимки с **Onyx Boox Darwin 5** (`758×1024`, E-Ink) и **Xiaomi Pad 6** (`1800×2880` / `2880×1800`, Android 14) находятся в [`docs/screenshots/reader/`](docs/screenshots/reader/) и [`docs/screenshots/tablet/`](docs/screenshots/tablet/).
+
+| Библиотека (Darwin 5 E-Ink) | Чтение и шрифты (Darwin 5) | О программе и руководство (Pad 6) | Альбомное чтение (Pad 6) |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/reader/01_main_shelf.png" width="210" alt="Библиотека Darwin 5" /> | <img src="docs/screenshots/reader/09_reader_fonts.png" width="210" alt="Выбор шрифта Darwin 5" /> | <img src="docs/screenshots/tablet/05_tablet_about_qr.png" width="210" alt="О программе Pad 6" /> | <img src="docs/screenshots/tablet/11_tablet_reader_landscape.png" width="280" alt="Чтение в альбомном режиме Pad 6" /> |
+
+---
+
 ## 📱 Поддерживаемые устройства
 
 | Линейка устройств | ОС Android | Экран | Управление |
@@ -144,14 +154,14 @@ flowchart TD
 
 ```text
 01_onyx_yandex_books/
-├── README.md                          # Главная страница и обзор возможностей v2.0.8
+├── README.md                          # Главная страница и обзор возможностей Pre-release v2.0.8
 ├── CHANGELOG.md                       # Полная история версий (Keep a Changelog)
-├── RELEASE_NOTES.md                   # Описание текущего релиза v2.0.8
+├── RELEASE_NOTES.md                   # Описание пре-релиза v2.0.8
 ├── CHECKSUMS.md / SHA256SUMS          # Контрольные суммы SHA-256 релизных дистрибутивов
 ├── version.json                       # CDN-манифест для OTA-обновлений по воздуху
 ├── build_apk.sh                       # Скрипт сборки и v1/v2/v3 подписи релизного APK
-├── tools/                             # 77 тестов ядра + E2E, генератор руководства и ART/Dalvik стенд
-├── docs/                              # Документация, руководство (MD / EPUB / PDF v2.0.8) и спецификации
+├── tools/                             # 78 тестов ядра + E2E, генератор руководства и ART/Dalvik стенд
+├── docs/                              # Документация, руководство (MD/EPUB/PDF), скриншоты и спецификации
 ├── app/                               # Исходный код Android-приложения (включая res/raw/ca_roots.crt)
 └── libs/                              # Conscrypt JNI (armeabi-v7a, arm64-v8a, x86, x86_64) и зависимости
 ```

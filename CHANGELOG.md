@@ -5,11 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v2.0.8] - 2026-11-22
+## [v2.0.8] - 2026-11-28
 
-**СТАБИЛЬНЫЙ РЕЛИЗ (исправления по результатам проверки `v2.0.7` на реальном устройстве):** Устранено открытие сброшенной книги в самом конце во встроенном режиме Lite и восстановлена мгновенная видимость переключателя «Полный экран» в панели «Формат» на любом масштабе интерфейса.
+**ПРЕ-РЕЛИЗ (PRE-RELEASE / RELEASE CANDIDATE, `versionCode 71`):** Новая иконка приложения в стиле нео-супрематизма, исправление старта сброшенной книги строго с начала, быстрый доступ к «Полный экран», частота полного обновления E-Ink, встроенный шрифт `Merriweather`, «Бионический текст», точная двусторонняя CFI-синхронизация с `ReaderV2`, встроенное EPUB-руководство, раздел «О программе» с анонимной диагностикой, канал обновлений `pre-release` и комплексная доводка интерфейса по итогам живой проверки на Onyx Boox Darwin 5 и Xiaomi Pad 6.
 
 ### Added
+- **Скриншоты реальных устройств и 78 автотестов (`docs/screenshots/{reader,tablet}/`, `tools/verify_core_logic.py`)**:
+  - Подготовлены комплекты иллюстраций интерфейса с физических устройств **Onyx Boox Darwin 5** (`758×1024`, E-Ink) и **Xiaomi Pad 6** (`1800×2880` / `2880×1800`, Android 14).
+  - В `tools/verify_core_logic.py` добавлен `Тест 78` (покрывает исправления выбора шрифтов, обогащения локального прогресса в каталоге, скрытия IME и валидации заголовков шрифтов).
 - **Встроенный шрифт `Merriweather` (SIL OFL v1.1) и режим «Бионический текст» (`FontHelper`, `TextPaginator`, `ReaderCanvasView`, `AppSettings`, `activity_reader.xml`, `ReaderActivity`, `DatabaseHelper`)**:
   - В каталог встроенных шрифтов добавлено статическое семейство [`Merriweather`](app/src/main/assets/fonts/merriweather.ttf) (`Regular`, `Bold`, `Italic`, `BoldItalic` с полной кириллицей) и загрузка нативных начертаний через `FontHelper.getBuiltinVariantTypeface` на Android 4.2–14+.
   - Во вкладку «Формат» добавлена настройка `row_toggle_bionic_reading` («Бионический текст» / `KEY_BIONIC_READING` с сохранением в бэкапе `backup_meta.json`): [`TextPaginator`](app/src/main/java/com/onyx/yandexbooks/core/typography/TextPaginator.java) выделяет начало каждого слова (`computeBionicFixationLength`) поверх выбранного шрифта с точным измерением глифов, сохранением перелистывания, переносов `TeXHyphenator`, ссылок и цитат.
@@ -29,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Когда опция выключена, автопроверка и ручная проверка OTA-обновлений (`AppUpdateManager.fetchLatestRelease` / `selectLatestReleaseFromList`) выбирают исключительно стабильные `release` версии, игнорируя `pre-release` / `-beta` / `-alpha` / `-rc`. При включении опции отображаются и устанавливаются также тестовые сборки (с пометкой `[ТЕСТ]`).
 
 ### Fixed
+- **Полировка UI и безопасности импорта шрифтов по результатам живого тестирования (`ReaderActivity`, `MainActivity`, `FontHelper`)**:
+  - В [`ReaderActivity`](app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java) окно **«Выбор шрифта для чтения»** переведено на двухстрочную вёрстку карточки (название на первой строке, перенесённое описание `maxLines=2` на второй) с рекурсивной инверсией цвета в `updateFontDialogVisuals`, что устранило обрезку названий и описаний при масштабе ОС >100%.
+  - В [`MainActivity`](app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java) добавлены скрытие экранной клавиатуры `hideSearchKeyboard()` при переключении со вкладки «Поиск», метод `enrichBooksWithLocalState` для показа локального процента и статуса `• В памяти` внутри вкладок «Каталог» и «Поиск», а подпись кнопки масштаба ОС уточнена на `(изменить)`.
+  - В [`FontHelper.hasValidFontMagicHeader`](app/src/main/java/com/onyx/yandexbooks/core/typography/FontHelper.java) добавлена проверка заголовка SFNT (`0x00010000`, `OTTO`, `true`, `typ1`, `ttcf`) перед импортом пользовательского шрифта `.ttf` / `.otf`.
 - **Точная двусторонняя CFI-синхронизация с официальным движком `ReaderV2` Яндекс Книг (подтверждено на реальной связке Onyx Boox Darwin 5 ↔ Xiaomi Pad 6) (`YandexBooksApiClient`, `EpubParser`, `ReaderActivity`, `DatabaseHelper`)**:
   - В [`YandexBooksApiClient.stripEpubCfiWrapper`](app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java) исходящие пути EPUB CFI на границе отправки в облако Яндекса преобразуются из стандартного `!/4/...` в канонический формат официального `ReaderV2` (`!/2/4/...`, где `<html>`=/2, `<body>`=/4), а [`buildCanonicalCfiEndFromStart`](app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java) больше не прибавляет слепые `+100` символов к концу диапазона (устранены ошибки `ReaderV2.JsError.ErrorDecodeCFI` и откат на начало главы в официальном приложении на Android/iOS).
   - В [`EpubParser.resolveCfiInEpub`](app/src/main/java/com/onyx/yandexbooks/core/epub/EpubParser.java) и [`YandexBooksApiClient.parseCfiPosition`](app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java) добавлена симметричная поддержка входящего префикса `!/2/4/...` (наряду со стандартным `!/4/...`), а [`EpubParser.extractChapterDomBlocks`](app/src/main/java/com/onyx/yandexbooks/core/epub/EpubParser.java) корректно спускается во встроенные теги (`<em>`/`<span>`) в начале абзаца.

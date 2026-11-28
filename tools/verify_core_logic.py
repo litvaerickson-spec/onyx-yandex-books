@@ -4273,7 +4273,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     assert vj["tagName"] == f"v{ver}" and vj["apkSize"] == apk_size and vj["sha256"] == h
     assert "[BETA]" not in vj["title"]
     rn = rd("RELEASE_NOTES.md")
-    assert f"v{ver}" in rn and "Стабильный релиз" in rn and "Как правильно пользоваться синхронизацией" in rn
+    assert f"v{ver}" in rn and ("Стабильный релиз" in rn or "Пре-релиз" in rn or "Pre-release" in rn) and "Как правильно пользоваться синхронизацией" in rn
     assert "[BETA]" not in rn and "1.6.0" in rn
     assert f"v{ver}" in rd("CHANGELOG.md") and f"v{ver}" in rd("CHECKSUMS.md")
 
