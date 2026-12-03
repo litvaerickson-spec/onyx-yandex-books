@@ -1499,7 +1499,10 @@ public class EpubParser {
             text = text.replaceAll("(?i)<hr\\s*/?>", "\n___SECTION_BREAK___\n");
             text = text.replaceAll("(?i)<p[^>]*>(\\s*|&nbsp;|<br\\s*/?>|\\*\\s*\\*\\s*\\*)</p>", "\n___SECTION_BREAK___\n");
 
-            // 2.1 Нормализация ссылок-сносок (<a href="...#id">1</a>, <sup><a...>1</a></sup>, [<a...>1</a>]) в токены [1] / [*]
+            // 2.1 Удаляем дублирующиеся ссылки-заглушки (1, 2, 3...) в служебных блоках <div class="toc">
+            text = EpubFormatting.stripBrokenTocFootnoteStubs(text);
+
+            // 2.2 Нормализация ссылок-сносок (<a href="...#id">1</a>, <sup><a...>1</a></sup>, [<a...>1</a>]) в токены [1] / [*]
             text = normalizeInlineFootnoteLinks(text);
 
             // 3. Замена тегов переноса строк и закрытия структурных блоков на единичный \n

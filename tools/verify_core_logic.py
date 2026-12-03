@@ -5936,15 +5936,18 @@ def test_v209_user_feedback_and_oom_fixes():
     assert "scrollView.scrollTo(0, targetY);" in main_src
     assert "scrollView.pageScrollEink(down);" in main_src
 
-    # 7. Фикс #7 ([es89]): скрытие display:none и popup-блоков .footnotes/.footnote-content с фолбэком
+    # 7. Фикс #7 ([es89]): скрытие display:none и popup-блоков .footnotes/.footnote-content + зачистка div.toc заглушек
     fmt_src = rd("app/src/main/java/com/onyx/yandexbooks/core/epub/EpubFormatting.java")
     assert "Boolean displayNone = null;" in fmt_src
     assert "private static boolean isPopupFootnoteContainer(" in fmt_src
+    assert "public static String stripBrokenTocFootnoteStubs(" in fmt_src
     assert "tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true)" in fmt_src
     assert "tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false)" in fmt_src
 
-    # 8. Фикс #8 ([es89]): фильтрация аудиокниг и нетекстовых карточек + резервный POST карточки
+    # 8. Фикс #8 ([es89]): фильтрация аудиокниг, выживание пагинации на аудио-страницах и резервный POST карточки
     assert "public static boolean isNonTextOrAudioBookCard(" in api_src
+    assert "extractRawCardIdentityKey(" in api_src
+    assert "freshRawCards" in api_src
     assert 'if (isNonTextOrAudioBookCard(card, bObj, isUploadedUserBook))' in api_src
     assert 'if (isNonTextOrAudioBookCard(item, bObj, false)) continue;' in api_src
     assert '"ComicBook".equals(type)' not in api_src

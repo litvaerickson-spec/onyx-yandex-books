@@ -289,8 +289,9 @@ public class YandexBooksApiClient {
     public void getAllUserBooks(final ApiCallback<List<Book>> callback) {
         final List<Book> allBooks = new ArrayList<>();
         final java.util.Set<String> seenUuids = new java.util.HashSet<>();
+        final java.util.Set<String> seenRawCardKeys = new java.util.HashSet<>();
         final long epoch = currentAuthEpoch();
-        loadLibraryPage(1, allBooks, seenUuids, epoch, callback);
+        loadLibraryPage(1, allBooks, seenUuids, seenRawCardKeys, epoch, callback);
     }
 
     private static final int LIBRARY_PAGE_SIZE = 25;
@@ -374,21 +375,47 @@ public class YandexBooksApiClient {
         }
     }
 
+    private static String extractRawCardIdentityKey(JSONObject card) {
+        if (card == null) return "";
+        String cardUuid = card.optString("uuid", "").trim();
+        if (!cardUuid.isEmpty()) return "c:" + cardUuid;
+        String[] subKeys = new String[]{"book", "audiobook", "comicbook", "text_book"};
+        for (String sk : subKeys) {
+            JSONObject sub = card.optJSONObject(sk);
+            if (sub != null) {
+                String su = sub.optString("uuid", "").trim();
+                if (!su.isEmpty()) return sk + ":" + su;
+            }
+        }
+        String bu = card.optString("book_uuid", "").trim();
+        return bu.isEmpty() ? "" : "b:" + bu;
+    }
+
     /**
      * Потоковый разбор одной страницы /profile/library_cards через android.util.JsonReader.
      * Не аллоцирует всю строку ответа и DOM JSONObject целиком, защищая устройства с 48 MB Heap от OOM.
-     * Возвращает массив [countOnPage, newlyAdded, totalExpected].
+     * Возвращает массив [countOnPage, newlyAdded, totalExpected, freshRawCards].
      */
     public int[] streamLibraryPageInto(Reader inputReader, List<Book> accumulated, java.util.Set<String> seenUuids)
+            throws IOException, org.json.JSONException {
+        return streamLibraryPageInto(inputReader, accumulated, seenUuids, null);
+    }
+
+    public int[] streamLibraryPageInto(
+            Reader inputReader,
+            List<Book> accumulated,
+            java.util.Set<String> seenUuids,
+            java.util.Set<String> seenRawCardKeys)
             throws IOException, org.json.JSONException {
         int countOnPage = 0;
         int newlyAdded = 0;
         int totalExpected = -1;
+        int freshRawCards = 0;
         JsonReader jr = new JsonReader(inputReader);
         try {
             jr.setLenient(true);
             if (jr.peek() != JsonToken.BEGIN_OBJECT) {
-                return new int[]{0, 0, -1};
+                return new int[]{0, 0, -1, 0};
             }
             jr.beginObject();
             while (jr.hasNext()) {
@@ -399,6 +426,10 @@ public class YandexBooksApiClient {
                         if (jr.peek() == JsonToken.BEGIN_OBJECT) {
                             countOnPage++;
                             JSONObject card = readPrunedJsonObject(jr, 1);
+                            String rawKey = extractRawCardIdentityKey(card);
+                            if (!rawKey.isEmpty() && (seenRawCardKeys == null || seenRawCardKeys.add(rawKey))) {
+                                freshRawCards++;
+                            }
                             Book book = parseBookFromCard(card);
                             if (book != null && book.getUuid() != null && seenUuids.add(book.getUuid())) {
                                 accumulated.add(book);
@@ -428,10 +459,16 @@ public class YandexBooksApiClient {
         } finally {
             try { jr.close(); } catch (Throwable ignored) {}
         }
-        return new int[]{countOnPage, newlyAdded, totalExpected};
+        return new int[]{countOnPage, newlyAdded, totalExpected, freshRawCards};
     }
 
-    private void loadLibraryPage(final int page, final List<Book> accumulated, final java.util.Set<String> seenUuids, final long requestEpoch, final ApiCallback<List<Book>> callback) {
+    private void loadLibraryPage(
+            final int page,
+            final List<Book> accumulated,
+            final java.util.Set<String> seenUuids,
+            final java.util.Set<String> seenRawCardKeys,
+            final long requestEpoch,
+            final ApiCallback<List<Book>> callback) {
         if (!isEpochActive(requestEpoch)) {
             return;
         }
@@ -466,21 +503,23 @@ public class YandexBooksApiClient {
                     int countOnPage = 0;
                     int newlyAdded = 0;
                     int totalExpected = -1;
+                    int freshRawCards = 0;
                     if (response.body() != null) {
                         Reader bodyReader = new BufferedReader(
                                 new InputStreamReader(response.body().byteStream(), "UTF-8"), 8192);
-                        int[] stats = streamLibraryPageInto(bodyReader, accumulated, seenUuids);
+                        int[] stats = streamLibraryPageInto(bodyReader, accumulated, seenUuids, seenRawCardKeys);
                         countOnPage = stats[0];
                         newlyAdded = stats[1];
                         totalExpected = stats[2];
+                        freshRawCards = stats[3];
                     }
 
                     // Сервер Bookmate v5 может ограничивать per_page: продолжаем запрашивать следующие страницы,
-                    // пока приходят новые записи или не достигнут total из meta (до 5000 книг).
+                    // пока приходят новые карточки (в т.ч. аудиокниги до текстовых) или не достигнут total из meta.
                     boolean hasMoreByMeta = (totalExpected > 0 && accumulated.size() < totalExpected && countOnPage > 0);
-                    boolean hasMoreByNewItems = (countOnPage > 0 && newlyAdded > 0);
+                    boolean hasMoreByNewItems = (countOnPage > 0 && (newlyAdded > 0 || freshRawCards > 0));
                     if ((hasMoreByMeta || hasMoreByNewItems) && page < LIBRARY_MAX_PAGES) {
-                        loadLibraryPage(page + 1, accumulated, seenUuids, requestEpoch, callback);
+                        loadLibraryPage(page + 1, accumulated, seenUuids, seenRawCardKeys, requestEpoch, callback);
                     } else {
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     }

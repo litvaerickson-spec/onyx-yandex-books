@@ -2469,6 +2469,7 @@ public class MainActivity extends Activity {
 
         loadingTextView.setText("Поиск «" + query.trim() + "»...");
         loadingTextView.setVisibility(View.VISIBLE);
+        updateEmptyState();
 
         apiClient.searchBooks(query.trim(), new YandexBooksApiClient.ApiCallback<List<Book>>() {
             @Override

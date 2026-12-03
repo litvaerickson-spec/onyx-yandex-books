@@ -181,6 +181,8 @@ public class EpubFormatting {
     private static final Pattern ATTR_ALIGN_PATTERN = Pattern.compile("(?is)(?:^|\\s)align\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern ATTR_STYLE_PATTERN = Pattern.compile("(?is)(?:^|\\s)style\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern ATTR_HREF_PATTERN = Pattern.compile("(?is)(?:^|\\s)href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
+    private static final Pattern TOC_ANCHOR_STUB_PATTERN = Pattern.compile("(?is)<a\\b([^>]*)>(.*?)</a>");
+    private static final Pattern HTML_TAG_STRIP_PATTERN = Pattern.compile("<[^>]+>");
 
     public static final class CssSheet {
         private static final class DescendantRule {
@@ -628,7 +630,10 @@ public class EpubFormatting {
             work = HR_TAG_PATTERN.matcher(work).replaceAll("\n___SECTION_BREAK___\n");
             work = EMPTY_P_TAG_PATTERN.matcher(work).replaceAll("\n___SECTION_BREAK___\n");
 
-            // 3. Короткие ссылки-сноски ([1], [*]) нормализуем к виду [1] для существующих всплывающих сносок
+            // 3. Очищаем синтетические Bookmate-блоки <div class="toc"> от голых ссылок-заглушек (1, 2, 3...)
+            work = stripBrokenTocFootnoteStubs(work);
+
+            // 3.1 Короткие ссылки-сноски ([1], [*]) нормализуем к виду [1] для существующих всплывающих сносок
             work = EpubParser.normalizeInlineFootnoteLinks(work);
 
             // 4. Однопроходный разбор тегов с отслеживанием стека блоков, скрытых блоков и инлайн-стилей
@@ -866,16 +871,127 @@ public class EpubFormatting {
                 || low.contains(" hidden ") || low.endsWith(" hidden") || low.contains(" hidden=");
     }
 
-    private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr) {
-        if (tagName == null) return false;
-        if ("div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)) {
-            if (classAttr != null && !classAttr.trim().isEmpty()) {
-                String[] parts = classAttr.trim().toLowerCase(Locale.US).split("\\s+");
-                for (String p : parts) {
-                    if ("footnotes".equals(p) || "footnote-content".equals(p) || "endnotes".equals(p)) {
-                        return true;
+    private static boolean hasClassToken(String classAttr, String token) {
+        if (classAttr == null || token == null || token.isEmpty()) return false;
+        String trimmed = classAttr.trim();
+        if (trimmed.isEmpty()) return false;
+        String[] parts = trimmed.toLowerCase(Locale.US).split("\\s+");
+        for (String p : parts) {
+            if (token.equals(p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Удаляет дублирующиеся номерные ссылки-заглушки (например <a class="footnote" href="#...">1</a>),
+     * которые некоторые конвертеры Bookmate помещают в служебный <div class="toc"> в конце книги.
+     */
+    public static String stripBrokenTocFootnoteStubs(String html) {
+        if (html == null || html.isEmpty()) return html;
+        if (!html.contains("<a") && !html.contains("<A")) return html;
+        if (!html.contains("toc") && !html.contains("TOC")) return html;
+
+        boolean hasFootnotesBlock = html.contains("footnotes")
+                || html.contains("footnote-content")
+                || html.contains("endnotes");
+        StringBuilder out = null;
+        int len = html.length();
+        int cursor = 0;
+        int searchFrom = 0;
+
+        while (searchFrom < len) {
+            int lt = html.indexOf('<', searchFrom);
+            if (lt < 0) break;
+            if (!(html.regionMatches(true, lt, "<div", 0, 4)
+                    && lt + 4 < len
+                    && (Character.isWhitespace(html.charAt(lt + 4)) || html.charAt(lt + 4) == '>'))) {
+                searchFrom = lt + 1;
+                continue;
+            }
+            int gt = findTagEnd(html, lt + 1);
+            if (gt < 0) break;
+            String attrsStr = html.substring(lt + 4, gt);
+            String cls = extractAttr(attrsStr, "class");
+            if (!hasClassToken(cls, "toc")) {
+                searchFrom = gt + 1;
+                continue;
+            }
+
+            // Ищем закрывающий </div> соответствующей глубины вложенности
+            int scan = gt + 1;
+            int depth = 1;
+            int blockEnd = len;
+            while (scan < len && depth > 0) {
+                int nextLt = html.indexOf('<', scan);
+                if (nextLt < 0) {
+                    scan = len;
+                    break;
+                }
+                if (html.regionMatches(true, nextLt, "</div", 0, 5)
+                        && (nextLt + 5 < len && (Character.isWhitespace(html.charAt(nextLt + 5)) || html.charAt(nextLt + 5) == '>'))) {
+                    int closeGt = findTagEnd(html, nextLt + 1);
+                    depth--;
+                    scan = (closeGt >= 0) ? (closeGt + 1) : len;
+                    if (depth == 0) {
+                        blockEnd = scan;
+                        break;
+                    }
+                } else if (html.regionMatches(true, nextLt, "<div", 0, 4)
+                        && (nextLt + 4 < len && (Character.isWhitespace(html.charAt(nextLt + 4)) || html.charAt(nextLt + 4) == '>'))) {
+                    int openGt = findTagEnd(html, nextLt + 1);
+                    if (openGt >= 0 && html.charAt(openGt - 1) != '/') {
+                        depth++;
+                    }
+                    scan = (openGt >= 0) ? (openGt + 1) : len;
+                } else {
+                    scan = nextLt + 1;
+                }
+            }
+
+            String tocSlice = html.substring(gt + 1, blockEnd);
+            Matcher m = TOC_ANCHOR_STUB_PATTERN.matcher(tocSlice);
+            StringBuffer cleanedToc = null;
+            while (m.find()) {
+                String aAttrs = m.group(1);
+                String aInner = m.group(2);
+                String aClass = extractAttr(aAttrs, "class");
+                boolean isFootnoteStub = hasClassToken(aClass, "footnote") || hasClassToken(aClass, "noteref");
+                if (!isFootnoteStub && hasFootnotesBlock) {
+                    String aHref = extractAttr(aAttrs, "href");
+                    String bareLabel = HTML_TAG_STRIP_PATTERN.matcher(aInner != null ? aInner : "").replaceAll("").trim();
+                    if (aHref != null && aHref.trim().startsWith("#") && bareLabel.matches("\\d{1,4}|\\*{1,3}")) {
+                        isFootnoteStub = true;
                     }
                 }
+                if (isFootnoteStub) {
+                    if (cleanedToc == null) cleanedToc = new StringBuffer(tocSlice.length());
+                    m.appendReplacement(cleanedToc, "");
+                }
+            }
+            if (cleanedToc != null) {
+                m.appendTail(cleanedToc);
+                if (out == null) out = new StringBuilder(len);
+                out.append(html, cursor, gt + 1).append(cleanedToc);
+                cursor = blockEnd;
+            }
+            searchFrom = blockEnd;
+        }
+
+        if (out == null) return html;
+        out.append(html, cursor, len);
+        return out.toString();
+    }
+
+    private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr) {
+        if (tagName == null) return false;
+        if ("div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)
+                || "ol".equals(tagName) || "ul".equals(tagName)) {
+            if (hasClassToken(classAttr, "footnotes")
+                    || hasClassToken(classAttr, "footnote-content")
+                    || hasClassToken(classAttr, "endnotes")) {
+                return true;
             }
             if ("aside".equals(tagName) && attrsStr != null && !attrsStr.isEmpty()) {
                 String low = attrsStr.toLowerCase(Locale.US);

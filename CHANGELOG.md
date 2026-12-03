@@ -28,9 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Корректное состояние загрузки в «Каталоге» (`MainActivity`)**:
   - Добавлен флаг `isCatalogLoading`, устанавливаемый до `updateEmptyState()`: во время загрузки новой категории по центру показывается *«Загрузка каталога... Пожалуйста, подождите...»*, а кнопка *«Обновить каталог»* скрыта (`View.GONE`).
 - **Фильтрация аудиокниг и надёжная синхронизация каталога с библиотекой (`YandexBooksApiClient`)**:
-  - В `parseBookFromCard` (метод `isNonTextOrAudioBookCard`) и `searchBooks` исключены аудиокниги, подкасты, комиксы и нетекстовые карточки (`can_be_read: false`); в `parseBookFromCard` добавлена поддержка статусов `wishlist`/`in_library`/`saved`, а в `updateBookShelfState` — резервный минимальный `POST /profile/library_cards` с `{"book_uuid":...}`.
-- **Устранение дублирующихся ссылок/сносок в конце глав EPUB (`EpubFormatting`)**:
-  - Реализована поддержка CSS `display: none`, атрибута `hidden` и скрытие служебных popup-блоков `.footnotes` / `.footnote-content` / `aside[epub:type=footnote]` в конце глав с автоматическим фолбэком для отдельных глав-приложений (`notes.xhtml`).
+  - В `parseBookFromCard` (метод `isNonTextOrAudioBookCard`) и `searchBooks` исключены аудиокниги, подкасты, комиксы и нетекстовые карточки (`can_be_read: false`), а `streamLibraryPageInto` / `loadLibraryPage` отслеживают сырые идентификаторы карточек (`freshRawCards`), чтобы пагинация не обрывалась на страницах, состоящих целиком из аудиокниг, при отсутствии `meta.total`.
+  - В `parseBookFromCard` добавлена поддержка статусов `wishlist`/`in_library`/`saved`, а в `updateBookShelfState` — резервный минимальный `POST /profile/library_cards` с `{"book_uuid":...}`.
+- **Устранение дублирующихся ссылок/сносок в конце глав EPUB (`EpubFormatting`, `EpubParser`)**:
+  - Реализована поддержка CSS `display: none`, атрибута `hidden`, скрытие служебных popup-блоков `.footnotes` / `.footnote-content` / `aside[epub:type=footnote]` в конце глав (с фолбэком для отдельных глав-приложений `notes.xhtml`), а также очистка `stripBrokenTocFootnoteStubs` от голых ссылок-заглушек `1, 2, 3...` внутри синтетического `<div class="toc">`.
 - **Клавиатура и кнопка «Назад» в окне «Сообщить об ошибке» (`AboutSupportDialogs`)**:
   - Окно отчёта переведено в режим `SOFT_INPUT_ADJUST_RESIZE` с динамической подгонкой высоты под видимую область экрана (`OnGlobalLayoutListener`), чтобы кнопки «Отмена» и «Отправить» всегда оставались над клавиатурой; добавлена кнопка «Скрыть клав.», обработка `IME_ACTION_DONE`, а нажатие «Назад» при фокусе/открытой клавиатуре сначала скрывает клавиатуру, не закрывая диалог.
 

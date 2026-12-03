@@ -555,13 +555,29 @@ public class DeviceRuntimeHarness {
         java.util.List<com.onyx.yandexbooks.core.api.models.Book> acc = new java.util.ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         int[] stats = api.streamLibraryPageInto(new java.io.StringReader(mockLibJson), acc, seen);
-        check(stats[0] == 3 && stats[1] == 2 && stats[2] == 3,
+        check(stats[0] == 3 && stats[1] == 2 && stats[2] == 3 && stats[3] == 3,
                 "streamLibraryPageInto stats mismatch: " + java.util.Arrays.toString(stats));
         check(acc.size() == 2, "Expected 2 readable books (1 text + 1 user_book, audiobook excluded), got " + acc.size());
         check("b_text".equals(acc.get(0).getUuid()) && "reading".equals(acc.get(0).getShelfType()) && !acc.get(0).isUserBook(),
                 "First streamed book mismatch");
         check("b_user".equals(acc.get(1).getUuid()) && "reading".equals(acc.get(1).getShelfType()) && acc.get(1).isUserBook(),
                 "Personal uploaded book must keep isUserBook=true AND shelfType=reading!");
+
+        // 2б. Потоковая пагинация при целой странице одних аудиокниг (meta отсутствует) должна продолжаться на page+1,
+        // а повторная отдача той же страницы сервером (игнор ?page=) должна останавливаться.
+        String audioOnlyPageJson = "{\"library_cards\":["
+                + "{\"uuid\":\"ca1\",\"state\":\"reading\",\"kind\":\"audiobook\",\"audiobook\":{\"uuid\":\"a1\",\"title\":\"Audio 1\"}},"
+                + "{\"uuid\":\"ca2\",\"state\":\"reading\",\"kind\":\"Book\",\"book\":{\"uuid\":\"a2\",\"title\":\"Audio 2\",\"type\":\"Book\",\"can_be_read\":false}}"
+                + "]}";
+        java.util.List<com.onyx.yandexbooks.core.api.models.Book> audioAcc = new java.util.ArrayList<>();
+        java.util.Set<String> audioSeenBooks = new java.util.HashSet<>();
+        java.util.Set<String> seenRawKeys = new java.util.HashSet<>();
+        int[] statsAudioOnly = api.streamLibraryPageInto(new java.io.StringReader(audioOnlyPageJson), audioAcc, audioSeenBooks, seenRawKeys);
+        check(statsAudioOnly[0] == 2 && statsAudioOnly[1] == 0 && statsAudioOnly[3] == 2 && audioAcc.isEmpty(),
+                "Audio-only page must record freshRawCards=2 so pagination advances: " + java.util.Arrays.toString(statsAudioOnly));
+        int[] statsReplay = api.streamLibraryPageInto(new java.io.StringReader(audioOnlyPageJson), audioAcc, audioSeenBooks, seenRawKeys);
+        check(statsReplay[0] == 2 && statsReplay[1] == 0 && statsReplay[3] == 0,
+                "Repeated identical page must yield freshRawCards=0 so pagination terminates: " + java.util.Arrays.toString(statsReplay));
 
         // 3. Проверка фильтра аудиокниг / can_be_read:false напрямую
         org.json.JSONObject unreadable = new org.json.JSONObject("{\"uuid\":\"x1\",\"title\":\"Только аудио\",\"type\":\"Book\",\"can_be_read\":false}");
@@ -583,6 +599,29 @@ public class DeviceRuntimeHarness {
                 "Popup .footnote-content must NOT duplicate at chapter end: " + plain);
         check(!plain.contains("примечанием1"),
                 "display:none .inlineanchor must NOT leak into text: " + plain);
+
+        // 4б. Кейс Crystal EPUB (slqiuomw.html): <div class="toc"> с голыми <a class="footnote" href="#...">1,2,3</a> + .footnotes
+        String crystalTocHtml = "<html><body>"
+                + "<div class=\"toc\" id=\"t0\"><div id=\"toc\" class=\"h1\">Content</div>"
+                + "<div class=\"indent1\"></div>"
+                + "<div class=\"indent4\"><a class=\"footnote\" href=\"#f1\">1</a></div>"
+                + "<div class=\"indent4\"><a class=\"footnote\" href=\"#f2\">2</a></div>"
+                + "<div class=\"indent4\"><a class=\"footnote\" href=\"#f3\">3</a></div></div>"
+                + "<div class=\"footnotes\"><div class=\"footnote-content\" id=\"f1\"><p class=\"title\">1</p></div>"
+                + "<div class=\"footnote-content\" id=\"f2\"><p class=\"title\">2</p></div></div>"
+                + "</body></html>";
+        String crystalPlain = EpubFormatting.stripFormattingTokens(
+                EpubFormatting.extractRichHtmlText(crystalTocHtml, "OEBPS/slqiuomw.html", null));
+        check(crystalPlain.contains("Content")
+                && !crystalPlain.contains("[1]") && !crystalPlain.contains("[2]") && !crystalPlain.contains("[3]"),
+                "Broken div.toc footnote stubs (1,2,3) must be stripped: " + crystalPlain);
+
+        // 4в. Легитимное HTML-оглавление <div class="toc"><a href="ch1.html">Глава 1</a></div> должно сохраняться
+        String realTocHtml = "<html><body><div class=\"toc\"><a href=\"ch1.html\">Глава 1. Начало</a></div></body></html>";
+        String realTocPlain = EpubFormatting.stripFormattingTokens(
+                EpubFormatting.extractRichHtmlText(realTocHtml, "OEBPS/toc.html", null));
+        check(realTocPlain.contains("Глава 1. Начало"),
+                "Legitimate div.toc chapter link must NOT be stripped: " + realTocPlain);
 
         // 5. Fallback: отдельная глава notes.xhtml целиком из .footnotes не должна становиться пустой
         String standaloneNotes = "<html><body><div class=\"footnotes\"><div class=\"footnote-content\" id=\"fn1\"><p>Отдельное примечание</p></div></div></body></html>";
