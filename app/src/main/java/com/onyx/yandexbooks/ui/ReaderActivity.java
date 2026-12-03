@@ -148,6 +148,7 @@ public class ReaderActivity extends Activity {
     private Button btnToggleAudioSync;
     private boolean hasLinkedAudio = false;
     private boolean audioSyncPromptShown = false;
+    private Runnable pendingReparseWatchdog = null;
 
     // Элементы подвкладки «Формат»
     private Button btnToggleTextAlign; // Выравнивание текста
@@ -4468,11 +4469,36 @@ public class ReaderActivity extends Activity {
                 }
             });
         } else {
-            // Главы еще не извлечены или повреждены предыдущей версией: запускаем парсинг
+            // Главы еще не извлечены или повреждены предыдущей версией: запускаем парсинг с 60-сек предохранителем
             showLoadingOverlay("Подготовка книги к чтению...");
+            final java.util.concurrent.atomic.AtomicBoolean prepFinished = new java.util.concurrent.atomic.AtomicBoolean(false);
+            if (pendingReparseWatchdog != null) {
+                autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
+            }
+            pendingReparseWatchdog = new Runnable() {
+                @Override
+                public void run() {
+                    if (prepFinished.compareAndSet(false, true)) {
+                        if (cacheManager != null && bookUuid != null) {
+                            cacheManager.cancelBookPrep(bookUuid);
+                        }
+                        hideLoadingOverlay();
+                        if (!isFinishing()) {
+                            EinkNotice.show(ReaderActivity.this, "Подготовка книги",
+                                    "Превышено время подготовки книги. Проверьте подключение и формат файла (EPUB/FB2), затем попробуйте снова.");
+                        }
+                    }
+                }
+            };
+            autoSaveHandler.postDelayed(pendingReparseWatchdog, 60000L);
             cacheManager.reparseAndSaveBook(bookUuid, bookTitle, new CacheManager.BookReadyCallback() {
                 @Override
                 public void onReady(List<Chapter> loadedChapters) {
+                    if (!prepFinished.compareAndSet(false, true)) return;
+                    if (pendingReparseWatchdog != null) {
+                        autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
+                        pendingReparseWatchdog = null;
+                    }
                     hideLoadingOverlay();
                     chapters = loadedChapters;
                     cachedTocTree = cacheManager.loadTocTree(bookUuid);
@@ -4502,6 +4528,11 @@ public class ReaderActivity extends Activity {
 
                 @Override
                 public void onError(String errorMessage) {
+                    if (!prepFinished.compareAndSet(false, true)) return;
+                    if (pendingReparseWatchdog != null) {
+                        autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
+                        pendingReparseWatchdog = null;
+                    }
                     hideLoadingOverlay();
                     chapters = dbHelper.getChapters(bookUuid);
                     cachedTocTree = cacheManager.loadTocTree(bookUuid);
@@ -6968,12 +6999,26 @@ public class ReaderActivity extends Activity {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);
         if (pendingPrepagRunnable != null) autoSaveHandler.removeCallbacks(pendingPrepagRunnable);
+        if (pendingReparseWatchdog != null) {
+            autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
+            pendingReparseWatchdog = null;
+            if (cacheManager != null && bookUuid != null) {
+                cacheManager.cancelBookPrep(bookUuid);
+            }
+        }
         paginationExecutor.shutdownNow();
         prepaginationExecutor.shutdownNow();
     }
 
     @Override
     public void onBackPressed() {
+        if (pendingReparseWatchdog != null) {
+            autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
+            pendingReparseWatchdog = null;
+            if (cacheManager != null && bookUuid != null) {
+                cacheManager.cancelBookPrep(bookUuid);
+            }
+        }
         if (isMenuOverlayVisible()) {
             hideMenuOverlay();
             return;

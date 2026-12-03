@@ -6,7 +6,10 @@ import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserFactory;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Serializable;
@@ -133,6 +136,26 @@ public class EpubParser {
             return result;
         }
 
+        // Если пользовательский файл из «Файлы» пришёл в формате сырого FB2 XML (не ZIP) — парсим напрямую
+        if (!hasZipSignature(epubFile) && looksLikeFb2File(epubFile)) {
+            FileInputStream fis = null;
+            try {
+                fis = new FileInputStream(epubFile);
+                ParseResult fb2Res = parseFb2Stream(fis);
+                if (fb2Res != null && !fb2Res.chapters.isEmpty()) {
+                    return fb2Res;
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Error parsing raw FB2 file: " + epubFile.getAbsolutePath(), t);
+                com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "FB2 parse failed", t);
+            } finally {
+                if (fis != null) {
+                    try { fis.close(); } catch (Throwable ignored) {}
+                }
+            }
+            return result;
+        }
+
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
@@ -184,6 +207,28 @@ public class EpubParser {
                 }
                 Collections.sort(allHtml);
                 chapterHrefs.addAll(allHtml);
+            }
+
+            // Fallback для архивов .fb2.zip (личные загрузки из раздела «Файлы»)
+            if (chapterHrefs.isEmpty()) {
+                String fb2EntryPath = findAnyEntryByExtension(zip, ".fb2");
+                if (fb2EntryPath != null) {
+                    ZipEntry fb2Entry = findZipEntry(zip, fb2EntryPath);
+                    if (fb2Entry != null) {
+                        InputStream fb2Is = null;
+                        try {
+                            fb2Is = zip.getInputStream(fb2Entry);
+                            ParseResult fb2Res = parseFb2Stream(fb2Is);
+                            if (fb2Res != null && !fb2Res.chapters.isEmpty()) {
+                                return fb2Res;
+                            }
+                        } finally {
+                            if (fb2Is != null) {
+                                try { fb2Is.close(); } catch (Throwable ignored) {}
+                            }
+                        }
+                    }
+                }
             }
 
             // 3. Извлечение реального иерархического оглавления (NCX или EPUB 3 NAV)
@@ -778,18 +823,26 @@ public class EpubParser {
             }
         }
 
-        // 1. Резервный поиск с пробелами вокруг '=' или другим регистром атрибута
-        Pattern p = Pattern.compile("<[^>]+?\\b(?:id|name)\\s*=\\s*[\"']" + Pattern.quote(cleanAnchor) + "[\"'][^>]*>", Pattern.CASE_INSENSITIVE);
-        Matcher m = p.matcher(html);
-        if (m.find()) {
-            return m.start(); // Начало тега '<'
+        // 0.5 Быстрая проверка: если подстрока cleanAnchor вообще отсутствует в HTML (case-insensitive),
+        // не компилируем regex и не сканируем весь файл (защита от O(N^2) на битых ссылках в больших книгах)
+        if (!containsIgnoreCaseFast(html, cleanAnchor)) {
+            return -1;
         }
 
-        // 2. Поиск без кавычек
-        Pattern p2 = Pattern.compile("<[^>]+?\\b(?:id|name)\\s*=\\s*" + Pattern.quote(cleanAnchor) + "([\\s>][^>]*)?>", Pattern.CASE_INSENSITIVE);
-        Matcher m2 = p2.matcher(html);
-        if (m2.find()) {
-            return m2.start();
+        // 1. Резервный поиск с пробелами вокруг '=' или другим регистром атрибута (ограничен по размеру HTML)
+        if (html.length() <= 300000) {
+            Pattern p = Pattern.compile("<[^>]+?\\b(?:id|name)\\s*=\\s*[\"']" + Pattern.quote(cleanAnchor) + "[\"'][^>]*>", Pattern.CASE_INSENSITIVE);
+            Matcher m = p.matcher(html);
+            if (m.find()) {
+                return m.start(); // Начало тега '<'
+            }
+
+            // 2. Поиск без кавычек
+            Pattern p2 = Pattern.compile("<[^>]+?\\b(?:id|name)\\s*=\\s*" + Pattern.quote(cleanAnchor) + "([\\s>][^>]*)?>", Pattern.CASE_INSENSITIVE);
+            Matcher m2 = p2.matcher(html);
+            if (m2.find()) {
+                return m2.start();
+            }
         }
 
         // 3. Fallback: поиск строки в кавычках и предшествующего символа '<'
@@ -801,6 +854,25 @@ public class EpubParser {
         }
 
         return -1;
+    }
+
+    private static boolean containsIgnoreCaseFast(String haystack, String needle) {
+        int nLen = needle.length();
+        int hLen = haystack.length();
+        if (nLen == 0) return true;
+        if (nLen > hLen) return false;
+        char firstLo = Character.toLowerCase(needle.charAt(0));
+        char firstHi = Character.toUpperCase(needle.charAt(0));
+        int max = hLen - nLen;
+        for (int i = 0; i <= max; i++) {
+            char c = haystack.charAt(i);
+            if (c == firstLo || c == firstHi) {
+                if (haystack.regionMatches(true, i, needle, 0, nLen)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static String readEntryRawHtml(ZipFile zip, String href) {
@@ -1613,24 +1685,42 @@ public class EpubParser {
         return sb.toString();
     }
 
+    private static final Pattern INLINE_FN_LINK_PATTERN = Pattern.compile(
+            "(?is)(?:<sup>\\s*|\\[\\s*)?<a\\b([^>]*?href\\s*=\\s*[\"'][^\"']*#[^\"']+[\"'][^>]*)>(.{0,160}?)</a>(?:\\s*</sup>|\\s*\\])?");
+    private static final Pattern INLINE_FN_ANCHOR_ATTR_PATTERN = Pattern.compile(
+            "(?is)(?:^|\\s)(?:id|name)\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s\"'=<>`]+))");
+
     /**
      * Преобразует инлайновые HTML-ссылки сносок (<sup><a href="...#fn1">1</a></sup>, [<a href="#n1">1</a>], <a href="#fn">*</a>)
-     * в единые кликабельные маркеры вида [1] / [*], сохраняя пробел перед маркером для аккуратной разметки.
+     * в единые кликабельные маркеры вида [1] / [*], сохраняя пробел перед маркером и якорь id/name для фильтрации определений сносок.
      */
     static String normalizeInlineFootnoteLinks(String html) {
         if (html == null || html.isEmpty() || !html.contains("#")) {
             return html;
         }
-        Pattern fnLinkPattern = Pattern.compile(
-                "(?is)(?:<sup>\\s*|\\[\\s*)?<a\\b[^>]*?href\\s*=\\s*[\"'][^\"']*#[^\"']+[\"'][^>]*>(.*?)</a>(?:\\s*</sup>|\\s*\\])?");
-        Matcher m = fnLinkPattern.matcher(html);
+        Matcher m = INLINE_FN_LINK_PATTERN.matcher(html);
         StringBuffer sb = new StringBuffer();
         while (m.find()) {
-            String innerRaw = m.group(1);
-            String cleanInner = innerRaw != null ? innerRaw.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ").trim() : "";
+            String attrsRaw = m.group(1);
+            String innerRaw = m.group(2);
+            String cleanInner = innerRaw != null ? FOOTNOTE_TAG_STRIP_PATTERN.matcher(innerRaw).replaceAll("") : "";
+            cleanInner = FOOTNOTE_WS_PATTERN.matcher(cleanInner).replaceAll(" ").trim();
             String bare = normalizeFootnoteBareToken(cleanInner);
             if (bare != null) {
-                m.appendReplacement(sb, Matcher.quoteReplacement(" [" + bare + "]"));
+                String anchorId = null;
+                if (attrsRaw != null && (attrsRaw.contains("id") || attrsRaw.contains("ID")
+                        || attrsRaw.contains("name") || attrsRaw.contains("NAME"))) {
+                    Matcher am = INLINE_FN_ANCHOR_ATTR_PATTERN.matcher(attrsRaw);
+                    if (am.find()) {
+                        anchorId = am.group(1) != null ? am.group(1) : (am.group(2) != null ? am.group(2) : am.group(3));
+                    }
+                }
+                if (anchorId != null && !anchorId.trim().isEmpty()) {
+                    String safeId = anchorId.trim().replace("\"", "");
+                    m.appendReplacement(sb, Matcher.quoteReplacement("<span id=\"" + safeId + "\"> [" + bare + "]</span>"));
+                } else {
+                    m.appendReplacement(sb, Matcher.quoteReplacement(" [" + bare + "]"));
+                }
             } else {
                 m.appendReplacement(sb, Matcher.quoteReplacement(m.group(0)));
             }
@@ -1639,7 +1729,7 @@ public class EpubParser {
         return sb.toString();
     }
 
-    private static String normalizeFootnoteBareToken(String rawLabel) {
+    static String normalizeFootnoteBareToken(String rawLabel) {
         if (rawLabel == null) return null;
         String s = rawLabel.trim();
         if (s.startsWith("[") && s.endsWith("]") && s.length() >= 3) {
@@ -1655,7 +1745,7 @@ public class EpubParser {
     }
 
     private static final Pattern FOOTNOTE_REF_PATTERN =
-            Pattern.compile("(?is)<a\\b[^>]*?href\\s*=\\s*[\"']([^\"']*#[^\"']+)[\"'][^>]*>(.*?)</a>");
+            Pattern.compile("(?is)<a\\b[^>]*?href\\s*=\\s*[\"']([^\"']*#[^\"']+)[\"'][^>]*>(.{0,160}?)</a>");
     private static final Pattern FOOTNOTE_TAG_STRIP_PATTERN = Pattern.compile("<[^>]+>");
     private static final Pattern FOOTNOTE_BACKLINK_PATTERN = Pattern.compile("(?is)<a\\b[^>]*>(?:\\s*[↑^←↩]\\s*)</a>");
     private static final Pattern FOOTNOTE_WS_PATTERN = Pattern.compile("\\s+");
@@ -1687,7 +1777,14 @@ public class EpubParser {
                 }
             }
 
+            Map<String, String> resolvedNoteCache = new HashMap<>();
+            long deadlineMs = System.currentTimeMillis() + 8000L;
+            int extractedUnique = 0;
+
             for (int chIdx = 0; chIdx < chapters.size(); chIdx++) {
+                if (extractedUnique >= 800 || System.currentTimeMillis() > deadlineMs) {
+                    break;
+                }
                 ChapterData cd = chapters.get(chIdx);
                 if (cd == null || "ch_0_cover".equals(cd.id) || cd.fileHref == null || cd.fileHref.isEmpty()) {
                     continue;
@@ -1716,6 +1813,9 @@ public class EpubParser {
 
                 Matcher m = FOOTNOTE_REF_PATTERN.matcher(scanHtml);
                 while (m.find()) {
+                    if (extractedUnique >= 800 || System.currentTimeMillis() > deadlineMs) {
+                        break;
+                    }
                     String href = m.group(1);
                     String innerRaw = m.group(2);
                     if (href == null) continue;
@@ -1740,16 +1840,28 @@ public class EpubParser {
                     if (anchorId.isEmpty()) continue;
 
                     String targetNormHref = filePart.isEmpty() ? srcNormHref : resolveZipPath(srcBaseDir, filePart);
-                    String targetHtml = fileHtmlCache.get(targetNormHref);
-                    if (targetHtml == null && !targetNormHref.isEmpty()) {
-                        targetHtml = readEntryRawHtml(zip, targetNormHref);
-                        if (targetHtml != null) {
-                            fileHtmlCache.put(targetNormHref, targetHtml);
+                    String cacheKey = targetNormHref + "#" + anchorId;
+                    String noteText;
+                    if (resolvedNoteCache.containsKey(cacheKey)) {
+                        noteText = resolvedNoteCache.get(cacheKey);
+                    } else {
+                        String targetHtml = fileHtmlCache.get(targetNormHref);
+                        if (targetHtml == null && !targetNormHref.isEmpty()) {
+                            targetHtml = readEntryRawHtml(zip, targetNormHref);
+                            if (targetHtml != null) {
+                                fileHtmlCache.put(targetNormHref, targetHtml);
+                            }
+                        }
+                        if (targetHtml == null || targetHtml.isEmpty()) {
+                            resolvedNoteCache.put(cacheKey, "");
+                            continue;
+                        }
+                        noteText = extractElementTextById(targetHtml, anchorId, targetNormHref, bare);
+                        resolvedNoteCache.put(cacheKey, noteText != null ? noteText : "");
+                        if (noteText != null && !noteText.isEmpty()) {
+                            extractedUnique++;
                         }
                     }
-                    if (targetHtml == null || targetHtml.isEmpty()) continue;
-
-                    String noteText = extractElementTextById(targetHtml, anchorId, targetNormHref, bare);
                     if (noteText == null || noteText.isEmpty()) continue;
 
                     String marker = "[" + bare + "]";
@@ -2377,7 +2489,7 @@ public class EpubParser {
      */
     public static List<DomBlockStep> extractChapterDomBlocks(File epubFile, int opfSpineIndex, String opfItemId) {
         List<DomBlockStep> blocks = new ArrayList<>();
-        if (epubFile == null || !epubFile.exists()) return blocks;
+        if (epubFile == null || !epubFile.exists() || !hasZipSignature(epubFile)) return blocks;
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
@@ -2593,5 +2705,269 @@ public class EpubParser {
             baos.write(buf, 0, n);
         }
         return new String(baos.toByteArray(), "UTF-8");
+    }
+
+    public static boolean hasZipSignature(File file) {
+        if (file == null || !file.exists() || file.length() < 4) return false;
+        FileInputStream fis = null;
+        try {
+            fis = new FileInputStream(file);
+            byte[] hdr = new byte[4];
+            int r = fis.read(hdr);
+            return r >= 4 && hdr[0] == 'P' && hdr[1] == 'K'
+                    && ((hdr[2] == 3 && hdr[3] == 4) || (hdr[2] == 5 && hdr[3] == 6) || (hdr[2] == 7 && hdr[3] == 8));
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static boolean looksLikeFb2File(File file) {
+        if (file == null || !file.exists() || file.length() < 64) return false;
+        FileInputStream fis = null;
+        try {
+            fis = new FileInputStream(file);
+            byte[] head = new byte[1024];
+            int r = fis.read(head);
+            if (r <= 0) return false;
+            String s = new String(head, 0, r, "ISO-8859-1");
+            return s.contains("<FictionBook") || s.contains("<fictionbook")
+                    || (s.contains("<?xml") && (s.contains("fictionbook") || s.contains("FictionBook")));
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static boolean isSupportedBookFile(File file) {
+        return hasZipSignature(file) || looksLikeFb2File(file);
+    }
+
+    /**
+     * Потоковый разбор пользовательских файлов FB2 / FB2.ZIP (включая UTF-8 и windows-1251)
+     * с извлечением глав, оглавления и всплывающих сносок из <body name="notes">.
+     */
+    static ParseResult parseFb2Stream(InputStream rawStream) throws Exception {
+        ParseResult result = new ParseResult();
+        if (rawStream == null) return result;
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(32768);
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = rawStream.read(buf)) > 0) {
+            baos.write(buf, 0, n);
+        }
+        byte[] bytes = baos.toByteArray();
+        if (bytes.length < 32) return result;
+
+        String encoding = "UTF-8";
+        int probeLen = Math.min(bytes.length, 300);
+        String prolog = new String(bytes, 0, probeLen, "ISO-8859-1");
+        Matcher encM = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']").matcher(prolog);
+        if (encM.find()) {
+            String enc = encM.group(1).trim();
+            if (!enc.isEmpty()) {
+                encoding = enc;
+            }
+        }
+
+        XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
+        factory.setNamespaceAware(false);
+        XmlPullParser parser = factory.newPullParser();
+        try {
+            parser.setInput(new ByteArrayInputStream(bytes), encoding);
+        } catch (Throwable ignored) {
+            parser.setInput(new ByteArrayInputStream(bytes), "UTF-8");
+        }
+
+        List<ChapterData> chapters = new ArrayList<>();
+        Map<String, String> noteDefsById = new HashMap<>();
+        List<String[]> pendingChapterNoteRefs = new ArrayList<>(); // [chIdx, bareMarker, noteId]
+
+        boolean inBody = false;
+        boolean inNotesBody = false;
+        boolean inBinary = false;
+        int bodyIndex = 0;
+        int sectionDepth = 0;
+        boolean inTitle = false;
+        boolean inParagraph = false;
+        boolean inNoteLink = false;
+        String currentNoteHrefId = null;
+        String currentNoteSectionId = null;
+
+        StringBuilder curChapterTitle = new StringBuilder();
+        StringBuilder curChapterText = new StringBuilder();
+        StringBuilder curParaText = new StringBuilder();
+        StringBuilder curNoteLinkText = new StringBuilder();
+        StringBuilder curNoteDefText = new StringBuilder();
+
+        int event = parser.getEventType();
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                String tag = parser.getName();
+                String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";
+                if ("binary".equals(low)) {
+                    inBinary = true;
+                } else if (!inBinary && "body".equals(low)) {
+                    String bName = parser.getAttributeValue(null, "name");
+                    inNotesBody = bName != null && (bName.toLowerCase(java.util.Locale.US).contains("note")
+                            || bName.toLowerCase(java.util.Locale.US).contains("comment"));
+                    inBody = !inNotesBody && (bodyIndex == 0);
+                    if (inBody) bodyIndex++;
+                } else if (inNotesBody && "section".equals(low)) {
+                    currentNoteSectionId = parser.getAttributeValue(null, "id");
+                    curNoteDefText.setLength(0);
+                } else if (inBody && "section".equals(low)) {
+                    if (sectionDepth == 1 && curChapterText.length() > 0) {
+                        appendFb2Chapter(chapters, curChapterTitle, curChapterText);
+                    }
+                    sectionDepth++;
+                } else if (inBody && "title".equals(low)) {
+                    inTitle = true;
+                } else if ((inBody || inNotesBody) && ("p".equals(low) || "v".equals(low) || "subtitle".equals(low) || "text-author".equals(low))) {
+                    inParagraph = true;
+                    curParaText.setLength(0);
+                } else if (inBody && "empty-line".equals(low)) {
+                    if (curChapterText.length() > 0) curChapterText.append("\n\n");
+                } else if (inBody && inParagraph && "a".equals(low)) {
+                    String typeAttr = parser.getAttributeValue(null, "type");
+                    String hrefAttr = null;
+                    for (int a = 0; a < parser.getAttributeCount(); a++) {
+                        String an = parser.getAttributeName(a);
+                        if (an != null && an.toLowerCase(java.util.Locale.US).endsWith("href")) {
+                            hrefAttr = parser.getAttributeValue(a);
+                            break;
+                        }
+                    }
+                    if (hrefAttr != null && hrefAttr.contains("#")
+                            && (typeAttr == null || "note".equalsIgnoreCase(typeAttr))) {
+                        inNoteLink = true;
+                        currentNoteHrefId = hrefAttr.substring(hrefAttr.indexOf('#') + 1).trim();
+                        curNoteLinkText.setLength(0);
+                    }
+                }
+            } else if (event == XmlPullParser.TEXT) {
+                if (!inBinary) {
+                    String txt = parser.getText();
+                    if (txt != null && !txt.isEmpty()) {
+                        if (inNotesBody && currentNoteSectionId != null && inParagraph) {
+                            curParaText.append(txt);
+                        } else if (inBody && inParagraph) {
+                            if (inNoteLink) {
+                                curNoteLinkText.append(txt);
+                            } else {
+                                curParaText.append(txt);
+                            }
+                        }
+                    }
+                }
+            } else if (event == XmlPullParser.END_TAG) {
+                String tag = parser.getName();
+                String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";
+                if ("binary".equals(low)) {
+                    inBinary = false;
+                } else if (inBody && inNoteLink && "a".equals(low)) {
+                    String rawLbl = curNoteLinkText.toString().trim();
+                    String bare = normalizeFootnoteBareToken(rawLbl);
+                    if (bare != null && currentNoteHrefId != null && !currentNoteHrefId.isEmpty()) {
+                        curParaText.append(" [").append(bare).append("]");
+                        pendingChapterNoteRefs.add(new String[]{String.valueOf(chapters.size()), bare, currentNoteHrefId});
+                    } else if (!rawLbl.isEmpty()) {
+                        curParaText.append(rawLbl);
+                    }
+                    inNoteLink = false;
+                    currentNoteHrefId = null;
+                } else if (inNotesBody && ("p".equals(low) || "v".equals(low) || "subtitle".equals(low))) {
+                    String line = FOOTNOTE_WS_PATTERN.matcher(curParaText.toString()).replaceAll(" ").trim();
+                    if (!line.isEmpty()) {
+                        if (curNoteDefText.length() > 0) curNoteDefText.append(" ");
+                        curNoteDefText.append(line);
+                    }
+                    inParagraph = false;
+                } else if (inNotesBody && "section".equals(low)) {
+                    if (currentNoteSectionId != null && !currentNoteSectionId.isEmpty() && curNoteDefText.length() > 0) {
+                        String val = curNoteDefText.toString().trim();
+                        if (val.length() > 1200) val = val.substring(0, 1197).trim() + "…";
+                        noteDefsById.put(currentNoteSectionId, val);
+                    }
+                    currentNoteSectionId = null;
+                    curNoteDefText.setLength(0);
+                } else if (inBody && ("p".equals(low) || "v".equals(low) || "subtitle".equals(low) || "text-author".equals(low))) {
+                    String line = FOOTNOTE_WS_PATTERN.matcher(curParaText.toString()).replaceAll(" ").trim();
+                    if (!line.isEmpty()) {
+                        if (inTitle) {
+                            if (curChapterTitle.length() > 0) curChapterTitle.append(" ");
+                            curChapterTitle.append(line);
+                            if (curChapterText.length() > 0) curChapterText.append('\n');
+                            curChapterText.append(EpubFormatting.BLK_START).append("C:H:TBb").append(EpubFormatting.BLK_END).append(line);
+                        } else {
+                            if (curChapterText.length() > 0) curChapterText.append('\n');
+                            curChapterText.append(line);
+                        }
+                    }
+                    inParagraph = false;
+                } else if (inBody && "title".equals(low)) {
+                    inTitle = false;
+                } else if (inBody && "section".equals(low)) {
+                    if (sectionDepth == 1 && curChapterText.length() > 0) {
+                        appendFb2Chapter(chapters, curChapterTitle, curChapterText);
+                    }
+                    sectionDepth = Math.max(0, sectionDepth - 1);
+                } else if ("body".equals(low)) {
+                    if (inBody && curChapterText.length() > 0) {
+                        appendFb2Chapter(chapters, curChapterTitle, curChapterText);
+                    }
+                    inBody = false;
+                    inNotesBody = false;
+                }
+            }
+            event = parser.next();
+        }
+
+        for (int i = 0; i < pendingChapterNoteRefs.size(); i++) {
+            String[] ref = pendingChapterNoteRefs.get(i);
+            String noteVal = noteDefsById.get(ref[2]);
+            if (noteVal != null && !noteVal.isEmpty()) {
+                String cleanVal = stripFootnoteNumberPrefix(noteVal, ref[1]);
+                if (cleanVal.isEmpty()) cleanVal = noteVal;
+                String marker = "[" + ref[1] + "]";
+                String scopedKey = "ch:" + ref[0] + "|" + marker;
+                if (!result.footnotes.containsKey(scopedKey)) {
+                    result.footnotes.put(scopedKey, cleanVal);
+                }
+                if (!result.footnotes.containsKey(marker)) {
+                    result.footnotes.put(marker, cleanVal);
+                }
+            }
+        }
+
+        for (int i = 0; i < chapters.size(); i++) {
+            ChapterData cd = chapters.get(i);
+            TocNode node = new TocNode("fb2_toc_" + (i + 1), cd.title, cd.fileHref, 0);
+            node.spineIndex = i;
+            node.charOffset = 0;
+            result.tocTree.add(node);
+        }
+        result.chapters = chapters;
+        return result;
+    }
+
+    private static void appendFb2Chapter(List<ChapterData> chapters, StringBuilder titleBuf, StringBuilder textBuf) {
+        String text = textBuf.toString().trim();
+        textBuf.setLength(0);
+        String rawTitle = titleBuf.toString().trim();
+        titleBuf.setLength(0);
+        if (text.isEmpty()) return;
+        int idx = chapters.size();
+        ChapterData cd = new ChapterData();
+        cd.id = "ch_" + (idx + 1);
+        cd.fileHref = "fb2_ch_" + (idx + 1) + ".xhtml";
+        cd.spineIndex = idx;
+        cd.originalOpfSpineIndex = idx;
+        cd.opfItemId = cd.id;
+        cd.title = rawTitle.isEmpty() ? ("Глава " + (idx + 1)) : TocNode.normalizeTitle(rawTitle);
+        cd.textContent = text;
+        chapters.add(cd);
     }
 }

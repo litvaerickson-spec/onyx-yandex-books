@@ -2285,7 +2285,7 @@ def test_v1510_reverse_landscape_and_bidirectional_cloud_sync():
     version_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(version_file, "r", encoding="utf-8") as f:
         v_str = f.read().strip()
-    assert "1.5." in v_str or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION должен быть 1.5.x или 1.6.x, получено: {v_str}"
+    assert "1.5." in v_str or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION должен быть 1.5.x или 1.6.x, получено: {v_str}"
 
     gradle_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(gradle_file, "r", encoding="utf-8") as f:
@@ -2376,7 +2376,7 @@ def test_v1511_beta_ui_scaling_and_offline_reading_cloud_sync():
     version_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(version_file, "r", encoding="utf-8") as f:
         v_str = f.read().strip()
-    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION должен быть >= 1.5.11-beta, получено: {v_str}"
+    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION должен быть >= 1.5.11-beta, получено: {v_str}"
 
     manifest_path = os.path.join(PROJECT_DIR, "app/src/main/AndroidManifest.xml")
     with open(manifest_path, "r", encoding="utf-8") as f:
@@ -2449,7 +2449,7 @@ def test_v1512_beta_eink_notice_high_contrast_and_persistent_alerts():
     version_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(version_file, "r", encoding="utf-8") as f:
         v_str = f.read().strip()
-    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION должен быть >= 1.5.12-beta, получено: {v_str}"
+    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION должен быть >= 1.5.12-beta, получено: {v_str}"
 
     gradle_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(gradle_file, "r", encoding="utf-8") as f:
@@ -2532,7 +2532,7 @@ def test_v1513_beta_reading_shelf_promotion_and_library_card_uuid_sync():
     version_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(version_file, "r", encoding="utf-8") as f:
         v_str = f.read().strip()
-    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION должен быть >= 1.5.13-beta, получено: {v_str}"
+    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION должен быть >= 1.5.13-beta, получено: {v_str}"
 
     gradle_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(gradle_file, "r", encoding="utf-8") as f:
@@ -2594,7 +2594,7 @@ def test_v1514_beta_deep_sync_race_and_reset_integrity():
     version_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(version_file, "r", encoding="utf-8") as f:
         v_str = f.read().strip()
-    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION должен быть >= 1.5.14-beta, получено: {v_str}"
+    assert v_str.startswith("1.5.") or v_str in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION должен быть >= 1.5.14-beta, получено: {v_str}"
 
     gradle_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(gradle_file, "r", encoding="utf-8") as f:
@@ -2729,7 +2729,7 @@ def test_v1515_beta_graphql_cfi_bidirectional_sync():
 
     assert "loadBooks(currentShelf)" in main_code, \
         "MainActivity.onResume обязан фоново перезапрашивать полку с сервера!"
-    assert any(v in main_code for v in ["v1.5.15-beta", "v1.5.16-beta", "v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)"]), \
+    assert any(v in main_code for v in ["v1.5.15-beta", "v1.5.16-beta", "v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)"]), \
         "Интерфейс MainActivity должен отображать актуальную версию!"
     print(" - MainActivity: актуализация каталога при возврате и лейбл версии: OK")
 
@@ -2737,7 +2737,7 @@ def test_v1515_beta_graphql_cfi_bidirectional_sync():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         v_str = f.read().strip()
-    assert v_str in ("1.5.15-beta", "1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION должен быть >= 1.5.15-beta, получено: {v_str}"
+    assert v_str in ("1.5.15-beta", "1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION должен быть >= 1.5.15-beta, получено: {v_str}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
@@ -2792,24 +2792,24 @@ def test_v1516_beta_onyx_sdk_hardware_regal_and_conflict_resolution():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         ver = f.read().strip()
-    assert ver in ("1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION ожидал >= 1.5.16-beta, получено: {ver}"
+    assert ver in ("1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION ожидал >= 1.5.16-beta, получено: {ver}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
         g_code = f.read()
-    assert any(f'versionName "{v}"' in g_code for v in ["1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'versionCode {c}' in g_code for c in [49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72])
+    assert any(f'versionName "{v}"' in g_code for v in ["1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'versionCode {c}' in g_code for c in [49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73])
 
     m_file = os.path.join(PROJECT_DIR, "app/src/main/AndroidManifest.xml")
     with open(m_file, "r", encoding="utf-8") as f:
         m_code = f.read()
-    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'android:versionCode="{c}"' in m_code for c in ["49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72"])
+    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.16-beta", "1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'android:versionCode="{c}"' in m_code for c in ["49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73"])
 
     main_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     with open(main_file, "r", encoding="utf-8") as f:
         main_code = f.read()
-    assert any(v in main_code for v in ["v1.5.16-beta", "v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)"])
+    assert any(v in main_code for v in ["v1.5.16-beta", "v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)"])
     print(" - Версионирование (versionCode>=49, AndroidManifest, build.gradle, VERSION, MainActivity): OK")
 
     print("✅ Тест v1.5.16-beta Onyx SDK интеграция, Regal mode и диалоги конфликтов успешно пройден!\n")
@@ -2868,21 +2868,21 @@ def test_v1517_beta_hardware_buttons_dispatch_key_event():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         ver = f.read().strip()
-    assert ver in ("1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION ожидал >= 1.5.17-beta, получено: {ver}"
+    assert ver in ("1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION ожидал >= 1.5.17-beta, получено: {ver}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
         g_code = f.read()
-    assert any(f'versionName "{v}"' in g_code for v in ["1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'versionCode {c}' in g_code for c in [50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72])
+    assert any(f'versionName "{v}"' in g_code for v in ["1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'versionCode {c}' in g_code for c in [50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73])
 
     m_file = os.path.join(PROJECT_DIR, "app/src/main/AndroidManifest.xml")
     with open(m_file, "r", encoding="utf-8") as f:
         m_code = f.read()
-    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'android:versionCode="{c}"' in m_code for c in ["50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72"])
+    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.17-beta", "1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'android:versionCode="{c}"' in m_code for c in ["50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73"])
 
-    assert any(v in main_code for v in ["v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)"])
+    assert any(v in main_code for v in ["v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)"])
     print(" - Версионирование v1.5.17-beta+ (versionCode>=50, AndroidManifest, build.gradle, VERSION, MainActivity): OK")
 
     print("✅ Тест v1.5.17-beta Работоспособность боковых кнопок и перехват dispatchKeyEvent успешно пройден!\n")
@@ -2950,24 +2950,24 @@ def test_v1518_beta_touch_target_ergonomics_and_darwin7_fix():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         ver = f.read().strip()
-    assert ver in ["1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"], f"VERSION ожидал >= 1.5.18-beta, получено: {ver}"
+    assert ver in ["1.5.18-beta", "1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"], f"VERSION ожидал >= 1.5.18-beta, получено: {ver}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
         g_code = f.read()
-    assert any(v in g_code for v in ['versionName "1.5.18-beta"', 'versionName "1.5.19-beta"', 'versionName "1.5.20-beta"', 'versionName "1.6.0"', 'versionName "1.6.1-beta"', 'versionName "1.6.2-beta"', 'versionName "1.6.3-beta"', 'versionName "1.6.4-beta"', 'versionName "1.6.5-beta"', 'versionName "1.6.6-beta"', 'versionName "1.6.7-beta"', 'versionName "1.7.0-beta"', 'versionName "2.0.0"', 'versionName "2.0.1-beta"', 'versionName "2.0.2-beta"', 'versionName "2.0.3-beta"', 'versionName "2.0.4"', 'versionName "2.0.5"', 'versionName "2.0.6"', 'versionName "2.0.7"', 'versionName "2.0.8"', 'versionName "2.0.9"'])
-    assert any(c in g_code for c in ['versionCode 51', 'versionCode 52', 'versionCode 53', 'versionCode 54', 'versionCode 55', 'versionCode 56', 'versionCode 57', 'versionCode 58', 'versionCode 59', 'versionCode 60', 'versionCode 61', 'versionCode 62', 'versionCode 63', 'versionCode 64', 'versionCode 65', 'versionCode 66', 'versionCode 67', 'versionCode 68', 'versionCode 69', 'versionCode 70', 'versionCode 71', 'versionCode 72'])
+    assert any(v in g_code for v in ['versionName "1.5.18-beta"', 'versionName "1.5.19-beta"', 'versionName "1.5.20-beta"', 'versionName "1.6.0"', 'versionName "1.6.1-beta"', 'versionName "1.6.2-beta"', 'versionName "1.6.3-beta"', 'versionName "1.6.4-beta"', 'versionName "1.6.5-beta"', 'versionName "1.6.6-beta"', 'versionName "1.6.7-beta"', 'versionName "1.7.0-beta"', 'versionName "2.0.0"', 'versionName "2.0.1-beta"', 'versionName "2.0.2-beta"', 'versionName "2.0.3-beta"', 'versionName "2.0.4"', 'versionName "2.0.5"', 'versionName "2.0.6"', 'versionName "2.0.7"', 'versionName "2.0.8"', 'versionName "2.0.9"', 'versionName "2.0.10"'])
+    assert any(c in g_code for c in ['versionCode 51', 'versionCode 52', 'versionCode 53', 'versionCode 54', 'versionCode 55', 'versionCode 56', 'versionCode 57', 'versionCode 58', 'versionCode 59', 'versionCode 60', 'versionCode 61', 'versionCode 62', 'versionCode 63', 'versionCode 64', 'versionCode 65', 'versionCode 66', 'versionCode 67', 'versionCode 68', 'versionCode 69', 'versionCode 70', 'versionCode 71', 'versionCode 72', 'versionCode 73'])
 
     m_file = os.path.join(PROJECT_DIR, "app/src/main/AndroidManifest.xml")
     with open(m_file, "r", encoding="utf-8") as f:
         m_code = f.read()
-    assert any(v in m_code for v in ['android:versionName="1.5.18-beta"', 'android:versionName="1.5.19-beta"', 'android:versionName="1.5.20-beta"', 'android:versionName="1.6.0"', 'android:versionName="1.6.1-beta"', 'android:versionName="1.6.2-beta"', 'android:versionName="1.6.3-beta"', 'android:versionName="1.6.4-beta"', 'android:versionName="1.6.5-beta"', 'android:versionName="1.6.6-beta"', 'android:versionName="1.6.7-beta"', 'android:versionName="1.7.0-beta"', 'android:versionName="2.0.0"', 'android:versionName="2.0.1-beta"', 'android:versionName="2.0.2-beta"', 'android:versionName="2.0.3-beta"', 'android:versionName="2.0.4"', 'android:versionName="2.0.5"', 'android:versionName="2.0.6"', 'android:versionName="2.0.7"', 'android:versionName="2.0.8"', 'android:versionName="2.0.9"'])
-    assert any(c in m_code for c in ['android:versionCode="51"', 'android:versionCode="52"', 'android:versionCode="53"', 'android:versionCode="54"', 'android:versionCode="55"', 'android:versionCode="56"', 'android:versionCode="57"', 'android:versionCode="58"', 'android:versionCode="59"', 'android:versionCode="60"', 'android:versionCode="61"', 'android:versionCode="62"', 'android:versionCode="63"', 'android:versionCode="64"', 'android:versionCode="65"', 'android:versionCode="66"', 'android:versionCode="67"', 'android:versionCode="68"', 'android:versionCode="69"', 'android:versionCode="70"', 'android:versionCode="71"', 'android:versionCode="72"'])
+    assert any(v in m_code for v in ['android:versionName="1.5.18-beta"', 'android:versionName="1.5.19-beta"', 'android:versionName="1.5.20-beta"', 'android:versionName="1.6.0"', 'android:versionName="1.6.1-beta"', 'android:versionName="1.6.2-beta"', 'android:versionName="1.6.3-beta"', 'android:versionName="1.6.4-beta"', 'android:versionName="1.6.5-beta"', 'android:versionName="1.6.6-beta"', 'android:versionName="1.6.7-beta"', 'android:versionName="1.7.0-beta"', 'android:versionName="2.0.0"', 'android:versionName="2.0.1-beta"', 'android:versionName="2.0.2-beta"', 'android:versionName="2.0.3-beta"', 'android:versionName="2.0.4"', 'android:versionName="2.0.5"', 'android:versionName="2.0.6"', 'android:versionName="2.0.7"', 'android:versionName="2.0.8"', 'android:versionName="2.0.9"', 'android:versionName="2.0.10"'])
+    assert any(c in m_code for c in ['android:versionCode="51"', 'android:versionCode="52"', 'android:versionCode="53"', 'android:versionCode="54"', 'android:versionCode="55"', 'android:versionCode="56"', 'android:versionCode="57"', 'android:versionCode="58"', 'android:versionCode="59"', 'android:versionCode="60"', 'android:versionCode="61"', 'android:versionCode="62"', 'android:versionCode="63"', 'android:versionCode="64"', 'android:versionCode="65"', 'android:versionCode="66"', 'android:versionCode="67"', 'android:versionCode="68"', 'android:versionCode="69"', 'android:versionCode="70"', 'android:versionCode="71"', 'android:versionCode="72"', 'android:versionCode="73"'])
 
     main_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     with open(main_file, "r", encoding="utf-8") as f:
         main_code = f.read()
-    assert any(v in main_code for v in ["v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)"])
+    assert any(v in main_code for v in ["v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)"])
     print(" - Версионирование v1.5.18-beta (versionCode=51, AndroidManifest, build.gradle, VERSION, MainActivity): OK")
 
     print("✅ Тест v1.5.18-beta Эргономика тачскринов Darwin 7 и Full-Row клики успешно пройден!\n")
@@ -3017,9 +3017,9 @@ def test_v1519_beta_ota_update_reliability():
         v_json_content = f.read()
     import json
     v_data = json.loads(v_json_content)
-    assert v_data.get("versionName") in ("1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9")
-    assert v_data.get("versionCode") in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72)
-    assert v_data.get("tagName") in ("v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)")
+    assert v_data.get("versionName") in ("1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10")
+    assert v_data.get("versionCode") in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73)
+    assert v_data.get("tagName") in ("v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)")
     assert "yandex-books-lite-" in v_data.get("apkUrl", "")
     print(" - version.json: валидный манифест для CDN raw.githubusercontent.com: OK")
 
@@ -3027,17 +3027,17 @@ def test_v1519_beta_ota_update_reliability():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         ver = f.read().strip()
-    assert ver in ("1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION ожидал >= 1.5.19-beta, получено: {ver}"
+    assert ver in ("1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION ожидал >= 1.5.19-beta, получено: {ver}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
         g_code = f.read()
-    assert any(f'versionName "{v}"' in g_code for v in ["1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'versionCode {c}' in g_code for c in [52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72])
+    assert any(f'versionName "{v}"' in g_code for v in ["1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'versionCode {c}' in g_code for c in [52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73])
 
-    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'android:versionCode="{c}"' in m_code for c in ["52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72"])
-    assert any(v in main_code for v in ["v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)"])
+    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.19-beta", "1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'android:versionCode="{c}"' in m_code for c in ["52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73"])
+    assert any(v in main_code for v in ["v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)"])
     print(" - Версионирование v1.5.19-beta+ (versionCode>=52, AndroidManifest, build.gradle, VERSION, MainActivity): OK")
 
     print("✅ Тест v1.5.19-beta Бесперебойная доставка OTA обновлений успешно пройден!\n")
@@ -3162,9 +3162,9 @@ def test_v1520_beta_page_flip_crash_prevention_and_schema_auto_heal():
         v_json_content = f.read()
     import json
     v_data = json.loads(v_json_content)
-    assert v_data.get("versionName") in ("1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9")
-    assert v_data.get("versionCode") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72)
-    assert v_data.get("tagName") in ("v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)")
+    assert v_data.get("versionName") in ("1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10")
+    assert v_data.get("versionCode") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73)
+    assert v_data.get("tagName") in ("v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)")
     assert "yandex-books-lite-" in v_data.get("apkUrl", "")
     assert v_data.get("apkSize", 0) > 3000000
     print(" - version.json: валидный манифест v1.5.20-beta+: OK")
@@ -3173,24 +3173,24 @@ def test_v1520_beta_page_flip_crash_prevention_and_schema_auto_heal():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         ver = f.read().strip()
-    assert ver in ("1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION ожидал >= 1.5.20-beta, получено: {ver}"
+    assert ver in ("1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION ожидал >= 1.5.20-beta, получено: {ver}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
         g_code = f.read()
-    assert any(f'versionName "{v}"' in g_code for v in ["1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'versionCode {c}' in g_code for c in [53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72])
+    assert any(f'versionName "{v}"' in g_code for v in ["1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'versionCode {c}' in g_code for c in [53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73])
 
     m_file = os.path.join(PROJECT_DIR, "app/src/main/AndroidManifest.xml")
     with open(m_file, "r", encoding="utf-8") as f:
         m_code = f.read()
-    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"])
-    assert any(f'android:versionCode="{c}"' in m_code for c in ["53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72"])
+    assert any(f'android:versionName="{v}"' in m_code for v in ["1.5.20-beta", "1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"])
+    assert any(f'android:versionCode="{c}"' in m_code for c in ["53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73"])
 
     main_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     with open(main_file, "r", encoding="utf-8") as f:
         main_code = f.read()
-    assert any(v in main_code for v in ["v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "getCurrentVersionName(this)"])
+    assert any(v in main_code for v in ["v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "getCurrentVersionName(this)"])
     print(" - Версионирование v1.5.20-beta/v1.6.0 (AndroidManifest, build.gradle, VERSION, MainActivity): OK")
 
     print("✅ Тест v1.5.20-beta Устранение краша при листании страниц и авто-миграция SQLite схемы успешно пройден!\n")
@@ -3203,19 +3203,19 @@ def test_v160_stable_release_and_evolution_summary():
     v_file = os.path.join(PROJECT_DIR, "VERSION")
     with open(v_file, "r", encoding="utf-8") as f:
         ver = f.read().strip()
-    assert ver in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"VERSION ожидал 1.6.0+, получено: {ver}"
+    assert ver in ("1.6.0", "1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"VERSION ожидал 1.6.0+, получено: {ver}"
 
     g_file = os.path.join(PROJECT_DIR, "app/build.gradle")
     with open(g_file, "r", encoding="utf-8") as f:
         g_code = f.read()
     assert f'versionName "{ver}"' in g_code
-    assert any(f'versionCode {c}' in g_code for c in (54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert any(f'versionCode {c}' in g_code for c in (54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
 
     m_file = os.path.join(PROJECT_DIR, "app/src/main/AndroidManifest.xml")
     with open(m_file, "r", encoding="utf-8") as f:
         m_code = f.read()
     assert f'android:versionName="{ver}"' in m_code
-    assert any(f'android:versionCode="{c}"' in m_code for c in (54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert any(f'android:versionCode="{c}"' in m_code for c in (54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
 
     main_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     with open(main_file, "r", encoding="utf-8") as f:
@@ -3244,7 +3244,7 @@ def test_v160_stable_release_and_evolution_summary():
     with open(v_json_file, "r", encoding="utf-8") as f:
         v_data = json.loads(f.read())
     assert v_data.get("versionName") == ver
-    assert v_data.get("versionCode") in (54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72)
+    assert v_data.get("versionCode") in (54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73)
     assert v_data.get("tagName") == f"v{ver}"
     assert v_data.get("apkSize") == apk_size
     assert v_data.get("sha256") == actual_hash
@@ -3304,11 +3304,11 @@ def test_v161_beta_rollback_android14_omnibus_and_ergonomics():
             return fh.read()
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.1-beta+, получено: {ver}"
+    assert ver in ("1.6.1-beta", "1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.1-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
     assert 'android:targetSdkVersion="28"' in m and 'android:minSdkVersion="17"' in m
     assert f'android:versionName="{ver}"' in m
-    assert any(f'android:versionCode="{c}"' in m for c in range(55, 73))
+    assert any(f'android:versionCode="{c}"' in m for c in range(55, 74))
     assert 'com.onyx.yandexbooks.fileprovider' in m and 'LocalFileProvider' in m
     assert "--v3-signing-enabled true" in rd("build_apk.sh")
     lfp = rd(jb + "core/update/LocalFileProvider.java")
@@ -3341,7 +3341,7 @@ def test_v161_beta_rollback_android14_omnibus_and_ergonomics():
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] in (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72)
+    assert vj["versionName"] == ver and vj["versionCode"] in (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73)
     print("✅ Тест v1.6.1-beta+ успешно пройден!\n")
 
 
@@ -3353,11 +3353,11 @@ def test_v162_beta_appearance_footer_markdown_and_rollback():
             return fh.read()
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.2-beta+, получено: {ver}"
+    assert ver in ("1.6.2-beta", "1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.2-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
-    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     g = rd("app/build.gradle")
-    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
 
     st = rd(jb + "core/storage/AppSettings.java")
     for k in ("KEY_PANEL_SIZE_MODE", "KEY_CARD_DENSITY_MODE", "KEY_FOOTER_OFFSET_DP", "DEFAULT_FOOTER_OFFSET_DP = 16"):
@@ -3409,7 +3409,7 @@ def test_v162_beta_appearance_footer_markdown_and_rollback():
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] in (56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72) and vj["sha256"] == h
+    assert vj["versionName"] == ver and vj["versionCode"] in (56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73) and vj["sha256"] == h
     if "-beta" in ver:
         assert "не рекомендуем пока обновляться" in vj["changelog"]
     else:
@@ -3427,11 +3427,11 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
 
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.3-beta+, получено: {ver}"
+    assert ver in ("1.6.3-beta", "1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.3-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
-    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     g = rd("app/build.gradle")
-    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     mn = rd(jb + "ui/MainActivity.java")
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in mn or "getCurrentVersionName(this)" in mn
 
@@ -3491,7 +3491,7 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
     assert vj["versionName"] == ver
-    assert vj["versionCode"] in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72)
+    assert vj["versionCode"] in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73)
     assert vj["tagName"] == f"v{ver}"
     assert vj["apkSize"] == apk_size
     assert vj["sha256"] == h
@@ -3509,11 +3509,11 @@ def test_v164_beta_clean_notifications_and_legacy_ota_compat():
 
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.4-beta+, получено: {ver}"
+    assert ver in ("1.6.4-beta", "1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.4-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
-    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     g = rd("app/build.gradle")
-    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in rd(jb + "ui/MainActivity.java") or "getCurrentVersionName(this)" in rd(jb + "ui/MainActivity.java")
 
     # 1. EinkNotice форматирует все сообщения через formatNotificationMessage
@@ -3553,7 +3553,7 @@ def test_v164_beta_clean_notifications_and_legacy_ota_compat():
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] in (58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72) and vj["tagName"] == f"v{ver}"
+    assert vj["versionName"] == ver and vj["versionCode"] in (58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73) and vj["tagName"] == f"v{ver}"
     assert vj["apkSize"] == apk_size and vj["sha256"] == h
     assert "⚠️" not in vj["changelog"] and "###" not in vj["changelog"] and "> " not in vj["changelog"]
     print("✅ Тест v1.6.4-beta+ успешно пройден!\n")
@@ -3569,12 +3569,12 @@ def test_v165_beta_download_manager_visibility_and_permission():
 
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.5-beta+, получено: {ver}"
+    assert ver in ("1.6.5-beta", "1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.5-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
-    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     assert 'android.permission.DOWNLOAD_WITHOUT_NOTIFICATION' in m, "Манифест должен объявлять DOWNLOAD_WITHOUT_NOTIFICATION для Android < 10!"
     g = rd("app/build.gradle")
-    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in rd(jb + "ui/MainActivity.java") or "getCurrentVersionName(this)" in rd(jb + "ui/MainActivity.java")
 
     upd = rd(jb + "core/update/AppUpdateManager.java")
@@ -3597,7 +3597,7 @@ def test_v165_beta_download_manager_visibility_and_permission():
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] in (59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72) and vj["tagName"] == f"v{ver}"
+    assert vj["versionName"] == ver and vj["versionCode"] in (59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73) and vj["tagName"] == f"v{ver}"
     assert vj["apkSize"] == apk_size and vj["sha256"] == h
     assert f"v{ver}" in rd("RELEASE_NOTES.md") and f"v{ver}" in rd("CHANGELOG.md")
     print("✅ Тест v1.6.5-beta+ успешно пройден!\n")
@@ -3612,11 +3612,11 @@ def test_v166_beta_multidevice_abi_and_android9_downloads_fix():
             return fh.read()
 
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.6-beta+, получено: {ver}"
+    assert ver in ("1.6.6-beta", "1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.6-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
-    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     g = rd("app/build.gradle")
-    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     for abi in ("armeabi-v7a", "arm64-v8a", "x86", "x86_64"):
         assert abi in g, f"abiFilters должен включать {abi} для 64-битных устройств/эмуляторов!"
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java") or "getCurrentVersionName(this)" in rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
@@ -3645,7 +3645,7 @@ def test_v166_beta_multidevice_abi_and_android9_downloads_fix():
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] in (60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72) and vj["tagName"] == f"v{ver}"
+    assert vj["versionName"] == ver and vj["versionCode"] in (60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73) and vj["tagName"] == f"v{ver}"
     assert vj["apkSize"] == apk_size and vj["sha256"] == h
     assert f"v{ver}" in rd("RELEASE_NOTES.md") and f"v{ver}" in rd("CHANGELOG.md")
     print("✅ Тест v1.6.6-beta+ успешно пройден!\n")
@@ -3661,11 +3661,11 @@ def test_v167_beta_dither_footnotes_edge_brightness_and_optional_audio():
 
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 1.6.7-beta+, получено: {ver}"
+    assert ver in ("1.6.7-beta", "1.7.0-beta", "2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 1.6.7-beta+, получено: {ver}"
     m = rd("app/src/main/AndroidManifest.xml")
-    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     g = rd("app/build.gradle")
-    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72))
+    assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73))
     mn = rd(jb + "ui/MainActivity.java")
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in mn or "getCurrentVersionName(this)" in mn
 
@@ -3743,7 +3743,7 @@ def test_v167_beta_dither_footnotes_edge_brightness_and_optional_audio():
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(vj_raw)
-    assert vj["versionName"] == ver and vj["versionCode"] in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72) and vj["tagName"] == f"v{ver}"
+    assert vj["versionName"] == ver and vj["versionCode"] in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73) and vj["tagName"] == f"v{ver}"
     assert vj["apkSize"] == apk_size and vj["sha256"] == h
     print("✅ Тест v1.6.7-beta+ успешно пройден!\n")
 
@@ -3758,8 +3758,8 @@ def test_v170_beta_hybrid_formatting_links_and_stable_footer():
 
     jb = "app/src/main/java/com/onyx/yandexbooks/"
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.x, получено: {ver}"
-    expected_vc = "63" if ver == "2.0.0" else ("64" if ver == "2.0.1-beta" else ("65" if ver == "2.0.2-beta" else ("66" if ver == "2.0.3-beta" else ("67" if ver == "2.0.4" else ("68" if ver == "2.0.5" else ("69" if ver == "2.0.6" else ("70" if ver == "2.0.7" else ("71" if ver == "2.0.8" else "72"))))))))
+    assert ver in ("2.0.0", "2.0.1-beta", "2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.x, получено: {ver}"
+    expected_vc = "63" if ver == "2.0.0" else ("64" if ver == "2.0.1-beta" else ("65" if ver == "2.0.2-beta" else ("66" if ver == "2.0.3-beta" else ("67" if ver == "2.0.4" else ("68" if ver == "2.0.5" else ("69" if ver == "2.0.6" else ("70" if ver == "2.0.7" else ("71" if ver == "2.0.8" else ("72" if ver == "2.0.9" else "73")))))))))
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{expected_vc}"' in m
     g = rd("app/build.gradle")
@@ -3818,7 +3818,7 @@ def test_v170_beta_hybrid_formatting_links_and_stable_footer():
         assert "1.6.0" in doc_txt, doc_name
         assert "читалк" not in doc_txt.lower(), doc_name
 
-    if ver not in ("2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"):
+    if ver not in ("2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"):
         assert "стабильн" not in rn.lower()
     assert "эмулятор" in rn.lower()
 
@@ -3833,7 +3833,7 @@ def test_v170_beta_hybrid_formatting_links_and_stable_footer():
     vj = json.loads(vj_raw)
     assert vj["versionName"] == ver and vj["versionCode"] == int(expected_vc) and vj["tagName"] == f"v{ver}"
     assert "[BETA]" not in vj["title"]
-    if ver not in ("2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"):
+    if ver not in ("2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"):
         assert "стабильн" not in vj["changelog"].lower()
     assert vj["apkSize"] == apk_size and vj["sha256"] == h
     print("✅ Тест v2.0.0 успешно пройден!\n")
@@ -3926,7 +3926,7 @@ def test_v201_beta_bugfixes_comprehensive():
     assert "role = 'E'" in ef
     assert 'tagName.equals("p")' not in ef or "no-indent" not in ef
     assert "parsedCssSheetCache" in ef and "parsedCssSheetCache" in ep
-    assert any(f in cm for f in ("format_v205.flag", "format_v204.flag", "format_v203.flag")) or "format_v201.flag" in cm
+    assert any(f in cm for f in ("format_v210.flag", "format_v205.flag", "format_v204.flag", "format_v203.flag")) or "format_v201.flag" in cm
 
     # 2 & 3. Text alignment, StyleMeasurer, hard wrap, debounced repagination
     st = rd(jb + "core/storage/AppSettings.java")
@@ -4015,8 +4015,8 @@ def test_v202_beta_catalog_popups_perf():
     rd = lambda p: open(os.path.join(PROJECT_DIR, p), "r", encoding="utf-8").read()
 
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.2-beta+, получено: {ver}"
-    exp_vc = 65 if ver == "2.0.2-beta" else (66 if ver == "2.0.3-beta" else (67 if ver == "2.0.4" else (68 if ver == "2.0.5" else (69 if ver == "2.0.6" else (70 if ver == "2.0.7" else (71 if ver == "2.0.8" else 72))))))
+    assert ver in ("2.0.2-beta", "2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.2-beta+, получено: {ver}"
+    exp_vc = 65 if ver == "2.0.2-beta" else (66 if ver == "2.0.3-beta" else (67 if ver == "2.0.4" else (68 if ver == "2.0.5" else (69 if ver == "2.0.6" else (70 if ver == "2.0.7" else (71 if ver == "2.0.8" else (72 if ver == "2.0.9" else 73)))))))
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
@@ -4092,8 +4092,8 @@ def test_v203_beta_all_7_feedback_fixes():
 
     # 1. Версионирование и релизные ограничения v2.0.3-beta+ (versionCode >= 66)
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.3-beta+, получено: {ver}"
-    exp_vc = 66 if ver == "2.0.3-beta" else (67 if ver == "2.0.4" else (68 if ver == "2.0.5" else (69 if ver == "2.0.6" else (70 if ver == "2.0.7" else (71 if ver == "2.0.8" else 72)))))
+    assert ver in ("2.0.3-beta", "2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.3-beta+, получено: {ver}"
+    exp_vc = 66 if ver == "2.0.3-beta" else (67 if ver == "2.0.4" else (68 if ver == "2.0.5" else (69 if ver == "2.0.6" else (70 if ver == "2.0.7" else (71 if ver == "2.0.8" else (72 if ver == "2.0.9" else 73))))))
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
@@ -4118,7 +4118,7 @@ def test_v203_beta_all_7_feedback_fixes():
     cm = rd(jb + "core/storage/CacheManager.java")
     assert "class DescendantRule" in ef and "applyDescendantRules" in ef
     assert "descendantRules" in ef and "parsedCssSheetCache" in ef
-    assert any(f in cm for f in ("format_v205.flag", "format_v204.flag", "format_v203.flag"))
+    assert any(f in cm for f in ("format_v210.flag", "format_v205.flag", "format_v204.flag", "format_v203.flag"))
 
     # 3. Баг 2 + 6 + 7: Защита от ложного 100%, скорость EPUB/пагинации, char_count, оглавление и 60 sp
     rx = rd("app/src/main/res/layout/activity_reader.xml")
@@ -4255,8 +4255,8 @@ def test_v204_stable_toc_vignettes_speed_sync():
 
     # 1. Версионирование и стабильные артефакты v2.0.4+ (versionCode >= 67)
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.4+, получено: {ver}"
-    exp_vc = 67 if ver == "2.0.4" else (68 if ver == "2.0.5" else (69 if ver == "2.0.6" else (70 if ver == "2.0.7" else (71 if ver == "2.0.8" else 72))))
+    assert ver in ("2.0.4", "2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.4+, получено: {ver}"
+    exp_vc = 67 if ver == "2.0.4" else (68 if ver == "2.0.5" else (69 if ver == "2.0.6" else (70 if ver == "2.0.7" else (71 if ver == "2.0.8" else (72 if ver == "2.0.9" else 73)))))
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
@@ -4285,7 +4285,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     assert "PRIMARY KEY (book_uuid, chapter_index)" in db
     assert "DROP TABLE IF EXISTS chapters" in db and "oldVersion < 10" in db
     assert "sqlite_master" in db and "ensureSchemaMigration" in db
-    assert ("format_v205.flag" in cm or "format_v204.flag" in cm) and "getChapterIndex() != i" in cm
+    assert ("format_v210.flag" in cm or "format_v205.flag" in cm or "format_v204.flag" in cm) and "getChapterIndex() != i" in cm
 
     # Симуляция SQLite v9 -> v10
     conn = sqlite3.connect(":memory:")
@@ -4525,14 +4525,14 @@ def test_v205_sync_parity_epigraph_normal_and_clean_notice():
     rd = lambda p: open(os.path.join(PROJECT_DIR, p), "r", encoding="utf-8").read()
 
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.5+, получено: {ver}"
+    assert ver in ("2.0.5", "2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.5+, получено: {ver}"
     apk = os.path.join(PROJECT_DIR, f"yandex-books-lite-v{ver}.apk")
     assert os.path.exists(apk) and not os.path.exists(os.path.join(PROJECT_DIR, "yandex-books-lite-v2.0.4.apk"))
     with open(apk, "rb") as fh:
         h = hashlib.sha256(fh.read()).hexdigest()
     assert f"{h}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] == {"2.0.5": 68, "2.0.6": 69, "2.0.7": 70, "2.0.8": 71, "2.0.9": 72}[ver] and vj["sha256"] == h
+    assert vj["versionName"] == ver and vj["versionCode"] == {"2.0.5": 68, "2.0.6": 69, "2.0.7": 70, "2.0.8": 71, "2.0.9": 72, "2.0.10": 73}[ver] and vj["sha256"] == h
 
     # 1. Паритет синхронизации с v1.6.0 после перехода на новую платформу (v1.7/v2.0)
     api = rd(jb + "core/api/YandexBooksApiClient.java")
@@ -4555,7 +4555,7 @@ def test_v205_sync_parity_epigraph_normal_and_clean_notice():
     cm = rd(jb + "core/storage/CacheManager.java")
     assert "style.italic = true;" in ef and "Boolean.FALSE.equals(css.italic)" in ef
     assert "if (header.blockItalic || isEpigraph)" not in tp and "if (header.blockItalic) baseBlockStyle |= STYLE_ITALIC;" in tp
-    assert "format_v205.flag" in cm
+    assert ("format_v210.flag" in cm or "format_v205.flag" in cm)
 
     # Живой JVM-пробник для проверки font-style: normal внутри <div class="epigraph"> и stripFormattingTokens при вычислении локального смещения
     kxml_jar = "/opt/android-sdk/cmdline-tools/latest/lib/external/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar"
@@ -4674,8 +4674,8 @@ def test_v206_sync_cfi_percent_stability():
 
     # 1. Версионирование и целостность дистрибутива v2.0.6+ (versionCode 69+)
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.6", "2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.6+, получено: {ver}"
-    exp_vc = {"2.0.6": 69, "2.0.7": 70, "2.0.8": 71, "2.0.9": 72}[ver]
+    assert ver in ("2.0.6", "2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.6+, получено: {ver}"
+    exp_vc = {"2.0.6": 69, "2.0.7": 70, "2.0.8": 71, "2.0.9": 72, "2.0.10": 73}[ver]
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
@@ -4974,8 +4974,8 @@ def test_v207_real_device_bugfixes():
 
     # 1. Версионирование и дистрибутив v2.0.7+ (versionCode 70+)
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.7", "2.0.8", "2.0.9"), f"Ожидался 2.0.7+, получено: {ver}"
-    exp_vc = {"2.0.7": 70, "2.0.8": 71, "2.0.9": 72}[ver]
+    assert ver in ("2.0.7", "2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.7+, получено: {ver}"
+    exp_vc = {"2.0.7": 70, "2.0.8": 71, "2.0.9": 72, "2.0.10": 73}[ver]
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
@@ -5063,8 +5063,8 @@ def test_v208_reset_start_and_fullscreen_visibility():
 
     # 1. Версионирование v2.0.8+ (versionCode 71+)
     ver = rd("VERSION").strip()
-    assert ver in ("2.0.8", "2.0.9"), f"Ожидался 2.0.8+, получено: {ver}"
-    exp_vc = 71 if ver == "2.0.8" else 72
+    assert ver in ("2.0.8", "2.0.9", "2.0.10"), f"Ожидался 2.0.8+, получено: {ver}"
+    exp_vc = {"2.0.8": 71, "2.0.9": 72, "2.0.10": 73}[ver]
     m = rd("app/src/main/AndroidManifest.xml")
     assert f'android:versionName="{ver}"' in m and f'android:versionCode="{exp_vc}"' in m
     g = rd("app/build.gradle")
@@ -5370,7 +5370,7 @@ def test_v208_about_support_diagnostics_and_cloud_relay():
     readme = rd("README.md")
     assert "pay.cloudtips.ru/p/e9104d63" in readme and "SUPPORT.md" in readme and "читалк" not in readme.lower()
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] in ("2.0.8", "2.0.9") and vj["versionCode"] in (71, 72)
+    assert vj["versionName"] in ("2.0.8", "2.0.9", "2.0.10") and vj["versionCode"] in (71, 72, 73)
     assert vj.get("supportUrl") == "https://pay.cloudtips.ru/p/e9104d63"
     assert "reportUrl" in vj
     assert os.path.exists(os.path.join(PROJECT_DIR, "app/src/main/assets/user_guide.epub"))
@@ -5548,7 +5548,7 @@ def test_v208_prerelease_opt_in_and_multi_res_dialog_bounds():
         assert k in ra, f"В ReaderActivity.java отсутствует multi-res защита диалогов тапов: {k}"
 
     vj = json.loads(rd("version.json"))
-    assert vj.get("versionName") in ("2.0.8", "2.0.9") and vj.get("versionCode") in (71, 72)
+    assert vj.get("versionName") in ("2.0.8", "2.0.9", "2.0.10") and vj.get("versionCode") in (71, 72, 73)
     assert vj.get("reportUrl") == "https://functions.yandexcloud.net/d4edrj1nusj5icj144c6"
     assert vj.get("supportUrl") == "https://pay.cloudtips.ru/p/e9104d63"
 
@@ -5876,22 +5876,23 @@ def test_v209_user_feedback_and_oom_fixes():
     print("\n--- [ТЕСТ 79] v2.0.9 Pre-release: OOM JsonReader (#RPT-D465), 0.75x, E-Ink Flash, user_books+Читаю, Каталог, EPUB footnotes, Фидбек IME ---")
     rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
 
-    # 1. Версионирование и целостность артефактов v2.0.9 (versionCode 72)
+    # 1. Версионирование и целостность артефактов v2.0.9+ (versionCode 72+)
     ver = rd("VERSION").strip()
-    assert ver == "2.0.9", f"Ожидался 2.0.9, получено: {ver}"
+    assert ver in ("2.0.9", "2.0.10"), f"Ожидался 2.0.9+, получено: {ver}"
+    exp_vc = {"2.0.9": 72, "2.0.10": 73}[ver]
     manifest = rd("app/src/main/AndroidManifest.xml")
-    assert 'android:versionName="2.0.9"' in manifest and 'android:versionCode="72"' in manifest
+    assert f'android:versionName="{ver}"' in manifest and f'android:versionCode="{exp_vc}"' in manifest
     assert 'android:largeHeap="true"' in manifest, "AndroidManifest должен включать android:largeHeap=true"
     gradle = rd("app/build.gradle")
-    assert 'versionName "2.0.9"' in gradle and 'versionCode 72' in gradle
-    apk_path = os.path.join(PROJECT_DIR, "yandex-books-lite-v2.0.9.apk")
+    assert f'versionName "{ver}"' in gradle and f'versionCode {exp_vc}' in gradle
+    apk_path = os.path.join(PROJECT_DIR, f"yandex-books-lite-v{ver}.apk")
     assert os.path.exists(apk_path) and os.path.getsize(apk_path) > 5_000_000
     apk_sha = hashlib.sha256(open(apk_path, "rb").read()).hexdigest()
     apk_size = os.path.getsize(apk_path)
-    assert f"{apk_sha}  yandex-books-lite-v2.0.9.apk" in rd("SHA256SUMS")
+    assert f"{apk_sha}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     assert apk_sha in rd("CHECKSUMS.md") and apk_sha in rd("RELEASE_NOTES.md")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == "2.0.9" and vj["versionCode"] == 72 and vj["tagName"] == "v2.0.9"
+    assert vj["versionName"] == ver and vj["versionCode"] == exp_vc and vj["tagName"] == f"v{ver}"
     assert vj["prerelease"] is True and vj["sha256"] == apk_sha and vj["apkSize"] == apk_size
 
     # 2. Фикс #1 (#RPT-D465 OOM): потоковый JsonReader, per_page=25, page<200, catch(Throwable)
@@ -5961,6 +5962,67 @@ def test_v209_user_feedback_and_oom_fixes():
     assert "EditorInfo.IME_ACTION_DONE" in about_src
 
     print("✅ Тест 79 (все 9 исправлений v2.0.9 Pre-release) успешно пройден!")
+
+
+def test_v210_user_books_hang_and_footnote_text_fixes():
+    import hashlib, json
+    print("\n--- [ТЕСТ 80] v2.0.10 Pre-release: исправление зависания «Файлы»/«Читаю» (#RPT-BC68), FB2/FB2.ZIP и удаление текстов сносок в конце глав ---")
+    rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
+
+    # 1. Версионирование и целостность артефактов v2.0.10 (versionCode 73)
+    ver = rd("VERSION").strip()
+    assert ver == "2.0.10", f"Ожидался 2.0.10, получено: {ver}"
+    manifest = rd("app/src/main/AndroidManifest.xml")
+    assert 'android:versionName="2.0.10"' in manifest and 'android:versionCode="73"' in manifest
+    gradle = rd("app/build.gradle")
+    assert 'versionName "2.0.10"' in gradle and 'versionCode 73' in gradle
+    apk_path = os.path.join(PROJECT_DIR, "yandex-books-lite-v2.0.10.apk")
+    assert os.path.exists(apk_path) and os.path.getsize(apk_path) > 5_000_000
+    assert not os.path.exists(os.path.join(PROJECT_DIR, "yandex-books-lite-v2.0.9.apk"))
+    apk_sha = hashlib.sha256(open(apk_path, "rb").read()).hexdigest()
+    apk_size = os.path.getsize(apk_path)
+    assert f"{apk_sha}  yandex-books-lite-v2.0.10.apk" in rd("SHA256SUMS")
+    assert apk_sha in rd("CHECKSUMS.md") and apk_sha in rd("RELEASE_NOTES.md")
+    vj = json.loads(rd("version.json"))
+    assert vj["versionName"] == "2.0.10" and vj["versionCode"] == 73 and vj["tagName"] == "v2.0.10"
+    assert vj["prerelease"] is True and vj["sha256"] == apk_sha and vj["apkSize"] == apk_size
+    assert os.path.exists(os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.10.epub"))
+    assert os.path.exists(os.path.join(PROJECT_DIR, "docs/guides/YandexBooksLite_UserGuide_v2.0.10.pdf"))
+
+    # 2. Баг #1 (#RPT-BC68): защита от зависания при открытии личных файлов из «Файлы» и «Читаю»
+    api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
+    cache_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/CacheManager.java")
+    main_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
+    reader_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java")
+    parser_src = rd("app/src/main/java/com/onyx/yandexbooks/core/epub/EpubParser.java")
+
+    assert "public static boolean isYandexOrBookmateHost(" in api_src
+    assert "buildBookDownloadRequestBuilder(" in api_src
+    assert "/uploads/" in api_src and "isUserBook" in api_src
+    assert "EpubParser.isSupportedBookFile(tempFile)" in api_src
+    assert "public static boolean isSupportedBookFile(" in parser_src
+    assert "parseFb2Stream(" in parser_src
+    assert "containsIgnoreCaseFast(" in parser_src
+    assert "resolvedNoteCache" in parser_src
+    assert "format_v210.flag" in cache_src
+    assert "public boolean isBookReadyForInstantOpen(" in cache_src
+    assert "public void cancelBookPrep(" in cache_src
+    assert "isBookReadyForInstantOpen(book.getUuid())" in main_src
+    assert "cacheManager.cancelBookPrep(book.getUuid())" in main_src
+    assert "pendingReparseWatchdog" in reader_src
+    assert "cacheManager.cancelBookPrep(bookUuid)" in reader_src
+
+    # 3. Баг #2: полное удаление текстов сносок в конце глав EPUB (включая <p id>, <a id href>, <h3>+<p>, <a>+<p> и заголовок «Примечания»)
+    fmt_src = rd("app/src/main/java/com/onyx/yandexbooks/core/epub/EpubFormatting.java")
+    assert "collectSameChapterFootnoteTargetIds(" in fmt_src
+    assert "startsWithFootnoteAnchorId(" in fmt_src
+    assert "isSameChapterFootnoteBlock(" in fmt_src
+    assert "isBareFootnoteHeaderBlock(" in fmt_src
+    assert "trimTrailingFootnoteSectionArtifacts(" in fmt_src
+    assert "pendingFootnoteBodyParagraph" in fmt_src
+    assert "INLINE_FN_ANCHOR_ATTR_PATTERN" in parser_src
+
+    print("✅ Тест 80 (исправление зависания личных файлов и удаление текстов сносок v2.0.10 Pre-release) успешно пройден!")
 
 
 if __name__ == "__main__":
@@ -6047,6 +6109,7 @@ if __name__ == "__main__":
     test_v208_epub_user_guide_and_local_reader_isolation()
     test_v208_iter1_qa_fixes()
     test_v209_user_feedback_and_oom_fixes()
+    test_v210_user_books_hang_and_footnote_text_fixes()
     print("==================================================")
-    print("🎉 ВСЕ 79 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 80 ТЕСТОВ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

@@ -632,6 +632,153 @@ public class DeviceRuntimeHarness {
         System.out.println("[harness] v2.0.9 OOM stream parser, audiobook filter, 0.75x spacing & EPUB footnotes dedup: OK");
     }
 
+    private static void testV210RuntimeFixes() throws Exception {
+        // 1. Баг #2 (v2.0.10): все форматы текстов сносок в конце главы должны исчезать,
+        // а основной текст книги (даже при обратной ссылке ↑ на id абзаца) и всплывающие сноски — работать.
+        String chHtml1 = "<html><body>"
+                + "<p id=\"ref1\">Первый абзац книги с примечанием<a href=\"#fn1\">1</a>.</p>"
+                + "<p>Второй абзац книги со сноской<a id=\"ref2\" href=\"#fn2\">2</a>.</p>"
+                + "<p>Третий абзац с заголовком сноски<a href=\"#fn3\">3</a> и якорем<a href=\"#fn4\">4</a>.</p>"
+                + "<p>Четвёртый абзац со сноской в диве<a href=\"#fn5\">5</a>.</p>"
+                + "<hr/><h3>Примечания</h3>"
+                + "<p id=\"fn1\"><a href=\"#ref1\">1</a> Текст первой сноски в p#fn1.</p>"
+                + "<p><a id=\"fn2\" href=\"#ref2\">2</a> Текст второй сноски через a#fn2 с backlink.</p>"
+                + "<h4 id=\"fn3\">3</h4><p>Текст третьей сноски после h4#fn3.</p>"
+                + "<a id=\"fn4\"></a><p>Текст четвёртой сноски после голого якоря a#fn4.</p>"
+                + "<div class=\"footnote\" id=\"fn5\"><p>Текст пятой сноски в div.footnote.</p></div>"
+                + "<aside epub:type=\"footnote\"><p>Текст шестой сноски в aside.</p></aside>"
+                + "</body></html>";
+        String plain1 = EpubFormatting.stripFormattingTokens(
+                EpubFormatting.extractRichHtmlText(chHtml1, "OEBPS/ch1.xhtml", null));
+        check(plain1.contains("Первый абзац книги с примечанием")
+                && plain1.contains("Второй абзац книги со сноской")
+                && plain1.contains("Третий абзац с заголовком сноски")
+                && plain1.contains("Четвёртый абзац со сноской в диве"),
+                "Main book paragraphs must NEVER be hidden by footnote backlinks: " + plain1);
+        check(plain1.contains("[1]") && plain1.contains("[2]") && plain1.contains("[3]")
+                && plain1.contains("[4]") && plain1.contains("[5]"),
+                "Inline clickable footnote markers [1]..[5] must stay in chapter text: " + plain1);
+        check(!plain1.contains("Текст первой сноски")
+                && !plain1.contains("Текст второй сноски")
+                && !plain1.contains("Текст третьей сноски")
+                && !plain1.contains("Текст четвёртой сноски")
+                && !plain1.contains("Текст пятой сноски")
+                && !plain1.contains("Текст шестой сноски")
+                && !plain1.contains("Примечания"),
+                "ALL chapter-end footnote texts and dangling Примечания header must be stripped: " + plain1);
+
+        // 2. Полный цикл EPUB через EpubParser.parseEpubFull: всплывающая сноска извлекается, а в конце главы её текста нет
+        java.io.File workTmpDir = new java.io.File("/data/local/tmp");
+        if (!workTmpDir.exists() || !workTmpDir.canWrite()) {
+            workTmpDir = new java.io.File(System.getProperty("java.io.tmpdir", "/data/local/tmp"));
+        }
+        java.io.File tmpEpub = new java.io.File(workTmpDir, "v210_fn_test.epub");
+        try {
+            java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(tmpEpub));
+            zos.putNextEntry(new java.util.zip.ZipEntry("META-INF/container.xml"));
+            zos.write(("<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                    + "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>").getBytes("UTF-8"));
+            zos.closeEntry();
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/content.opf"));
+            zos.write(("<?xml version=\"1.0\" encoding=\"utf-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\">"
+                    + "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Footnote E2E</dc:title></metadata>"
+                    + "<manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+                    + "<spine><itemref idref=\"c1\"/></spine></package>").getBytes("UTF-8"));
+            zos.closeEntry();
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/ch1.xhtml"));
+            zos.write(chHtml1.getBytes("UTF-8"));
+            zos.closeEntry();
+            zos.close();
+
+            EpubParser.ParseResult parsed = EpubParser.parseEpubFull(tmpEpub);
+            check(parsed.chapters != null && parsed.chapters.size() == 1,
+                    "Expected 1 parsed chapter, got " + (parsed.chapters != null ? parsed.chapters.size() : -1));
+            String chPlain = EpubFormatting.stripFormattingTokens(parsed.chapters.get(0).textContent);
+            check(!chPlain.contains("Текст первой сноски") && !chPlain.contains("Текст второй сноски"),
+                    "Parsed EPUB chapter text must not contain trailing footnote bodies: " + chPlain);
+            String pop1 = parsed.footnotes.get("ch:0|[1]");
+            String pop2 = parsed.footnotes.get("ch:0|[2]");
+            check(pop1 != null && pop1.contains("Текст первой сноски"),
+                    "Popup footnote [1] must still be extracted for tap dialog: " + pop1);
+            check(pop2 != null && pop2.contains("Текст второй сноски"),
+                    "Popup footnote [2] must still be extracted for tap dialog: " + pop2);
+        } finally {
+            tmpEpub.delete();
+        }
+
+        // 3. Баг #1 (v2.0.10): валидация файла книги + разбор личных файлов FB2 и FB2.ZIP (в т.ч. с <body name="notes">)
+        String sampleFb2 = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                + "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" xmlns:l=\"http://www.w3.org/1999/xlink\">"
+                + "<description><title-info><book-title>Личный FB2</book-title></title-info></description>"
+                + "<body><section><title><p>Глава 1</p></title>"
+                + "<p>Текст личной книги с примечанием<a type=\"note\" l:href=\"#n1\">1</a>.</p></section></body>"
+                + "<body name=\"notes\"><section id=\"n1\"><title><p>1</p></title><p>Сноска из FB2</p></section></body>"
+                + "</FictionBook>";
+        java.io.File tmpFb2 = new java.io.File(workTmpDir, "v210_user.fb2");
+        java.io.File tmpFb2Zip = new java.io.File(workTmpDir, "v210_user.fb2.zip");
+        java.io.File tmpHtmlGarbage = new java.io.File(workTmpDir, "v210_garbage.html");
+        try {
+            java.io.FileOutputStream fos1 = new java.io.FileOutputStream(tmpFb2);
+            fos1.write(sampleFb2.getBytes("UTF-8"));
+            fos1.close();
+
+            java.util.zip.ZipOutputStream zos2 = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(tmpFb2Zip));
+            zos2.putNextEntry(new java.util.zip.ZipEntry("book.fb2"));
+            zos2.write(sampleFb2.getBytes("UTF-8"));
+            zos2.closeEntry();
+            zos2.close();
+
+            java.io.FileOutputStream fos3 = new java.io.FileOutputStream(tmpHtmlGarbage);
+            fos3.write("<html><body>403 Forbidden</body></html>".getBytes("UTF-8"));
+            fos3.close();
+
+            check(EpubParser.isSupportedBookFile(tmpFb2), "Raw .fb2 must be accepted by isSupportedBookFile");
+            check(EpubParser.isSupportedBookFile(tmpFb2Zip), ".fb2.zip must be accepted by isSupportedBookFile");
+            check(!EpubParser.isSupportedBookFile(tmpHtmlGarbage), "HTML 403 error page must be REJECTED by isSupportedBookFile");
+
+            EpubParser.ParseResult fb2Parsed = EpubParser.parseEpubFull(tmpFb2);
+            check(fb2Parsed.chapters != null && fb2Parsed.chapters.size() == 1,
+                    "Raw .fb2 must parse into 1 chapter");
+            String fb2Plain = EpubFormatting.stripFormattingTokens(fb2Parsed.chapters.get(0).textContent);
+            check(fb2Plain.contains("Текст личной книги с примечанием") && fb2Plain.contains("[1]")
+                    && !fb2Plain.contains("Сноска из FB2"),
+                    "Raw .fb2 chapter text mismatch: " + fb2Plain);
+            check(fb2Parsed.footnotes.get("ch:0|[1]") != null && fb2Parsed.footnotes.get("ch:0|[1]").contains("Сноска из FB2"),
+                    "Raw .fb2 popup footnote missing: " + fb2Parsed.footnotes);
+
+            EpubParser.ParseResult fb2ZipParsed = EpubParser.parseEpubFull(tmpFb2Zip);
+            check(fb2ZipParsed.chapters != null && fb2ZipParsed.chapters.size() == 1,
+                    ".fb2.zip must parse into 1 chapter");
+            check(fb2ZipParsed.footnotes.get("ch:0|[1]") != null && fb2ZipParsed.footnotes.get("ch:0|[1]").contains("Сноска из FB2"),
+                    ".fb2.zip popup footnote missing");
+        } finally {
+            tmpFb2.delete();
+            tmpFb2Zip.delete();
+            tmpHtmlGarbage.delete();
+        }
+
+        // 4. Фильтр хостов для OAuth-заголовков и скорость findAnchorOffset на 400 КБ HTML с отсутствующим якорем
+        check(YandexBooksApiClient.isYandexOrBookmateHost("https://api.bookmate.yandex.net/api/v5/books/abc/content"),
+                "api.bookmate.yandex.net must be trusted Yandex host");
+        check(!YandexBooksApiClient.isYandexOrBookmateHost("https://storage.yandexcloud.net/bucket/presigned.epub?X-Amz-Signature=123"),
+                "Pre-signed S3 storage URL must NOT receive OAuth headers");
+        check(!YandexBooksApiClient.isYandexOrBookmateHost("https://cdn.example.com/file.epub"),
+                "External CDN must NOT receive OAuth headers");
+
+        StringBuilder bigHtml = new StringBuilder(420000);
+        bigHtml.append("<html><body>");
+        for (int i = 0; i < 6000; i++) {
+            bigHtml.append("<p class=\"para\" data-idx=\"").append(i).append("\">Большой абзац текста книги для проверки скорости поиска якоря.</p>");
+        }
+        bigHtml.append("</body></html>");
+        long t0 = System.currentTimeMillis();
+        int missing = EpubParser.findAnchorOffset(bigHtml.toString(), "nonexistent_anchor_999");
+        long dt = System.currentTimeMillis() - t0;
+        check(missing == -1 && dt < 200, "findAnchorOffset on 400KB HTML must return -1 fast (<200ms), got pos=" + missing + " dt=" + dt + "ms");
+
+        System.out.println("[harness] v2.0.10 footnote body stripping, FB2/FB2.ZIP parsing, S3 auth guard & fast findAnchorOffset (" + dt + "ms): OK");
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("=== DeviceRuntimeHarness on Real Android Runtime ===");
         if (Looper.getMainLooper() == null) {
@@ -648,6 +795,7 @@ public class DeviceRuntimeHarness {
                     testApiCfiHelpers();
                     testDiagnosticsAndSanitizer();
                     testV209RuntimeFixes();
+                    testV210RuntimeFixes();
                     System.out.println("=== ALL DEVICE RUNTIME HARNESS TESTS PASSED ===");
                 } catch (Throwable t) {
                     failure.set(t);

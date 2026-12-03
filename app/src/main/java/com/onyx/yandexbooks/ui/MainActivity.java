@@ -3186,13 +3186,17 @@ public class MainActivity extends Activity {
             updateEmptyState();
             updateShelfFooter();
 
-            apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), "reading", new YandexBooksApiClient.ApiCallback<Boolean>() {
-                @Override
-                public void onSuccess(Boolean result) {}
+            // Для личных загруженных файлов без libraryCardId не гоняем лишний поиск карточки по всей библиотеке
+            // параллельно со скачиванием файла (он всё равно хранится в /profile/uploads, а не в каталоге)
+            if (!book.isUserBook() || (book.getLibraryCardId() != null && !book.getLibraryCardId().isEmpty())) {
+                apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), "reading", new YandexBooksApiClient.ApiCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {}
 
-                @Override
-                public void onError(String errorMessage) {}
-            });
+                    @Override
+                    public void onError(String errorMessage) {}
+                });
+            }
         } else {
             book.setShelfType(existingShelf);
         }
@@ -3472,7 +3476,7 @@ public class MainActivity extends Activity {
     }
 
     private void openInLiteReader(final Book book) {
-        if (cacheManager.isBookDownloaded(book.getUuid())) {
+        if (cacheManager.isBookReadyForInstantOpen(book.getUuid())) {
             launchReader(book);
             return;
         }
@@ -3482,7 +3486,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 cancelled.set(true);
-                apiClient.cancelBookDownloads(book.getUuid());
+                cacheManager.cancelBookPrep(book.getUuid());
             }
         });
 

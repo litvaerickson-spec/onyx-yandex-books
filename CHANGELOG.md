@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.10] - 2026-12-03
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 73`):** Устранение бесконечного зависания при открытии личных файлов из «Файлы» и «Читаю» (`#RPT-BC68`), поддержка личных книг FB2 / FB2.ZIP и полное удаление текстов сносок (включая висячие заголовки «Примечания» / «Сноски») из конца глав EPUB с сохранением всплывающих сносок.
+
+### Added
+- **Нативный разбор личных файлов FB2 и FB2.ZIP (`EpubParser`)**:
+  - Добавлены проверки `hasZipSignature`, `looksLikeFb2File`, `isSupportedBookFile` и потоковый парсер `parseFb2Stream` (автоопределение UTF-8 / `windows-1251`, разбор глав, оглавления и `<body name="notes">` во всплывающие сноски) для загруженных пользователем файлов `.fb2` и `.fb2.zip`.
+- **Сторожевой таймер и отмена подготовки книги (`CacheManager`, `ReaderActivity`, `MainActivity`)**:
+  - Добавлены `CacheManager.isBookReadyForInstantOpen`, `CacheManager.cancelBookPrep`, дедупликация повторного разбора `reparseAndSaveBook` через `inFlightPrep`, диагностическое логирование этапов загрузки/парсинга в `DiagLogger` и 60-секундный watchdog (`pendingReparseWatchdog`) в `ReaderActivity` с отменой при нажатии «Назад» и `onDestroy`.
+- **Тест `80` и расширение `DeviceRuntimeHarness` (`tools/verify_core_logic.py`, `tools/emulator/DeviceRuntimeHarness.java`)**:
+  - Добавлены проверки полного удаления текстов сносок в конце глав (с защитой от скрытия основного текста по обратным ссылкам `↑`), разбора FB2 / FB2.ZIP, фильтрации заголовков `isYandexOrBookmateHost`, скорости `findAnchorOffset` на больших HTML и обновления кэша `format_v210.flag`.
+
+### Fixed
+- **Устранено бесконечное зависание при открытии личных файлов (`#RPT-BC68`) (`YandexBooksApiClient`, `CacheManager`, `MainActivity`, `ReaderActivity`, `EpubParser`)**:
+  - В `YandexBooksApiClient` добавлен фильтр `isYandexOrBookmateHost` / `buildBookDownloadRequestBuilder`, исключающий отправку `Authorization: OAuth` и `Auth-Token` на сторонние S3/CDN-ссылки.
+  - Для личных файлов (`isUserBook = true`) отключён запуск каталожного `addBookToLibrary` и фоновой синхронизации полки `updateBookShelfState` без `libraryCardId`; добавлены резервные маршруты `/uploads/{uuid}/file`, `/uploads/{uuid}/content`, `/books/{uuid}/file`, `/books/{uuid}/download`, лимит редиректов (`< 3`) и валидация сигнатуры файла перед записью `book.epub`.
+  - Для обычных книг при 401/403/404/422 тяжёлый неотменяемый 16-страничный перебор `findLibraryCardObjectForBookSync` заменён на быстрый тегированный `POST /profile/library_cards`, отменяемый сразу при нажатии «Отмена».
+  - В `EpubParser.findAnchorOffset` добавлена быстрая проверка наличия якоря без regex и ограничение backtracking-регулярки для больших HTML (> 300 КБ), а в `extractFootnotes` — кэш резолва, лимит 800 сносок и таймаут 8 секунд, что устранило подвисание парсера на Android 4.4.4 Dalvik.
+- **Убраны тексты сносок из конца глав EPUB (`EpubFormatting`, `CacheManager`)**:
+  - В `EpubFormatting` добавлен `collectSameChapterFootnoteTargetIds`: перед нормализацией ссылок собираются локальные `#id` сносок, на которые ссылаются маркеры `[1]..[N]` внутри главы и чьё определение расположено ниже ссылки (защита от ложного скрытия абзацев по обратным ссылкам `↑`).
+  - Блоки определений сносок (`p`, `li`, `dd`, `div`, `section`, `aside`, `article`, `blockquote` с собственным `id` или вложенным стартовым якорем `<a id/name>` / `<span id>` / `<sup id>`, а также классы `.footnote`, `.endnote`, `.notes`, `role="doc-footnote"`) полностью скрываются из основного потока главы, а `trimTrailingFootnoteSectionArtifacts` убирает висячий заголовок «Примечания» / «Сноски» и пустые разделители в конце главы.
+  - Флаг формата кэша повышен с `format_v205.flag` до `format_v210.flag` для автоматического однократного переразбора ранее сохранённых книг.
+
 ## [v2.0.9] - 2026-12-03
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 72`):** Устранение вылета `OutOfMemoryError` на устройствах с 48 МБ Heap (`#RPT-D465`), плотный межстрочный интервал от `0.75x`, универсальный цикл очистки экрана E-Ink в светлой и тёмной теме, отображение читаемых личных файлов в «Читаю» и «Файлы», доработка каталога (фильтрация аудиокниг, состояние загрузки, подсветка и автопрокрутка выбранной категории), устранение дублирующихся popup-сносок в конце глав EPUB и исправление работы клавиатуры/кнопки «Назад» в форме обратной связи.

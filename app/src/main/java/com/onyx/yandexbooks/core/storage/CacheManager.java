@@ -188,13 +188,13 @@ public class CacheManager {
 
     public boolean isFormattedCacheCurrent(String bookUuid) {
         if (bookUuid == null) return true;
-        File flag = getBookFile(bookUuid, "format_v205.flag");
+        File flag = getBookFile(bookUuid, "format_v210.flag");
         return flag.exists() && flag.length() > 0;
     }
 
     public void markFormattedCacheCurrent(String bookUuid) {
         if (bookUuid == null) return;
-        writeTextFile(getBookFile(bookUuid, "format_v205.flag"), "v2.0.5");
+        writeTextFile(getBookFile(bookUuid, "format_v210.flag"), "v2.0.10");
     }
 
     public void saveBookEpubFonts(String bookUuid, Map<String, String> fonts) {
@@ -521,7 +521,28 @@ public class CacheManager {
     public boolean isBookDownloaded(String bookUuid) {
         if (bookUuid == null || bookUuid.trim().isEmpty()) return false;
         File epub = getEpubFile(bookUuid);
-        return epub != null && epub.exists() && epub.length() > 500;
+        return epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub);
+    }
+
+    /**
+     * Проверяет, что файл книги скачан и валидные главы уже извлечены в БД (мгновенное открытие без ожидания).
+     */
+    public boolean isBookReadyForInstantOpen(String bookUuid) {
+        if (!isBookDownloaded(bookUuid) || !isFormattedCacheCurrent(bookUuid)) {
+            return false;
+        }
+        List<Chapter> chs = dbHelper.getChapters(bookUuid);
+        return chs != null && !chs.isEmpty() && isChapterCacheValid(bookUuid, chs);
+    }
+
+    /**
+     * Отменяет активную загрузку и снимает ожидание подготовки для bookUuid,
+     * чтобы повторная попытка открыть книгу не залипала в старой очереди inFlightPrep.
+     */
+    public void cancelBookPrep(String bookUuid) {
+        if (bookUuid == null || bookUuid.trim().isEmpty()) return;
+        apiClient.cancelBookDownloads(bookUuid);
+        inFlightPrep.remove(bookUuid);
     }
 
     public boolean isChapterCached(String bookUuid, String chapterId) {
@@ -795,24 +816,30 @@ public class CacheManager {
         final File epubFile = getEpubFile(bookUuid);
         Book bookMeta = dbHelper.getBookByUuid(bookUuid);
         String directFileUrl = bookMeta != null ? bookMeta.getFileUrl() : null;
+        boolean isUserBook = bookMeta != null && (bookMeta.isUserBook() || "user_books".equals(bookMeta.getShelfType()));
 
-        apiClient.downloadBookEpub(bookUuid, directFileUrl, epubFile, new YandexBooksApiClient.ApiCallback<File>() {
+        apiClient.downloadBookEpub(bookUuid, directFileUrl, isUserBook, epubFile, new YandexBooksApiClient.ApiCallback<File>() {
             @Override
             public void onSuccess(final File downloadedFile) {
                 bookPrepExecutor.execute(new Runnable() {
                     @Override
                     public void run() {
                         List<Chapter> parsedChapters = null;
+                        long t0 = System.currentTimeMillis();
                         try {
                             EpubParser.ParseResult parsed = EpubParser.parseEpubFull(downloadedFile, getEpubFontsDir(bookUuid));
                             if (parsed == null || parsed.chapters.isEmpty()) {
+                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Parsed 0 chapters from downloaded book (" + downloadedFile.length() + " B)");
                                 try { downloadedFile.delete(); } catch (Throwable ignored) {}
                                 dbHelper.updateBookDownloaded(bookUuid, false);
                             } else {
                                 parsedChapters = saveParsedBookChapters(bookUuid, parsed);
+                                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Book parsed OK: chapters=" + parsedChapters.size()
+                                        + ", ms=" + (System.currentTimeMillis() - t0));
                             }
                         } catch (Throwable e) {
                             Log.e(TAG, "Error parsing downloaded EPUB", e);
+                            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Error parsing downloaded book", e);
                             try { downloadedFile.delete(); } catch (Throwable ignored) {}
                             dbHelper.updateBookDownloaded(bookUuid, false);
                         }
@@ -936,11 +963,15 @@ public class CacheManager {
             }
         };
 
-        // Если EPUB файл уже на устройстве, но список глав неполный, повреждён или кэш от старой версии:
-        if (epub.exists() && epub.length() > 500
+        // Если EPUB/FB2 файл уже на устройстве, но список глав неполный, повреждён или кэш от старой версии:
+        if (epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)
                 && ((chapters == null || chapters.size() <= 1) || !isFormattedCacheCurrent(bookUuid) || !isChapterCacheValid(bookUuid, chapters))) {
             reparseAndSaveBookInternal(bookUuid, bookTitle, sharedCallback);
             return;
+        }
+        if (epub.exists() && !EpubParser.isSupportedBookFile(epub)) {
+            try { epub.delete(); } catch (Throwable ignored) {}
+            dbHelper.updateBookDownloaded(bookUuid, false);
         }
 
         // Скачиваем книгу
@@ -966,29 +997,57 @@ public class CacheManager {
     }
 
     /**
-     * Принудительно парсит существующий локальный EPUB файл и обновляет список глав в базе данных.
+     * Принудительно парсит существующий локальный EPUB/FB2 файл и обновляет список глав в базе данных.
+     * Дедуплицируется через inFlightPrep, чтобы два экрана не парсили один и тот же файл одновременно.
      */
     public void reparseAndSaveBook(final String bookUuid, final String bookTitle, final BookReadyCallback callback) {
-        reparseAndSaveBookInternal(bookUuid, bookTitle, callback);
+        List<BookReadyCallback> newWaiters = new ArrayList<>();
+        if (callback != null) newWaiters.add(callback);
+        List<BookReadyCallback> existingWaiters = inFlightPrep.putIfAbsent(bookUuid, newWaiters);
+        if (existingWaiters != null) {
+            if (callback != null) {
+                synchronized (existingWaiters) {
+                    existingWaiters.add(callback);
+                }
+            }
+            return;
+        }
+        BookReadyCallback sharedCallback = new BookReadyCallback() {
+            @Override
+            public void onReady(List<Chapter> chs) {
+                notifyInFlightReady(bookUuid, chs);
+            }
+
+            @Override
+            public void onError(String message) {
+                notifyInFlightError(bookUuid, message);
+            }
+        };
+        reparseAndSaveBookInternal(bookUuid, bookTitle, sharedCallback);
     }
 
     private void reparseAndSaveBookInternal(final String bookUuid, final String bookTitle, final BookReadyCallback callback) {
         final File epub = getEpubFile(bookUuid);
-        if (epub != null && epub.exists() && epub.length() > 500) {
+        if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
             bookPrepExecutor.execute(new Runnable() {
                 @Override
                 public void run() {
                     List<Chapter> parsedChapters = null;
+                    long t0 = System.currentTimeMillis();
                     try {
                         EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, getEpubFontsDir(bookUuid));
                         if (parsed == null || parsed.chapters.isEmpty()) {
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse produced 0 chapters (" + epub.length() + " B)");
                             try { epub.delete(); } catch (Throwable ignored) {}
                             dbHelper.updateBookDownloaded(bookUuid, false);
                         } else {
                             parsedChapters = saveParsedBookChapters(bookUuid, parsed);
+                            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Reparse OK: chapters=" + parsedChapters.size()
+                                    + ", ms=" + (System.currentTimeMillis() - t0));
                         }
                     } catch (Throwable e) {
                         Log.e(TAG, "Error reparsing EPUB", e);
+                        com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Error reparsing book", e);
                         try { epub.delete(); } catch (Throwable ignored) {}
                         dbHelper.updateBookDownloaded(bookUuid, false);
                     }

@@ -14,9 +14,11 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.Stack;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -181,7 +183,9 @@ public class EpubFormatting {
     private static final Pattern ATTR_ALIGN_PATTERN = Pattern.compile("(?is)(?:^|\\s)align\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern ATTR_STYLE_PATTERN = Pattern.compile("(?is)(?:^|\\s)style\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern ATTR_HREF_PATTERN = Pattern.compile("(?is)(?:^|\\s)href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
+    private static final Pattern ATTR_NAME_PATTERN = Pattern.compile("(?is)(?:^|\\s)name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern TOC_ANCHOR_STUB_PATTERN = Pattern.compile("(?is)<a\\b([^>]*)>(.*?)</a>");
+    private static final Pattern SAME_CH_FN_LINK_PATTERN = Pattern.compile("(?is)<a\\b([^>]*?href\\s*=\\s*[\"'][^\"']*#[^\"']+[\"'][^>]*)>(.{0,160}?)</a>");
     private static final Pattern HTML_TAG_STRIP_PATTERN = Pattern.compile("<[^>]+>");
 
     public static final class CssSheet {
@@ -633,11 +637,20 @@ public class EpubFormatting {
             // 3. Очищаем синтетические Bookmate-блоки <div class="toc"> от голых ссылок-заглушек (1, 2, 3...)
             work = stripBrokenTocFootnoteStubs(work);
 
+            // 3.05 До нормализации ссылок собираем локальные #id определений сносок в конце этой же главы
+            Set<String> sameChapterFootnoteIds = collectSameChapterFootnoteTargetIds(work, baseDir, normChapterHref);
+
             // 3.1 Короткие ссылки-сноски ([1], [*]) нормализуем к виду [1] для существующих всплывающих сносок
             work = EpubParser.normalizeInlineFootnoteLinks(work);
 
             // 4. Однопроходный разбор тегов с отслеживанием стека блоков, скрытых блоков и инлайн-стилей
-            List<String> outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true);
+            int[] hiddenFootnoteCounter = new int[]{0};
+            List<String> outputBlocks = sameChapterFootnoteIds.isEmpty()
+                    ? tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true)
+                    : tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, sameChapterFootnoteIds, hiddenFootnoteCounter);
+            if (hiddenFootnoteCounter[0] > 0 && !outputBlocks.isEmpty()) {
+                trimTrailingFootnoteSectionArtifacts(outputBlocks);
+            }
             if (outputBlocks.isEmpty()) {
                 // Защита для отдельных глав-приложений (notes.xhtml), состоящих целиком из блока footnotes
                 outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false);
@@ -984,19 +997,216 @@ public class EpubFormatting {
         return out.toString();
     }
 
+    /**
+     * Собирает локальные #id определений сносок в конце текущей главы, на которые ссылаются
+     * короткие маркеры ([1], [*]) выше в тексте этой же главы.
+     * Ссылки назад (к уже пройденному тексту книги, defPos <= refPos) игнорируются, чтобы не скрыть основной текст.
+     */
+    static Set<String> collectSameChapterFootnoteTargetIds(String html, String baseDir, String normChapterHref) {
+        if (html == null || html.isEmpty() || html.indexOf('#') < 0 || (!html.contains("<a") && !html.contains("<A"))) {
+            return Collections.emptySet();
+        }
+        Set<String> targets = null;
+        Matcher m = SAME_CH_FN_LINK_PATTERN.matcher(html);
+        while (m.find()) {
+            String attrs = m.group(1);
+            String inner = m.group(2);
+            String cleanInner = inner != null ? HTML_TAG_STRIP_PATTERN.matcher(inner).replaceAll("").trim() : "";
+            String bare = EpubParser.normalizeFootnoteBareToken(cleanInner);
+            if (bare == null) continue;
+
+            String href = extractAttr(attrs, "href");
+            if (href == null || href.indexOf('#') < 0) continue;
+            int hashIdx = href.indexOf('#');
+            String filePart = href.substring(0, hashIdx).trim();
+            String anchorId = href.substring(hashIdx + 1).trim();
+            if (anchorId.indexOf('%') >= 0) {
+                try { anchorId = URLDecoder.decode(anchorId, "UTF-8"); } catch (Exception ignored) {}
+            }
+            if (anchorId.isEmpty()) continue;
+
+            if (!filePart.isEmpty()) {
+                String resolvedFile = resolveZipPath(baseDir, filePart);
+                if (normChapterHref == null || normChapterHref.isEmpty()
+                        || !resolvedFile.equalsIgnoreCase(normChapterHref)) {
+                    continue;
+                }
+            }
+
+            // Определение сноски в конце главы должно находиться ниже ссылки на неё
+            int defPos = EpubParser.findAnchorOffset(html, anchorId);
+            if (defPos > m.start()) {
+                if (targets == null) targets = new HashSet<>();
+                targets.add(anchorId.toLowerCase(Locale.US));
+            }
+        }
+        return targets != null ? targets : Collections.<String>emptySet();
+    }
+
+    private static boolean startsWithFootnoteAnchorId(String html, int afterOpenGt, Set<String> targetIds) {
+        if (html == null || targetIds == null || targetIds.isEmpty() || afterOpenGt < 0 || afterOpenGt >= html.length()) {
+            return false;
+        }
+        int limit = Math.min(html.length(), afterOpenGt + 220);
+        int pos = afterOpenGt;
+        while (pos < limit) {
+            char c = html.charAt(pos);
+            if (Character.isWhitespace(c)) {
+                pos++;
+                continue;
+            }
+            if (c != '<') {
+                // Встретили видимый текст до якоря — это не стартовый якорь сноски
+                return false;
+            }
+            int gt = findTagEnd(html, pos + 1);
+            if (gt < 0 || gt >= limit) return false;
+            String inner = html.substring(pos + 1, gt).trim();
+            if (inner.startsWith("/")) {
+                return false;
+            }
+            int sp = firstWhitespace(inner);
+            String tName = (sp > 0 ? inner.substring(0, sp) : inner).toLowerCase(Locale.US);
+            if ("a".equals(tName) || "span".equals(tName) || "sup".equals(tName) || "b".equals(tName)
+                    || "strong".equals(tName) || "em".equals(tName) || "i".equals(tName) || "small".equals(tName)) {
+                String tAttrs = sp > 0 ? inner.substring(sp + 1) : "";
+                String idVal = extractAttr(tAttrs, "id");
+                if (idVal != null && targetIds.contains(idVal.trim().toLowerCase(Locale.US))) {
+                    return true;
+                }
+                String nameVal = extractAttr(tAttrs, "name");
+                if (nameVal != null && targetIds.contains(nameVal.trim().toLowerCase(Locale.US))) {
+                    return true;
+                }
+                pos = gt + 1;
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean isSameChapterFootnoteBlock(
+            String html,
+            int tagStart,
+            int tagEndGt,
+            String tagName,
+            String idAttr,
+            Set<String> targetIds) {
+        if (targetIds == null || targetIds.isEmpty()) return false;
+        boolean isCandidateBlock = "p".equals(tagName) || "li".equals(tagName) || "dd".equals(tagName)
+                || "div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)
+                || "article".equals(tagName) || "blockquote".equals(tagName) || isHeadingTag(tagName);
+        if (!isCandidateBlock) return false;
+
+        boolean idMatched = (idAttr != null && !idAttr.trim().isEmpty()
+                && targetIds.contains(idAttr.trim().toLowerCase(Locale.US)));
+        if (!idMatched && ("p".equals(tagName) || "li".equals(tagName) || "dd".equals(tagName)
+                || "div".equals(tagName) || isHeadingTag(tagName))) {
+            idMatched = startsWithFootnoteAnchorId(html, tagEndGt + 1, targetIds);
+        }
+        if (!idMatched) return false;
+
+        // Защита: если контейнер div/section/article случайно оборачивает большую часть главы с h1/h2 — не скрываем
+        if ("div".equals(tagName) || "section".equals(tagName) || "article".equals(tagName)) {
+            int remaining = html.length() - tagStart;
+            if (html.length() > 800 && tagStart < html.length() / 5 && remaining > (html.length() * 3) / 4) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Проверяет, содержит ли скрытый блок сноски только её номер/заголовок (например <h3 id="fn1">1</h3> или <p id="fn1">1</p>),
+     * после которого тело сноски идёт отдельным соседним абзацем <p>Текст сноски</p>.
+     */
+    private static boolean isBareFootnoteHeaderBlock(String html, int afterOpenGt, String tagName) {
+        if (html == null || tagName == null || afterOpenGt < 0 || afterOpenGt >= html.length()) return false;
+        if (!"p".equals(tagName) && !"div".equals(tagName) && !isHeadingTag(tagName)) return false;
+        String closeNeedle = "</" + tagName;
+        int limit = Math.min(html.length(), afterOpenGt + 260);
+        int closePos = -1;
+        int cLen = closeNeedle.length();
+        for (int k = afterOpenGt; k + cLen <= limit; k++) {
+            if (html.regionMatches(true, k, closeNeedle, 0, cLen)) {
+                closePos = k;
+                break;
+            }
+        }
+        if (closePos < afterOpenGt) return false;
+        String inner = HTML_TAG_STRIP_PATTERN.matcher(html.substring(afterOpenGt, closePos)).replaceAll("").trim();
+        if (inner.isEmpty()) return true;
+        if (inner.endsWith(".") || inner.endsWith(")") || inner.endsWith(":")) {
+            inner = inner.substring(0, inner.length() - 1).trim();
+        }
+        return EpubParser.normalizeFootnoteBareToken(inner) != null
+                || "↑".equals(inner) || "^".equals(inner) || "←".equals(inner) || "↩".equals(inner);
+    }
+
+    private static void trimTrailingFootnoteSectionArtifacts(List<String> outputBlocks) {
+        while (!outputBlocks.isEmpty()) {
+            String last = outputBlocks.get(outputBlocks.size() - 1);
+            if (last == null || last.isEmpty() || PAGE_BREAK_TOKEN.equals(last)) {
+                outputBlocks.remove(outputBlocks.size() - 1);
+                continue;
+            }
+            String clean = stripFormattingTokens(last).trim().toLowerCase(Locale.US);
+            while (clean.endsWith(":") || clean.endsWith(".") || clean.endsWith("—") || clean.endsWith("-")) {
+                clean = clean.substring(0, clean.length() - 1).trim();
+            }
+            if ("примечания".equals(clean) || "примечание".equals(clean)
+                    || "сноски".equals(clean) || "сноска".equals(clean)
+                    || "комментарии".equals(clean) || "notes".equals(clean)
+                    || "footnotes".equals(clean) || "endnotes".equals(clean)) {
+                outputBlocks.remove(outputBlocks.size() - 1);
+                continue;
+            }
+            break;
+        }
+    }
+
     private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr) {
+        return isPopupFootnoteContainer(tagName, classAttr, attrsStr, false);
+    }
+
+    private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr, boolean hasSameChapterFootnotes) {
         if (tagName == null) return false;
-        if ("div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)
-                || "ol".equals(tagName) || "ul".equals(tagName)) {
+        boolean isContainerTag = "div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)
+                || "ol".equals(tagName) || "ul".equals(tagName) || "p".equals(tagName)
+                || "li".equals(tagName) || "dd".equals(tagName) || "dl".equals(tagName);
+        if (isContainerTag) {
             if (hasClassToken(classAttr, "footnotes")
                     || hasClassToken(classAttr, "footnote-content")
-                    || hasClassToken(classAttr, "endnotes")) {
+                    || hasClassToken(classAttr, "footnote")
+                    || hasClassToken(classAttr, "endnotes")
+                    || hasClassToken(classAttr, "endnote")
+                    || hasClassToken(classAttr, "rearnote")
+                    || hasClassToken(classAttr, "note-content")
+                    || hasClassToken(classAttr, "footnote-body")
+                    || hasClassToken(classAttr, "footnote-item")
+                    || hasClassToken(classAttr, "footnotes-block")
+                    || hasClassToken(classAttr, "notes-block")
+                    || hasClassToken(classAttr, "fb2-notes")) {
                 return true;
             }
-            if ("aside".equals(tagName) && attrsStr != null && !attrsStr.isEmpty()) {
+            if (hasSameChapterFootnotes
+                    && (hasClassToken(classAttr, "notes") || hasClassToken(classAttr, "note")
+                    || hasClassToken(classAttr, "comments") || hasClassToken(classAttr, "comment"))) {
+                return true;
+            }
+            if (attrsStr != null && !attrsStr.isEmpty()) {
                 String low = attrsStr.toLowerCase(Locale.US);
-                if (low.contains("footnote") || low.contains("endnote") || low.contains("rearnote")) {
+                if ("aside".equals(tagName) && (low.contains("footnote") || low.contains("endnote") || low.contains("rearnote"))) {
                     return true;
+                }
+                if (low.contains("epub:type") || low.contains("role=")) {
+                    if (low.contains("doc-footnote") || low.contains("doc-endnote") || low.contains("doc-rearnote")
+                            || low.contains("\"footnote\"") || low.contains("'footnote'")
+                            || low.contains("\"endnote\"") || low.contains("'endnote'")
+                            || low.contains("\"rearnote\"") || low.contains("'rearnote'")) {
+                        return true;
+                    }
                 }
             }
         }
@@ -1009,6 +1219,18 @@ public class EpubFormatting {
             String normChapterHref,
             CssSheet cssSheet,
             boolean skipPopupFootnoteBlocks) {
+        return tokenizeHtmlToRichLines(html, baseDir, normChapterHref, cssSheet, skipPopupFootnoteBlocks, null,
+                skipPopupFootnoteBlocks ? new int[]{0} : null);
+    }
+
+    private static List<String> tokenizeHtmlToRichLines(
+            String html,
+            String baseDir,
+            String normChapterHref,
+            CssSheet cssSheet,
+            boolean skipPopupFootnoteBlocks,
+            Set<String> sameChapterFootnoteTargetIds,
+            int[] hiddenFootnoteCounter) {
         List<String> lines = new ArrayList<>();
         Stack<Frame> stack = new Stack<>();
 
@@ -1029,6 +1251,7 @@ public class EpubFormatting {
         boolean strike = false;
         boolean mono = false;
         int hiddenDepth = 0;
+        boolean pendingFootnoteBodyParagraph = false;
         String activeLinkTarget = null;
         StringBuilder linkTextBuffer = null;
 
@@ -1041,6 +1264,9 @@ public class EpubFormatting {
             if (lt > i && hiddenDepth <= 0) {
                 String chunk = decodeAndCleanTextChunk(html.substring(i, lt));
                 if (!chunk.isEmpty()) {
+                    if (!chunk.trim().isEmpty()) {
+                        pendingFootnoteBodyParagraph = false;
+                    }
                     processTextChunk(chunk, lines, curBody, activeLineStyle, stack,
                             bold, italic, underline, strike, mono, activeLinkTarget, linkTextBuffer);
                     if (curBody.length() > 0 && !activeLineStyleLocked) {
@@ -1184,9 +1410,48 @@ public class EpubFormatting {
             String alignAttr = extractAttr(attrsStr, "align");
             String styleAttr = extractAttr(attrsStr, "style");
             CssRuleProps css = cssSheet.resolveElement(tagName, idAttr, classAttr, alignAttr, styleAttr, stack);
+            boolean hasSameChapterFn = (sameChapterFootnoteTargetIds != null && !sameChapterFootnoteTargetIds.isEmpty());
+            boolean matchedPopupContainer = skipPopupFootnoteBlocks
+                    && isPopupFootnoteContainer(tagName, classAttr, attrsStr, hasSameChapterFn);
+            boolean matchedSameChapterBlock = skipPopupFootnoteBlocks && hasSameChapterFn
+                    && isSameChapterFootnoteBlock(html, lt, gt, tagName, idAttr, sameChapterFootnoteTargetIds);
+            boolean matchedStandaloneFootnoteAnchor = false;
+            if (skipPopupFootnoteBlocks && hasSameChapterFn && hiddenDepth <= 0 && !matchedPopupContainer && !matchedSameChapterBlock
+                    && ("a".equals(tagName) || "span".equals(tagName) || "sup".equals(tagName))
+                    && curBody.length() == 0) {
+                String nameAttr = extractAttr(attrsStr, "name");
+                boolean idInFn = idAttr != null && !idAttr.trim().isEmpty()
+                        && sameChapterFootnoteTargetIds.contains(idAttr.trim().toLowerCase(Locale.US));
+                boolean nameInFn = nameAttr != null && !nameAttr.trim().isEmpty()
+                        && sameChapterFootnoteTargetIds.contains(nameAttr.trim().toLowerCase(Locale.US));
+                if (idInFn || nameInFn) {
+                    matchedStandaloneFootnoteAnchor = true;
+                    pendingFootnoteBodyParagraph = true;
+                }
+            }
+            boolean matchedPendingBody = false;
+            if (skipPopupFootnoteBlocks && hiddenDepth <= 0 && pendingFootnoteBodyParagraph
+                    && !matchedPopupContainer && !matchedSameChapterBlock && !matchedStandaloneFootnoteAnchor) {
+                if ("p".equals(tagName) || "div".equals(tagName) || "li".equals(tagName)
+                        || "dd".equals(tagName) || "blockquote".equals(tagName)) {
+                    matchedPendingBody = true;
+                    pendingFootnoteBodyParagraph = false;
+                } else if (blockTag) {
+                    pendingFootnoteBodyParagraph = false;
+                }
+            }
+            if (matchedSameChapterBlock && hiddenDepth <= 0 && !isSelfClosing
+                    && isBareFootnoteHeaderBlock(html, gt + 1, tagName)) {
+                pendingFootnoteBodyParagraph = true;
+            }
+            boolean isHiddenFootnoteBlock = matchedPopupContainer || matchedSameChapterBlock
+                    || matchedStandaloneFootnoteAnchor || matchedPendingBody;
+            if (isHiddenFootnoteBlock && hiddenFootnoteCounter != null && hiddenFootnoteCounter.length > 0) {
+                hiddenFootnoteCounter[0]++;
+            }
             boolean shouldHideTag = Boolean.TRUE.equals(css.displayNone)
                     || hasHtmlHiddenAttr(attrsStr)
-                    || (skipPopupFootnoteBlocks && isPopupFootnoteContainer(tagName, classAttr, attrsStr));
+                    || isHiddenFootnoteBlock;
 
             if (hiddenDepth > 0 || shouldHideTag) {
                 if (!isSelfClosing && !"img".equals(tagName) && !"hr".equals(tagName) && !"meta".equals(tagName) && !"link".equals(tagName)) {
@@ -1322,6 +1587,9 @@ public class EpubFormatting {
         }
         flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
                 activeLineStyleLocked, null, null);
+        if (skipPopupFootnoteBlocks && hiddenFootnoteCounter != null && hiddenFootnoteCounter[0] > 0 && !lines.isEmpty()) {
+            trimTrailingFootnoteSectionArtifacts(lines);
+        }
         return lines;
     }
 
@@ -1721,6 +1989,7 @@ public class EpubFormatting {
         else if ("align".equals(attrName)) p = ATTR_ALIGN_PATTERN;
         else if ("style".equals(attrName)) p = ATTR_STYLE_PATTERN;
         else if ("href".equals(attrName)) p = ATTR_HREF_PATTERN;
+        else if ("name".equals(attrName)) p = ATTR_NAME_PATTERN;
         else p = Pattern.compile("(?is)(?:^|\\s)" + Pattern.quote(attrName) + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
         Matcher m = p.matcher(attrsStr);
         if (m.find()) {
