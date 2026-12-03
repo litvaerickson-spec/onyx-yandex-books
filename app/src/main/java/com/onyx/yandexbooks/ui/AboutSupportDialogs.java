@@ -3,12 +3,14 @@ package com.onyx.yandexbooks.ui;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -20,8 +22,11 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -509,15 +514,43 @@ public final class AboutSupportDialogs {
                                            final Runnable onBackToAbout) {
         if (!isActivityAlive(activity)) return;
 
-        final Dialog dialog = createBaseEinkDialog(activity, registry);
+        final EditText[] commentInputRef = new EditText[]{null};
+        final View[] focusSinkRef = new View[]{null};
         final DisplayMetrics dm = activity.getResources().getDisplayMetrics();
         final float density = dm.density;
         final int targetW = (int) (dm.widthPixels * 0.90f);
         final int targetH = Math.min((int) (dm.heightPixels * 0.90f), (int) (580 * density));
 
+        final Dialog dialog = new Dialog(activity) {
+            @Override
+            public void onBackPressed() {
+                if (hideBugReportKeyboardIfActive(activity, focusSinkRef[0], commentInputRef[0], density)) {
+                    return;
+                }
+                super.onBackPressed();
+            }
+        };
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setWindowAnimations(0);
+            dialog.getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                            | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        }
+        if (registry != null) {
+            registry.onDialogCreated(dialog);
+        }
+
         final LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.dialog_notice_bg);
+        final View focusSink = new View(activity);
+        focusSink.setFocusable(true);
+        focusSink.setFocusableInTouchMode(true);
+        root.addView(focusSink, new LinearLayout.LayoutParams(1, 1));
+        focusSinkRef[0] = focusSink;
         int padH = (int) (14 * density);
         int padV = (int) (12 * density);
         root.setPadding(padH, padV, padH, padV);
@@ -598,25 +631,61 @@ public final class AboutSupportDialogs {
         }
         updateCategoryChips(chipButtons, 0, density);
 
+        LinearLayout commentLabelRow = new LinearLayout(activity);
+        commentLabelRow.setOrientation(LinearLayout.HORIZONTAL);
+        commentLabelRow.setGravity(Gravity.CENTER_VERTICAL);
+        commentLabelRow.setPadding(0, (int) (4 * density), 0, (int) (4 * density));
+
         TextView tvCommentLabel = new TextView(activity);
         tvCommentLabel.setText("Комментарий (по желанию):");
         tvCommentLabel.setTextSize(12);
         tvCommentLabel.setTypeface(null, Typeface.BOLD);
         tvCommentLabel.setTextColor(Color.BLACK);
-        tvCommentLabel.setPadding(0, (int) (4 * density), 0, (int) (4 * density));
-        formContainer.addView(tvCommentLabel);
+        commentLabelRow.addView(tvCommentLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        final Button btnHideKb = new Button(activity);
+        btnHideKb.setText("Скрыть клав.");
+        btnHideKb.setTextSize(10.5f);
+        btnHideKb.setTypeface(null, Typeface.BOLD);
+        btnHideKb.setTextColor(Color.BLACK);
+        btnHideKb.setBackgroundResource(R.drawable.btn_eink);
+        btnHideKb.setMinHeight(0);
+        btnHideKb.setMinimumHeight(0);
+        btnHideKb.setPadding((int) (8 * density), (int) (3 * density), (int) (8 * density), (int) (3 * density));
+        commentLabelRow.addView(btnHideKb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        formContainer.addView(commentLabelRow);
 
         final EditText commentInput = new EditText(activity);
+        commentInputRef[0] = commentInput;
         commentInput.setHint("Коротко: что делали перед ошибкой...");
         commentInput.setHintTextColor(Color.parseColor("#333333"));
         commentInput.setTextColor(Color.BLACK);
         commentInput.setTextSize(13);
         commentInput.setMinLines(2);
         commentInput.setMaxLines(4);
+        commentInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
         commentInput.setGravity(Gravity.TOP | Gravity.LEFT);
         commentInput.setBackgroundDrawable(makeBoxDrawable(
                 Color.WHITE, Color.BLACK, Math.max(2, Math.round(2 * density)), Math.round(2 * density)));
         commentInput.setPadding((int) (8 * density), (int) (6 * density), (int) (8 * density), (int) (6 * density));
+        commentInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                    hideBugReportKeyboardForce(activity, focusSink, commentInput);
+                    return true;
+                }
+                return false;
+            }
+        });
+        btnHideKb.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideBugReportKeyboardForce(activity, focusSink, commentInput);
+            }
+        });
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         editLp.setMargins(0, 0, 0, (int) (8 * density));
@@ -838,11 +907,137 @@ public final class AboutSupportDialogs {
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
-        installDialogKeyAndRefresh(activity, dialog, root, scrollView);
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_BACK && event != null) {
+                    if (event.getAction() == KeyEvent.ACTION_UP) {
+                        if (hideBugReportKeyboardIfActive(activity, focusSink, commentInput, density)) {
+                            return true;
+                        }
+                    } else if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        if (isBugReportKeyboardOrInputActive(activity, commentInput, density)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        scrollView.pageScrollEink(down);
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        final View activityDecor = (activity.getWindow() != null) ? activity.getWindow().getDecorView() : null;
+        final int[] lastAppliedH = new int[]{targetH};
+        final boolean[] imeWasOpen = new boolean[]{false};
+        final ViewTreeObserver.OnGlobalLayoutListener imeResizeListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                if (!dialog.isShowing() || dialog.getWindow() == null || activityDecor == null) return;
+                Rect vis = new Rect();
+                activityDecor.getWindowVisibleDisplayFrame(vis);
+                int availH = vis.height() - (int) (16 * density);
+                if (availH <= 0) return;
+                boolean imeOpenNow = isImeVisiblyOpen(activity, density);
+                if (imeWasOpen[0] && !imeOpenNow) {
+                    // Клавиатура закрылась (например, системной кнопкой Назад): снимаем фокус с EditText,
+                    // чтобы следующее нажатие Назад закрыло диалог с первого раза.
+                    focusSink.requestFocus();
+                    commentInput.clearFocus();
+                }
+                imeWasOpen[0] = imeOpenNow;
+                int desiredH = Math.min(targetH, Math.max((int) (220 * density), availH));
+                if (Math.abs(desiredH - lastAppliedH[0]) >= (int) (12 * density)) {
+                    lastAppliedH[0] = desiredH;
+                    dialog.getWindow().setLayout(targetW, desiredH);
+                }
+            }
+        };
+        if (activityDecor != null) {
+            activityDecor.getViewTreeObserver().addOnGlobalLayoutListener(imeResizeListener);
+        }
+
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                focusSink.requestFocus();
+                EpdController.requestFullRefresh(activity, root);
+            }
+        });
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                hideBugReportKeyboardForce(activity, focusSink, commentInput);
+                if (activityDecor != null) {
+                    try {
+                        ViewTreeObserver vto = activityDecor.getViewTreeObserver();
+                        if (vto.isAlive()) {
+                            if (Build.VERSION.SDK_INT >= 16) {
+                                vto.removeOnGlobalLayoutListener(imeResizeListener);
+                            } else {
+                                //noinspection deprecation
+                                vto.removeGlobalOnLayoutListener(imeResizeListener);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                EpdController.requestFullRefresh(activity, null);
+            }
+        });
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, targetH);
         }
+    }
+
+    private static boolean isImeVisiblyOpen(Activity activity, float density) {
+        if (activity == null || activity.getWindow() == null) return false;
+        View decor = activity.getWindow().getDecorView();
+        if (decor == null || decor.getHeight() <= 0) return false;
+        Rect vis = new Rect();
+        decor.getWindowVisibleDisplayFrame(vis);
+        return (decor.getHeight() - vis.bottom) > (int) (96 * density);
+    }
+
+    private static boolean isBugReportKeyboardOrInputActive(Activity activity, EditText input, float density) {
+        if (input != null && input.hasFocus()) {
+            return true;
+        }
+        return isImeVisiblyOpen(activity, density);
+    }
+
+    private static boolean hideBugReportKeyboardIfActive(Activity activity, View focusSink, EditText input, float density) {
+        if (!isBugReportKeyboardOrInputActive(activity, input, density)) {
+            return false;
+        }
+        hideBugReportKeyboardForce(activity, focusSink, input);
+        return true;
+    }
+
+    private static void hideBugReportKeyboardForce(Activity activity, View focusSink, EditText input) {
+        try {
+            if (focusSink != null) {
+                focusSink.requestFocus();
+            }
+            if (input != null) {
+                input.clearFocus();
+            }
+            InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                if (input != null && input.getWindowToken() != null) {
+                    imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+                } else if (focusSink != null && focusSink.getWindowToken() != null) {
+                    imm.hideSoftInputFromWindow(focusSink.getWindowToken(), 0);
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static void updateCategoryChips(Button[] chips, int activeIdx, float density) {

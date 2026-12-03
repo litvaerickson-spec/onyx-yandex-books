@@ -473,7 +473,7 @@ public class ReaderActivity extends Activity {
 
             @Override
             public void onLongPressRefresh() {
-                forceEpdRefresh();
+                forceEpdFullCycleRefresh();
             }
         });
     }
@@ -650,7 +650,7 @@ public class ReaderActivity extends Activity {
             btnReaderRefresh.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    forceEpdRefresh();
+                    forceEpdFullCycleRefresh();
                 }
             });
         }
@@ -2554,14 +2554,22 @@ public class ReaderActivity extends Activity {
     private void cycleLineSpacing() {
         float current = typographyConfig.getLineSpacingMultiplier();
         float next;
-        if (current <= 1.05f) {
+        if (current < 0.80f) {
+            next = 0.85f;
+        } else if (current < 0.90f) {
+            next = 0.95f;
+        } else if (current < 0.98f) {
+            next = 1.00f;
+        } else if (current < 1.08f) {
+            next = 1.15f;
+        } else if (current < 1.20f) {
             next = 1.25f;
-        } else if (current <= 1.30f) {
+        } else if (current < 1.38f) {
             next = 1.50f;
-        } else if (current <= 1.55f) {
+        } else if (current < 1.63f) {
             next = 1.75f;
         } else {
-            next = 1.00f;
+            next = 0.75f;
         }
         typographyConfig.setLineSpacingMultiplier(next);
         appSettings.setLineSpacingMultiplier(next);
@@ -6583,10 +6591,12 @@ public class ReaderActivity extends Activity {
 
             int refreshInterval = typographyConfig.getEpdFullRefreshInterval();
             if (refreshInterval > 0) {
-                pageTurnCounter++;
-                if (pageTurnCounter >= refreshInterval) {
-                    pageTurnCounter = 0;
-                    forceEpdRefresh();
+                if (userHasInteracted) {
+                    pageTurnCounter++;
+                    if (pageTurnCounter >= refreshInterval) {
+                        pageTurnCounter = 0;
+                        forceEpdFullCycleRefresh();
+                    }
                 }
             } else {
                 pageTurnCounter = 0;
@@ -6737,6 +6747,31 @@ public class ReaderActivity extends Activity {
             EpdController.requestFullRefresh(this, readerCanvas);
         } catch (Throwable t) {
             Log.e(TAG, "Error in forceEpdRefresh", t);
+        }
+    }
+
+    /**
+     * Универсальная полная очистка экрана E-Ink (работает и в светлой, и в тёмной теме,
+     * на всех E-Ink устройствах Onyx Boox / Bigme независимо от наличия проприетарного EPD SDK):
+     * кратковременный инверсный кадр + отрисовка чистой страницы + аппаратный GC16-сброс.
+     */
+    private void forceEpdFullCycleRefresh() {
+        try {
+            if (readerCanvas != null) {
+                readerCanvas.triggerEinkFlashRefresh(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isFinishing()) {
+                            forceEpdRefresh();
+                        }
+                    }
+                });
+            } else {
+                forceEpdRefresh();
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Error in forceEpdFullCycleRefresh", t);
+            forceEpdRefresh();
         }
     }
 
@@ -6916,6 +6951,7 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
             saveProgress();
@@ -6928,6 +6964,7 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);
         if (pendingPrepagRunnable != null) autoSaveHandler.removeCallbacks(pendingPrepagRunnable);

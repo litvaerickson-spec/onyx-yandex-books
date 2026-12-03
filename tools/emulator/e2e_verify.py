@@ -342,11 +342,22 @@ def _run_tests(args):
     time.sleep(3.0)
     tap_node(btn_archive, "Архив версий и откат ПО")
 
-    # Wait for GitHub release list to load and locate v1.6.1-beta
-    print("[archive] Waiting for GitHub releases list to load (v1.6.1-beta)...")
-    root, node_161 = wait_for_node(text_contains="1.6.1-beta", timeout=35)
+    # Wait for GitHub release list to load and locate a rollback target (prefer small v1.6.x if visible, else first [ОТКАТ])
+    print("[archive] Waiting for GitHub releases list to load ([ОТКАТ])...")
+    root, node_rollback = wait_for_node(text_contains="[ОТКАТ]", timeout=35)
+    # Prefer v1.6.2-beta / v1.6.1-beta (smaller 3.2 MB APK -> faster download) if currently in viewport
+    chosen_node = node_rollback
+    for pref in ("1.6.2-beta", "1.6.1-beta", "1.6.3-beta", "2.0.7"):
+        cand = find_node(root, text_contains=pref)
+        if cand is not None:
+            chosen_node = cand
+            break
+    chosen_text = (chosen_node.get("text") or "").strip()
+    m_ver = re.search(r"v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)", chosen_text)
+    target_apk_name = f"yandex-books-lite-v{m_ver.group(1)}.apk" if m_ver else "yandex-books-lite-v"
+    print(f"[archive] Selected rollback target: '{chosen_text}' -> expected '{target_apk_name}'")
     screencap(os.path.join(args.artifacts, f"{args.tag}_04_archive_list.png"))
-    tap_node(node_161, "Release 1.6.1-beta")
+    tap_node(chosen_node, f"Release {chosen_text}")
 
     # Confirm downgrade dialog -> "Сохранить копию и скачать"
     root, btn_save_dl = wait_for_node(text_contains="Сохранить копию и скачать", timeout=15)
@@ -363,8 +374,8 @@ def _run_tests(args):
     bk_files = shell("ls -la /sdcard/Books/YandexBooks/backup/")
     print(f"[fs] /sdcard/Download:\n{dl_files}")
     print(f"[fs] /sdcard/Books/YandexBooks/backup:\n{bk_files}")
-    if "yandex-books-lite-v1.6.1-beta.apk" not in dl_files:
-        raise AssertionError("Downloaded APK yandex-books-lite-v1.6.1-beta.apk not found in /sdcard/Download!")
+    if target_apk_name not in dl_files:
+        raise AssertionError(f"Downloaded APK {target_apk_name} not found in /sdcard/Download!")
     bk_content = shell("cat /sdcard/Books/YandexBooks/backup/*.json", check=False)
     for setting_key in ("dither_covers_enabled", "edge_brightness_swipe", "audio_sync_enabled", "use_epub_fonts", "custom_tap_zones", "fullscreen_reader", "quotes_count"):
         if setting_key not in bk_content:
@@ -374,8 +385,8 @@ def _run_tests(args):
     # Verify DownloadProvider DB directly on real Android OS!
     dm_query = shell("content query --uri content://downloads/my_downloads", check=False)
     print(f"[DownloadProvider] my_downloads query:\n{dm_query}")
-    if "yandex-books-lite-v1.6.1-beta.apk" not in dm_query:
-        raise AssertionError("DownloadProvider DB does NOT contain yandex-books-lite-v1.6.1-beta.apk!")
+    if target_apk_name not in dm_query:
+        raise AssertionError(f"DownloadProvider DB does NOT contain {target_apk_name}!")
 
     # Tap "Показать в Загрузках" -> real DocumentsUI must open and show the APK!
     tap_node(btn_show_dl, "Показать в Загрузках")
@@ -394,7 +405,7 @@ def _run_tests(args):
         raise AssertionError(f"FAIL: System Downloads UI is EMPTY! Texts: {dl_texts}")
     if "yandex-books-lite" not in joined and "Яндекс Книги Lite" not in joined:
         raise AssertionError(f"FAIL: APK entry NOT visible in system Downloads UI! Texts: {dl_texts}")
-    print("[PASS] System Downloads UI (DocumentsUI/Downloads) visibly displays yandex-books-lite-v1.6.1-beta.apk!")
+    print(f"[PASS] System Downloads UI (DocumentsUI/Downloads) visibly displays {target_apk_name}!")
 
     # Verify no fatal crashes occurred in logcat
     crashes = adb("logcat", "-d", "-s", "AndroidRuntime:E").stdout

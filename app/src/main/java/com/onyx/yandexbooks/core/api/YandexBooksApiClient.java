@@ -2,6 +2,8 @@ package com.onyx.yandexbooks.core.api;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import android.util.Log;
 
 import com.onyx.yandexbooks.core.api.models.Book;
@@ -14,10 +16,13 @@ import com.onyx.yandexbooks.core.network.HttpClientFactory;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -288,11 +293,149 @@ public class YandexBooksApiClient {
         loadLibraryPage(1, allBooks, seenUuids, epoch, callback);
     }
 
+    private static final int LIBRARY_PAGE_SIZE = 25;
+    private static final int LIBRARY_MAX_PAGES = 200;
+
+    private static boolean shouldSkipHeavyJsonField(String key) {
+        if (key == null) return false;
+        return "authors_objects".equals(key)
+                || "labels".equals(key)
+                || "access_restrictions".equals(key)
+                || "last_read_excerpt".equals(key)
+                || "impressions".equals(key)
+                || "quotes".equals(key)
+                || "reviews".equals(key)
+                || "similar_books".equals(key)
+                || "bookshelves".equals(key)
+                || "topics".equals(key)
+                || "translators_objects".equals(key)
+                || "publisher_object".equals(key);
+    }
+
+    private static JSONObject readPrunedJsonObject(JsonReader reader, int depth) throws IOException, org.json.JSONException {
+        JSONObject obj = new JSONObject();
+        reader.beginObject();
+        while (reader.hasNext()) {
+            String key = reader.nextName();
+            if (depth <= 2 && shouldSkipHeavyJsonField(key)) {
+                reader.skipValue();
+                continue;
+            }
+            Object val = readPrunedJsonValue(reader, depth + 1);
+            if (val != null) {
+                obj.put(key, val);
+            }
+        }
+        reader.endObject();
+        return obj;
+    }
+
+    private static JSONArray readPrunedJsonArray(JsonReader reader, int depth) throws IOException, org.json.JSONException {
+        JSONArray arr = new JSONArray();
+        reader.beginArray();
+        while (reader.hasNext()) {
+            Object val = readPrunedJsonValue(reader, depth + 1);
+            arr.put(val != null ? val : JSONObject.NULL);
+        }
+        reader.endArray();
+        return arr;
+    }
+
+    private static Object readPrunedJsonValue(JsonReader reader, int depth) throws IOException, org.json.JSONException {
+        if (depth > 8) {
+            reader.skipValue();
+            return null;
+        }
+        JsonToken token = reader.peek();
+        switch (token) {
+            case BEGIN_OBJECT:
+                return readPrunedJsonObject(reader, depth);
+            case BEGIN_ARRAY:
+                return readPrunedJsonArray(reader, depth);
+            case STRING:
+                return reader.nextString();
+            case NUMBER: {
+                String numStr = reader.nextString();
+                if (numStr.indexOf('.') >= 0 || numStr.indexOf('e') >= 0 || numStr.indexOf('E') >= 0) {
+                    try { return Double.parseDouble(numStr); } catch (NumberFormatException ignored) { return numStr; }
+                }
+                try { return Long.parseLong(numStr); } catch (NumberFormatException ignored) {
+                    try { return Double.parseDouble(numStr); } catch (NumberFormatException ignored2) { return numStr; }
+                }
+            }
+            case BOOLEAN:
+                return reader.nextBoolean();
+            case NULL:
+                reader.nextNull();
+                return JSONObject.NULL;
+            default:
+                reader.skipValue();
+                return null;
+        }
+    }
+
+    /**
+     * Потоковый разбор одной страницы /profile/library_cards через android.util.JsonReader.
+     * Не аллоцирует всю строку ответа и DOM JSONObject целиком, защищая устройства с 48 MB Heap от OOM.
+     * Возвращает массив [countOnPage, newlyAdded, totalExpected].
+     */
+    public int[] streamLibraryPageInto(Reader inputReader, List<Book> accumulated, java.util.Set<String> seenUuids)
+            throws IOException, org.json.JSONException {
+        int countOnPage = 0;
+        int newlyAdded = 0;
+        int totalExpected = -1;
+        JsonReader jr = new JsonReader(inputReader);
+        try {
+            jr.setLenient(true);
+            if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+                return new int[]{0, 0, -1};
+            }
+            jr.beginObject();
+            while (jr.hasNext()) {
+                String topKey = jr.nextName();
+                if (("library_cards".equals(topKey) || "items".equals(topKey)) && jr.peek() == JsonToken.BEGIN_ARRAY) {
+                    jr.beginArray();
+                    while (jr.hasNext()) {
+                        if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                            countOnPage++;
+                            JSONObject card = readPrunedJsonObject(jr, 1);
+                            Book book = parseBookFromCard(card);
+                            if (book != null && book.getUuid() != null && seenUuids.add(book.getUuid())) {
+                                accumulated.add(book);
+                                newlyAdded++;
+                            }
+                        } else {
+                            jr.skipValue();
+                        }
+                    }
+                    jr.endArray();
+                } else if ("meta".equals(topKey) && jr.peek() == JsonToken.BEGIN_OBJECT) {
+                    jr.beginObject();
+                    while (jr.hasNext()) {
+                        String mk = jr.nextName();
+                        if ("total".equals(mk) && jr.peek() == JsonToken.NUMBER) {
+                            totalExpected = jr.nextInt();
+                        } else {
+                            jr.skipValue();
+                        }
+                    }
+                    jr.endObject();
+                } else {
+                    jr.skipValue();
+                }
+            }
+            jr.endObject();
+        } finally {
+            try { jr.close(); } catch (Throwable ignored) {}
+        }
+        return new int[]{countOnPage, newlyAdded, totalExpected};
+    }
+
     private void loadLibraryPage(final int page, final List<Book> accumulated, final java.util.Set<String> seenUuids, final long requestEpoch, final ApiCallback<List<Book>> callback) {
         if (!isEpochActive(requestEpoch)) {
             return;
         }
-        String endpoint = BASE_URL + "/profile/library_cards?per_page=100&page=" + page;
+        String endpoint = BASE_URL + "/profile/library_cards?per_page=" + LIBRARY_PAGE_SIZE + "&page=" + page;
         Request request = createAuthRequestBuilder(endpoint).get().build();
 
         httpClient.newCall(request).enqueue(new Callback() {
@@ -320,43 +463,37 @@ public class YandexBooksApiClient {
                         return;
                     }
 
-                    String body = response.body() != null ? response.body().string() : "";
-                    JSONObject json = new JSONObject(body);
-                    JSONArray cardsArray = json.optJSONArray("library_cards");
-                    if (cardsArray == null) cardsArray = json.optJSONArray("items");
-                    JSONObject metaObj = json.optJSONObject("meta");
-                    int totalExpected = (metaObj != null) ? metaObj.optInt("total", -1) : -1;
-
                     int countOnPage = 0;
                     int newlyAdded = 0;
-                    if (cardsArray != null) {
-                        countOnPage = cardsArray.length();
-                        for (int i = 0; i < countOnPage; i++) {
-                            JSONObject card = cardsArray.getJSONObject(i);
-                            Book book = parseBookFromCard(card);
-                            if (book != null && book.getUuid() != null && seenUuids.add(book.getUuid())) {
-                                accumulated.add(book);
-                                newlyAdded++;
-                            }
-                        }
+                    int totalExpected = -1;
+                    if (response.body() != null) {
+                        Reader bodyReader = new BufferedReader(
+                                new InputStreamReader(response.body().byteStream(), "UTF-8"), 8192);
+                        int[] stats = streamLibraryPageInto(bodyReader, accumulated, seenUuids);
+                        countOnPage = stats[0];
+                        newlyAdded = stats[1];
+                        totalExpected = stats[2];
                     }
 
-                    // Сервер Bookmate v5 может ограничивать per_page на уровне 20/30/50 записей:
-                    // продолжаем запрашивать следующие страницы до тех пор, пока приходят новые книги.
-                    boolean hasMoreByMeta = (totalExpected > 0 && accumulated.size() < totalExpected);
+                    // Сервер Bookmate v5 может ограничивать per_page: продолжаем запрашивать следующие страницы,
+                    // пока приходят новые записи или не достигнут total из meta (до 5000 книг).
+                    boolean hasMoreByMeta = (totalExpected > 0 && accumulated.size() < totalExpected && countOnPage > 0);
                     boolean hasMoreByNewItems = (countOnPage > 0 && newlyAdded > 0);
-                    if ((hasMoreByMeta || hasMoreByNewItems) && page < 40) {
+                    if ((hasMoreByMeta || hasMoreByNewItems) && page < LIBRARY_MAX_PAGES) {
                         loadLibraryPage(page + 1, accumulated, seenUuids, requestEpoch, callback);
                     } else {
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     }
-                } catch (Exception e) {
-                    Log.e(TAG, "Error parsing library page " + page, e);
-                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Library page " + page + " parse error", e);
+                } catch (Throwable t) {
+                    Log.e(TAG, "Error parsing library page " + page, t);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Library page " + page + " parse error", t);
+                    if (t instanceof OutOfMemoryError) {
+                        try { System.gc(); } catch (Throwable ignored) {}
+                    }
                     if (!accumulated.isEmpty()) {
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     } else {
-                        postErrorIfEpoch(callback, "Ошибка парсинга: " + e.getMessage(), requestEpoch);
+                        postErrorIfEpoch(callback, "Ошибка загрузки библиотеки: " + t.getMessage(), requestEpoch);
                     }
                 } finally {
                     response.close();
@@ -1061,14 +1198,79 @@ public class YandexBooksApiClient {
         return result;
     }
 
+    /**
+     * Проверяет, является ли карточка каталога/библиотеки аудиокнигой, подкастом, комиксом
+     * или иным нетекстовым изданием, которое нельзя скачать и открыть как текстовую книгу.
+     * Загруженные личные файлы пользователя (isUploadedUserBook) никогда не отсеиваются.
+     */
+    public static boolean isNonTextOrAudioBookCard(JSONObject card, JSONObject bObj, boolean isUploadedUserBook) {
+        if (isUploadedUserBook) return false;
+        if (card == null) return true;
+        if (card.has("audiobook") && !card.has("book") && !card.has("text_book")) {
+            return true;
+        }
+        if (card.has("comicbook") && !card.has("book") && !card.has("text_book")) {
+            return true;
+        }
+        if (card.optBoolean("is_audiobook", false)) return true;
+        if (bObj != null && bObj.optBoolean("is_audiobook", false)) return true;
+
+        String[] typeCandidates = new String[] {
+                card.optString("type", ""),
+                card.optString("kind", ""),
+                card.optString("__typename", ""),
+                bObj != null ? bObj.optString("type", "") : "",
+                bObj != null ? bObj.optString("kind", "") : "",
+                bObj != null ? bObj.optString("__typename", "") : ""
+        };
+        for (String raw : typeCandidates) {
+            if (raw == null || raw.isEmpty()) continue;
+            String t = raw.trim().toLowerCase(Locale.US);
+            if ("audiobook".equals(t) || "audio_book".equals(t) || "audio".equals(t)
+                    || "podcast".equals(t) || "podcast_episode".equals(t)
+                    || "comicbook".equals(t) || "comic_book".equals(t) || "comic".equals(t)) {
+                return true;
+            }
+        }
+        if (bObj != null) {
+            if (bObj.has("can_be_read") && !bObj.isNull("can_be_read") && !bObj.optBoolean("can_be_read", true)) {
+                return true;
+            }
+            if (!bObj.has("can_be_read") && bObj.optBoolean("can_be_listened", false) && !bObj.has("document_uuid")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private Book parseBookFromCard(JSONObject card) {
         if (card == null) return null;
 
         JSONObject bObj = card.optJSONObject("book");
-        if (bObj == null) bObj = card.optJSONObject("audiobook");
-        if (bObj == null) bObj = card.optJSONObject("comicbook");
         if (bObj == null) bObj = card.optJSONObject("text_book");
         if (bObj == null) bObj = card;
+
+        String fileUrl = bObj.optString("file_url", bObj.optString("download_url", bObj.optString("document_url", "")));
+        if (fileUrl.isEmpty() || "null".equalsIgnoreCase(fileUrl)) {
+            fileUrl = card.optString("file_url", card.optString("download_url", card.optString("document_url", "")));
+        }
+        if ("null".equalsIgnoreCase(fileUrl)) fileUrl = "";
+
+        boolean isUploadedUserBook = card.optBoolean("is_user_book", false)
+                || card.optBoolean("is_uploaded", false)
+                || card.optBoolean("uploaded", false)
+                || card.optBoolean("is_private", false)
+                || bObj.optBoolean("is_user_book", false)
+                || bObj.optBoolean("is_uploaded", false)
+                || bObj.optBoolean("uploaded", false)
+                || bObj.optBoolean("is_private", false)
+                || "user_book".equalsIgnoreCase(card.optString("kind", ""))
+                || "user_book".equalsIgnoreCase(bObj.optString("kind", ""))
+                || !fileUrl.isEmpty();
+
+        if (isNonTextOrAudioBookCard(card, bObj, isUploadedUserBook)) {
+            return null;
+        }
 
         String uuid = bObj.optString("uuid", card.optString("book_uuid", card.optString("uuid", "")));
         if (uuid == null || uuid.isEmpty()) return null;
@@ -1097,22 +1299,12 @@ public class YandexBooksApiClient {
             JSONObject lc = card.optJSONObject("library_card");
             if (lc != null) state = lc.optString("state", "");
         }
-        boolean isUploadedUserBook = card.optBoolean("is_user_book", false)
-                || card.optBoolean("is_uploaded", false)
-                || card.optBoolean("uploaded", false)
-                || bObj.optBoolean("is_user_book", false)
-                || bObj.optBoolean("is_uploaded", false)
-                || bObj.optBoolean("uploaded", false)
-                || "user_book".equalsIgnoreCase(card.optString("kind", ""))
-                || "user_book".equalsIgnoreCase(bObj.optString("kind", ""))
-                || !bObj.optString("file_url", "").isEmpty()
-                || !card.optString("file_url", "").isEmpty();
         String mappedShelf;
-        if (isUploadedUserBook) {
-            mappedShelf = "user_books";
-        } else if ("want_to_read".equalsIgnoreCase(state) || "to_read".equalsIgnoreCase(state)
-                || "planned".equalsIgnoreCase(state) || "pending".equalsIgnoreCase(state)) {
-            mappedShelf = "to_read";
+        if ("want_to_read".equalsIgnoreCase(state) || "to_read".equalsIgnoreCase(state)
+                || "planned".equalsIgnoreCase(state) || "pending".equalsIgnoreCase(state)
+                || "wishlist".equalsIgnoreCase(state) || "in_library".equalsIgnoreCase(state)
+                || "saved".equalsIgnoreCase(state)) {
+            mappedShelf = isUploadedUserBook ? "user_books" : "to_read";
             // Если карточка на сервере явно в «В планах», остаточный 100% от прошлого чтения не имеет права
             // перекидывать её обратно в «Прочитано»
             if (pr.percent >= 99.0) {
@@ -1133,19 +1325,31 @@ public class YandexBooksApiClient {
             pr.percent = 100.0;
         } else if (pr.percent > 0.0 && pr.percent < 99.5) {
             mappedShelf = "reading";
+        } else if (isUploadedUserBook) {
+            mappedShelf = "user_books";
         } else {
             mappedShelf = "to_read";
         }
 
-        // Парсинг аннотации
+        // Парсинг аннотации (ограничиваем длину для экономии RAM на 48 MB устройствах с 1000+ книгами)
         String rawAnn = bObj.optString("annotation", bObj.optString("editor_annotation", bObj.optString("description", "")));
         String cleanAnn = "";
         if (rawAnn != null && !rawAnn.trim().isEmpty() && !rawAnn.equals("null")) {
+            if (rawAnn.length() > 2400) {
+                rawAnn = rawAnn.substring(0, 2400);
+            }
             cleanAnn = android.text.Html.fromHtml(rawAnn).toString().trim().replaceAll("\\s+", " ");
+            if (cleanAnn.length() > 800) {
+                cleanAnn = cleanAnn.substring(0, 797).trim() + "…";
+            }
         }
 
         Book book = new Book();
         book.setUuid(uuid);
+        book.setUserBook(isUploadedUserBook);
+        if (!fileUrl.isEmpty()) {
+            book.setFileUrl(fileUrl);
+        }
 
         String cardId = extractLibraryCardId(card, bObj, uuid);
         if (!cardId.isEmpty()) {
@@ -1749,8 +1953,8 @@ public class YandexBooksApiClient {
     private boolean fetchPaginatedUserBooksSync(String baseEndpoint, boolean filterPersonalOnly,
                                                 List<Book> out, java.util.Set<String> seenUuids) {
         boolean anyOk = false;
-        for (int page = 1; page <= 20; page++) {
-            String url = baseEndpoint + "?per_page=100&page=" + page;
+        for (int page = 1; page <= 80; page++) {
+            String url = baseEndpoint + "?per_page=" + LIBRARY_PAGE_SIZE + "&page=" + page;
             Response resp = null;
             try {
                 Request req = createAuthRequestBuilder(url).get().build();
@@ -1771,7 +1975,10 @@ public class YandexBooksApiClient {
                 if (pageItems.isEmpty() || added == 0) {
                     break;
                 }
-            } catch (Exception e) {
+            } catch (Throwable t) {
+                if (t instanceof OutOfMemoryError) {
+                    try { System.gc(); } catch (Throwable ignored) {}
+                }
                 return anyOk;
             } finally {
                 if (resp != null) try { resp.close(); } catch (Exception ignored) {}
@@ -1852,7 +2059,10 @@ public class YandexBooksApiClient {
 
             Book book = parseBookFromCard(item);
             if (book == null) continue;
-            book.setShelfType("user_books");
+            book.setUserBook(true);
+            if (!"reading".equals(book.getShelfType()) && !"done".equals(book.getShelfType())) {
+                book.setShelfType("user_books");
+            }
             if (!fileUrl.isEmpty()) {
                 book.setFileUrl(fileUrl);
             }
@@ -3305,7 +3515,7 @@ public class YandexBooksApiClient {
     }
 
     private void loadTopicBooks(final String topicUuid, final ApiCallback<List<Book>> callback) {
-        String endpoint = BASE_URL + "/topics/" + topicUuid + "/books?per_page=50";
+        String endpoint = BASE_URL + "/topics/" + topicUuid + "/books?per_page=30";
         Request request = createAuthRequestBuilder(endpoint).get().build();
 
         httpClient.newCall(request).enqueue(new Callback() {
@@ -3343,7 +3553,10 @@ public class YandexBooksApiClient {
                         return;
                     }
                     postSuccess(callback, books);
-                } catch (Exception e) {
+                } catch (Throwable t) {
+                    if (t instanceof OutOfMemoryError) {
+                        try { System.gc(); } catch (Throwable ignored) {}
+                    }
                     loadTopicFirstBookshelfFallback(topicUuid, callback);
                 } finally {
                     response.close();
@@ -3448,7 +3661,7 @@ public class YandexBooksApiClient {
     }
 
     private void loadBookshelfByUuid(final String shelfUuid, final boolean allowFallback, final ApiCallback<List<Book>> callback) {
-        String endpoint = BASE_URL + "/bookshelves/" + shelfUuid + "/books?per_page=50";
+        String endpoint = BASE_URL + "/bookshelves/" + shelfUuid + "/books?per_page=30";
         Request request = createAuthRequestBuilder(endpoint).get().build();
 
         httpClient.newCall(request).enqueue(new Callback() {
@@ -3491,8 +3704,11 @@ public class YandexBooksApiClient {
                         return;
                     }
                     postSuccess(callback, books);
-                } catch (Exception e) {
-                    postError(callback, "Ошибка парсинга каталога: " + e.getMessage());
+                } catch (Throwable t) {
+                    if (t instanceof OutOfMemoryError) {
+                        try { System.gc(); } catch (Throwable ignored) {}
+                    }
+                    postError(callback, "Ошибка парсинга каталога: " + t.getMessage());
                 } finally {
                     response.close();
                 }
@@ -3561,12 +3777,13 @@ public class YandexBooksApiClient {
                                 JSONObject item = page.getJSONObject(i);
                                 String type = item.optString("__typename", "");
                                 JSONObject bObj = null;
-                                if ("TextBook".equals(type) || "ComicBook".equals(type) || "TextSerial".equals(type)) {
+                                if ("TextBook".equals(type) || "TextSerial".equals(type)) {
                                     bObj = item.optJSONObject("book");
                                 } else if ("Book".equals(type)) {
                                     bObj = item;
                                 }
                                 if (bObj != null) {
+                                    if (isNonTextOrAudioBookCard(item, bObj, false)) continue;
                                     String uuid = bObj.optString("uuid", "");
                                     if (uuid.isEmpty()) continue;
                                     String title = bObj.optString("name", bObj.optString("title", "Без названия"));
@@ -3792,6 +4009,31 @@ public class YandexBooksApiClient {
                         } finally {
                             if (postResp != null) {
                                 try { postResp.close(); } catch (Exception ignored) {}
+                            }
+                        }
+
+                        // Резервный минимальный POST {"book_uuid":...} на случай, если сервер отклонил поле state при создании
+                        if (!anyHttpSuccess) {
+                            Response minPostResp = null;
+                            try {
+                                JSONObject minJson = new JSONObject();
+                                minJson.put("book_uuid", bookUuid);
+                                Request minReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
+                                        .post(RequestBody.create(JSON_MEDIA_TYPE, minJson.toString()))
+                                        .build();
+                                minPostResp = httpClient.newCall(minReq).execute();
+                                if (minPostResp.isSuccessful()) {
+                                    anyHttpSuccess = true;
+                                    postBodyStr = minPostResp.body() != null ? minPostResp.body().string() : "";
+                                    if (isCardStateMatchingResponse(postBodyStr, apiState)) {
+                                        stateConfirmed = true;
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (minPostResp != null) {
+                                    try { minPostResp.close(); } catch (Exception ignored) {}
+                                }
                             }
                         }
 

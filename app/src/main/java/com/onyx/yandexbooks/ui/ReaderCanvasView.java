@@ -145,6 +145,21 @@ public class ReaderCanvasView extends View {
     private final Paint selectionFillPaint = new Paint();
     private final Paint savedQuoteFillPaint = new Paint();
     private final Paint inlineImagePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private boolean einkFlashActive = false;
+    private Runnable pendingFlashPostAction = null;
+    private static final long EINK_FLASH_DURATION_MS = 95L;
+    private final Runnable einkFlashClearRunnable = new Runnable() {
+        @Override
+        public void run() {
+            einkFlashActive = false;
+            Runnable postAction = pendingFlashPostAction;
+            pendingFlashPostAction = null;
+            invalidate();
+            if (postAction != null) {
+                post(postAction);
+            }
+        }
+    };
     private final Runnable longPressRunnable = new Runnable() {
         @Override
         public void run() {
@@ -489,7 +504,29 @@ public class ReaderCanvasView extends View {
                 page != null ? (page.pageIndex + 1) : 1, Math.max(1, totalBookPages));
     }
 
+    public void triggerEinkFlashRefresh(Runnable onPostFlashCommit) {
+        removeCallbacks(einkFlashClearRunnable);
+        pendingFlashPostAction = onPostFlashCommit;
+        einkFlashActive = true;
+        invalidate();
+        postDelayed(einkFlashClearRunnable, EINK_FLASH_DURATION_MS);
+    }
+
+    public void cancelEinkFlashRefresh() {
+        removeCallbacks(einkFlashClearRunnable);
+        pendingFlashPostAction = null;
+        if (einkFlashActive) {
+            einkFlashActive = false;
+            invalidate();
+        }
+    }
+
     public void setPage(TextPaginator.Page page, int globalPageIndex, int totalBookPages, String chapterTitle, int currentChapterIndex, int totalChapters, double globalPercent, int chapterPageIndex, int chapterTotalPages) {
+        if (einkFlashActive) {
+            removeCallbacks(einkFlashClearRunnable);
+            pendingFlashPostAction = null;
+            einkFlashActive = false;
+        }
         this.currentPage = page;
         this.globalPageIndex = Math.max(1, globalPageIndex);
         this.totalBookPages = Math.max(1, totalBookPages);
@@ -533,6 +570,11 @@ public class ReaderCanvasView extends View {
         super.onDraw(canvas);
 
         boolean isNight = config != null && config.isNightMode();
+        if (einkFlashActive) {
+            // Универсальный инверсный кадр сброса остаточного изображения E-Ink (работает и днём, и ночью)
+            canvas.drawColor(isNight ? Color.WHITE : Color.BLACK);
+            return;
+        }
         int bgColor = isNight ? Color.BLACK : Color.WHITE;
         int textColor = isNight ? Color.WHITE : Color.BLACK;
 
@@ -709,9 +751,11 @@ public class ReaderCanvasView extends View {
                 }
 
                 int drawY = Math.round(currentY);
+                float lineSpanGap = Math.max(0f, scaledLineHeight - ((fm.descent - fm.ascent) * line.fontScale));
+                float wordVPad = Math.max(0f, Math.min(dpToPx(2f), lineSpanGap * 0.45f));
                 if (line.wordBoxes != null && !line.wordBoxes.isEmpty()) {
-                    float boxTop = currentY + (fm.ascent * line.fontScale) - dpToPx(2f);
-                    float boxBot = currentY + (fm.descent * line.fontScale) + dpToPx(2f);
+                    float boxTop = currentY + (fm.ascent * line.fontScale) - wordVPad;
+                    float boxBot = currentY + (fm.descent * line.fontScale) + wordVPad;
                     int activeStart = (selectionAnchorOffset >= 0 && selectionFocusOffset >= 0) ? Math.min(selectionAnchorOffset, selectionFocusOffset) : -1;
                     int activeEnd = (selectionAnchorOffset >= 0 && selectionFocusOffset >= 0) ? Math.max(selectionAnchorOffset, selectionFocusOffset) : -1;
                     selectionFillPaint.setStyle(Paint.Style.FILL);
@@ -814,9 +858,10 @@ public class ReaderCanvasView extends View {
                         canvas.drawLine(segStartX, sY, segEndX, sY, decorPaint);
                     }
                     if (run.linkTarget != null && !run.linkTarget.trim().isEmpty()) {
-                        float pad = dpToPx(4f);
+                        float padX = dpToPx(4f);
+                        float padY = Math.max(dpToPx(1f), Math.min(dpToPx(4f), scaledLineHeight * 0.16f));
                         linkHitboxes.add(new LinkHitbox(
-                                new RectF(segStartX - pad * 0.5f, drawY + rfm.top - pad, segEndX + pad * 0.5f, drawY + rfm.bottom + pad),
+                                new RectF(segStartX - padX * 0.5f, drawY + rfm.top - padY, segEndX + padX * 0.5f, drawY + rfm.bottom + padY),
                                 run.linkTarget,
                                 run.linkLabel != null ? run.linkLabel : runText
                         ));

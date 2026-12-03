@@ -55,7 +55,7 @@ public class TypographyConfig implements Serializable {
     public void setFontSizeSp(int fontSizeSp) { this.fontSizeSp = Math.max(12, Math.min(fontSizeSp, 60)); }
 
     public float getLineSpacingMultiplier() { return lineSpacingMultiplier; }
-    public void setLineSpacingMultiplier(float multiplier) { this.lineSpacingMultiplier = Math.max(0.9f, Math.min(multiplier, 2.0f)); }
+    public void setLineSpacingMultiplier(float multiplier) { this.lineSpacingMultiplier = Math.max(0.75f, Math.min(multiplier, 2.0f)); }
 
     public int getParagraphIndentPx() { return paragraphIndentPx; }
     public void setParagraphIndentPx(int indentPx) { this.paragraphIndentPx = indentPx; }

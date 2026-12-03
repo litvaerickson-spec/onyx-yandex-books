@@ -97,6 +97,7 @@ public class MainActivity extends Activity {
     private CoverLoader coverLoader;
 
     private String currentShelf = "reading";
+    private volatile boolean isCatalogLoading = false;
     private List<Book> currentBooks = new ArrayList<>();
     private BooksAdapter adapter;
     private boolean isAuthLaunching = false;
@@ -1987,6 +1988,7 @@ public class MainActivity extends Activity {
 
     private void switchTab(String shelf) {
         loadBooksSeqId.incrementAndGet();
+        isCatalogLoading = false;
         currentShelf = shelf;
         updateTabStyles();
         updateTabAccessoryBars();
@@ -2071,54 +2073,181 @@ public class MainActivity extends Activity {
                 ? cachedCatalogCategories
                 : java.util.Collections.singletonList(new YandexBooksApiClient.CatalogCategory(YandexBooksApiClient.AUTO_POPULAR_SHELF_UUID, "Популярное"));
 
-        String[] titles = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            String t = list.get(i).title;
-            titles[i] = list.get(i).uuid.equals(selectedCatalogShelfUuid) ? ("● " + t) : ("○ " + t);
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setWindowAnimations(0);
         }
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Категории каталога");
-        builder.setItems(titles, new DialogInterface.OnClickListener() {
+        final DisplayMetrics dm = getResources().getDisplayMetrics();
+        final float density = dm.density;
+        final int targetW = (int) (dm.widthPixels * 0.90f);
+        final int targetH = Math.min((int) (dm.heightPixels * 0.84f), (int) (560 * density));
+
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.dialog_notice_bg);
+        int padH = (int) (14 * density);
+        int padV = (int) (12 * density);
+        root.setPadding(padH, padV, padH, padV);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("Категории каталога");
+        tvTitle.setTextSize(17);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(Color.BLACK);
+        tvTitle.setGravity(Gravity.CENTER);
+        tvTitle.setPadding(0, 0, 0, (int) (8 * density));
+        root.addView(tvTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View topDiv = new View(this);
+        topDiv.setBackgroundColor(Color.BLACK);
+        root.addView(topDiv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(2, (int) (1.5f * density))));
+
+        final com.onyx.yandexbooks.core.eink.EinkScrollView scrollView = new com.onyx.yandexbooks.core.eink.EinkScrollView(this);
+        scrollView.setVerticalScrollBarEnabled(true);
+        scrollView.setScrollbarFadingEnabled(false);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
+        scrollLp.setMargins(0, (int) (6 * density), 0, (int) (8 * density));
+        scrollView.setLayoutParams(scrollLp);
+
+        LinearLayout rowsContainer = new LinearLayout(this);
+        rowsContainer.setOrientation(LinearLayout.VERTICAL);
+
+        final View[] activeRowHolder = new View[]{null};
+        int rowPadH = (int) (10 * density);
+        int rowPadV = (int) (10 * density);
+        int divH = Math.max(1, (int) density);
+
+        for (int i = 0; i < list.size(); i++) {
+            final YandexBooksApiClient.CatalogCategory cat = list.get(i);
+            final boolean isActive = cat.uuid.equals(selectedCatalogShelfUuid);
+
+            TextView row = new TextView(this);
+            row.setText((isActive ? "● " : "○ ") + cat.title);
+            row.setTextSize(15);
+            row.setPadding(rowPadH, rowPadV, rowPadH, rowPadV);
+            row.setSingleLine(false);
+            row.setMaxLines(2);
+            if (isActive) {
+                row.setBackgroundColor(Color.BLACK);
+                row.setTextColor(Color.WHITE);
+                row.setTypeface(null, Typeface.BOLD);
+                activeRowHolder[0] = row;
+            } else {
+                row.setBackgroundColor(Color.WHITE);
+                row.setTextColor(Color.BLACK);
+                row.setTypeface(null, Typeface.NORMAL);
+            }
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    selectedCatalogShelfUuid = cat.uuid;
+                    selectedCatalogShelfTitle = cat.title;
+                    updateCatalogCategoryButtonText();
+                    loadCatalog();
+                }
+            });
+            rowsContainer.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            if (i + 1 < list.size()) {
+                View rowDiv = new View(this);
+                rowDiv.setBackgroundColor(isActive ? Color.BLACK : Color.parseColor("#CCCCCC"));
+                rowsContainer.addView(rowDiv, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, divH));
+            }
+        }
+
+        scrollView.addView(rowsContainer);
+        root.addView(scrollView);
+
+        View botDiv = new View(this);
+        botDiv.setBackgroundColor(Color.BLACK);
+        root.addView(botDiv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(2, (int) (1.5f * density))));
+
+        Button btnClose = new Button(this);
+        btnClose.setText("Закрыть");
+        btnClose.setTextSize(14);
+        btnClose.setTypeface(null, Typeface.BOLD);
+        btnClose.setTextColor(Color.BLACK);
+        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        btnClose.setMinHeight((int) (40 * density));
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        closeLp.setMargins(0, (int) (8 * density), 0, 0);
+        btnClose.setLayoutParams(closeLp);
+        btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(DialogInterface dialog, int which) {
-                YandexBooksApiClient.CatalogCategory chosen = list.get(which);
-                selectedCatalogShelfUuid = chosen.uuid;
-                selectedCatalogShelfTitle = chosen.title;
-                updateCatalogCategoryButtonText();
-                loadCatalog();
+            public void onClick(View v) {
+                dialog.dismiss();
             }
         });
-        builder.setNegativeButton("Закрыть", null);
-        AlertDialog d = builder.create();
-        if (d.getWindow() != null) {
-            d.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        }
-        final AlertDialog finalDialog = d;
-        d.setOnKeyListener(new DialogInterface.OnKeyListener() {
+        root.addView(btnClose);
+
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
+        dialog.setContentView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
             @Override
             public boolean onKey(DialogInterface dlg, int keyCode, KeyEvent event) {
                 if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
                         || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        scrollView.pageScrollEink(down);
+                    }
                     return true;
                 }
                 return false;
             }
         });
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
             @Override
-            public void onDismiss(DialogInterface dlg) {
-                activeDialogs.remove(finalDialog);
+            public void onShow(DialogInterface dlg) {
+                if (activeRowHolder[0] != null) {
+                    scrollView.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            int targetY = Math.max(0, activeRowHolder[0].getTop() - (scrollView.getHeight() / 3));
+                            scrollView.scrollTo(0, targetY);
+                            EpdController.requestFullRefresh(MainActivity.this, root);
+                        }
+                    });
+                } else {
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
             }
         });
-        registerActiveDialog(d);
-        d.show();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dlg) {
+                activeDialogs.remove(dialog);
+                EpdController.requestFullRefresh(MainActivity.this, null);
+            }
+        });
+        registerActiveDialog(dialog);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(targetW, targetH);
+        }
     }
 
     private void loadCatalog() {
         final long reqSeq = loadBooksSeqId.incrementAndGet();
         updateCatalogCategoryButtonText();
         if (!isNetworkAvailable()) {
+            isCatalogLoading = false;
             currentBooks.clear();
             adapter.notifyDataSetChanged();
             loadingTextView.setVisibility(View.GONE);
@@ -2135,13 +2264,14 @@ public class MainActivity extends Activity {
             return;
         }
 
+        isCatalogLoading = true;
         currentBooks.clear();
         adapter.notifyDataSetChanged();
-        updateEmptyState();
-        updateShelfFooter();
 
         loadingTextView.setText("Загрузка: " + selectedCatalogShelfTitle + "...");
         loadingTextView.setVisibility(View.VISIBLE);
+        updateEmptyState();
+        updateShelfFooter();
 
         if (cachedCatalogCategories == null || cachedCatalogCategories.isEmpty()) {
             apiClient.getCatalogCategories(new YandexBooksApiClient.ApiCallback<List<YandexBooksApiClient.CatalogCategory>>() {
@@ -2162,6 +2292,7 @@ public class MainActivity extends Activity {
                 if (!isActivityAlive() || reqSeq != loadBooksSeqId.get() || !"catalog".equals(currentShelf)) {
                     return;
                 }
+                isCatalogLoading = false;
                 loadingTextView.setVisibility(View.GONE);
                 if (books != null) {
                     enrichBooksWithLocalState(books);
@@ -2180,6 +2311,7 @@ public class MainActivity extends Activity {
                 if (!isActivityAlive() || reqSeq != loadBooksSeqId.get() || !"catalog".equals(currentShelf)) {
                     return;
                 }
+                isCatalogLoading = false;
                 loadingTextView.setVisibility(View.GONE);
                 updateEmptyState();
                 updateShelfFooter();
@@ -2525,38 +2657,75 @@ public class MainActivity extends Activity {
             booksListView.setVisibility(View.GONE);
 
             if (emptyShelfTitleView != null && emptyShelfHintView != null) {
+                boolean isLoadingNow = isCatalogLoading
+                        || (loadingTextView != null && loadingTextView.getVisibility() == View.VISIBLE);
                 if ("catalog".equals(currentShelf)) {
-                    if (!isNetworkAvailable()) {
+                    if (isLoadingNow) {
+                        emptyShelfTitleView.setText("Загрузка каталога...");
+                        emptyShelfHintView.setText("Подборка «" + selectedCatalogShelfTitle + "» загружается.\nПожалуйста, подождите...");
+                        if (btnRefreshShelf != null) btnRefreshShelf.setVisibility(View.GONE);
+                    } else if (!isNetworkAvailable()) {
                         emptyShelfTitleView.setText("Нет подключения к интернету");
                         emptyShelfHintView.setText("Каталог и рекомендации доступны онлайн.\nПодключитесь к Wi-Fi и нажмите кнопку ниже.");
-                        if (btnRefreshShelf != null) btnRefreshShelf.setText("Повторить попытку");
+                        if (btnRefreshShelf != null) {
+                            btnRefreshShelf.setVisibility(View.VISIBLE);
+                            btnRefreshShelf.setText("Повторить попытку");
+                        }
                     } else {
                         emptyShelfTitleView.setText("Каталог пуст");
                         emptyShelfHintView.setText("Не удалось загрузить рекомендации книг.\nНажмите кнопку ниже для повторной загрузки.");
-                        if (btnRefreshShelf != null) btnRefreshShelf.setText("Обновить каталог");
+                        if (btnRefreshShelf != null) {
+                            btnRefreshShelf.setVisibility(View.VISIBLE);
+                            btnRefreshShelf.setText("Обновить каталог");
+                        }
                     }
                 } else if ("search".equals(currentShelf)) {
-                    if (!isNetworkAvailable()) {
+                    if (isLoadingNow) {
+                        emptyShelfTitleView.setText("Идёт поиск...");
+                        emptyShelfHintView.setText("Пожалуйста, подождите, ищем книги в каталоге.");
+                        if (btnRefreshShelf != null) btnRefreshShelf.setVisibility(View.GONE);
+                    } else if (!isNetworkAvailable()) {
                         emptyShelfTitleView.setText("Нет подключения к интернету");
                         emptyShelfHintView.setText("Для поиска книг требуется подключение к сети Wi-Fi.");
-                        if (btnRefreshShelf != null) btnRefreshShelf.setText("Повторить поиск");
+                        if (btnRefreshShelf != null) {
+                            btnRefreshShelf.setVisibility(View.VISIBLE);
+                            btnRefreshShelf.setText("Повторить поиск");
+                        }
                     } else {
                         emptyShelfTitleView.setText("Ничего не найдено");
                         emptyShelfHintView.setText("Попробуйте изменить поисковый запрос или имя автора.");
-                        if (btnRefreshShelf != null) btnRefreshShelf.setText("Очистить поиск");
+                        if (btnRefreshShelf != null) {
+                            btnRefreshShelf.setVisibility(View.VISIBLE);
+                            btnRefreshShelf.setText("Очистить поиск");
+                        }
                     }
                 } else if ("done".equals(currentShelf)) {
                     emptyShelfTitleView.setText("Нет прочитанных книг");
                     emptyShelfHintView.setText("Завершённые книги появятся здесь автоматически после 100% чтения или отметки «Прочитано».");
-                    if (btnRefreshShelf != null) btnRefreshShelf.setText("Обновить список");
+                    if (btnRefreshShelf != null) {
+                        btnRefreshShelf.setVisibility(View.VISIBLE);
+                        btnRefreshShelf.setText("Обновить список");
+                    }
                 } else if ("user_books".equals(currentShelf)) {
-                    emptyShelfTitleView.setText("Личные файлы отсутствуют");
-                    emptyShelfHintView.setText("Здесь отображаются книги (EPUB/FB2), загруженные вами в профиль Яндекс Книг / Букмейта.");
-                    if (btnRefreshShelf != null) btnRefreshShelf.setText("Обновить «Мои файлы»");
+                    if (isLoadingNow) {
+                        emptyShelfTitleView.setText("Загрузка личных файлов...");
+                        emptyShelfHintView.setText("Пожалуйста, подождите...");
+                        if (btnRefreshShelf != null) btnRefreshShelf.setVisibility(View.GONE);
+                    } else {
+                        emptyShelfTitleView.setText("Личные файлы отсутствуют");
+                        emptyShelfHintView.setText("Здесь отображаются книги (EPUB/FB2), загруженные вами в профиль Яндекс Книг / Букмейта.");
+                        if (btnRefreshShelf != null) {
+                            btnRefreshShelf.setVisibility(View.VISIBLE);
+                            btnRefreshShelf.setText("Обновить «Мои файлы»");
+                        }
+                    }
                 } else {
                     emptyShelfTitleView.setText(R.string.empty_shelf_title);
                     emptyShelfHintView.setText(R.string.empty_shelf_hint);
-                    if (btnRefreshShelf != null) btnRefreshShelf.setText("Обновить список книг");
+                    if (btnRefreshShelf != null) {
+                        btnRefreshShelf.setVisibility(View.VISIBLE);
+                        btnRefreshShelf.setText("Обновить список книг");
+                    }
                 }
             }
         } else {
@@ -2936,8 +3105,8 @@ public class MainActivity extends Activity {
         ensureBookOnReadingShelf(book, new Runnable() {
             @Override
             public void run() {
-                // Для книг с полки "Читаю"/"В планах" показываем "Читаю", но не сбрасываем "Прочитано"/"Мои файлы"
-                if (!"done".equals(book.getShelfType()) && !"user_books".equals(book.getShelfType())) {
+                // Для книг с полки "Читаю"/"В планах"/"Мои файлы" показываем "Читаю", но не сбрасываем "Прочитано"
+                if (!"done".equals(book.getShelfType())) {
                     currentShelf = "reading";
                 }
                 if (appSettings.isOnyxReaderPreferred()) {
@@ -2984,10 +3153,15 @@ public class MainActivity extends Activity {
                 ? existing.getShelfType() : book.getShelfType();
         boolean needsPromotionToReading = (existing == null)
                 || "to_read".equals(existingShelf)
+                || "user_books".equals(existingShelf)
                 || "catalog".equals(existingShelf)
                 || "search".equals(existingShelf)
                 || existingShelf == null
                 || existingShelf.isEmpty();
+
+        if ("user_books".equals(existingShelf) || (existing != null && existing.isUserBook())) {
+            book.setUserBook(true);
+        }
 
         if (existing != null && (book.getLibraryCardId() == null || book.getLibraryCardId().isEmpty())) {
             book.setLibraryCardId(existing.getLibraryCardId());

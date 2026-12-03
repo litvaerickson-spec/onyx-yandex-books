@@ -23,6 +23,7 @@ public class Book implements Serializable {
     private long lastReadTimestamp;
     private String libraryCardId;
     private String fileUrl;
+    private boolean isUserBook;
 
     public Book() {
     }
@@ -104,4 +105,7 @@ public class Book implements Serializable {
 
     public String getFileUrl() { return fileUrl; }
     public void setFileUrl(String fileUrl) { this.fileUrl = fileUrl; }
+
+    public boolean isUserBook() { return isUserBook; }
+    public void setUserBook(boolean userBook) { isUserBook = userBook; }
 }

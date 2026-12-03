@@ -535,6 +535,64 @@ public class DeviceRuntimeHarness {
         System.out.println("[harness] DiagSanitizer, BugReport URLs & 3x ZXing QR round-trip: OK");
     }
 
+    private static void testV209RuntimeFixes() throws Exception {
+        // 1. Плотный межстрочный интервал от 0.75x
+        com.onyx.yandexbooks.core.typography.TypographyConfig tc = new com.onyx.yandexbooks.core.typography.TypographyConfig();
+        tc.setLineSpacingMultiplier(0.75f);
+        check(Math.abs(tc.getLineSpacingMultiplier() - 0.75f) < 0.001f,
+                "TypographyConfig must accept 0.75f, got " + tc.getLineSpacingMultiplier());
+        tc.setLineSpacingMultiplier(0.50f);
+        check(Math.abs(tc.getLineSpacingMultiplier() - 0.75f) < 0.001f,
+                "TypographyConfig must clamp below 0.75f, got " + tc.getLineSpacingMultiplier());
+
+        // 2. Потоковый JsonReader для /profile/library_cards (защита от OOM на 48 MB Heap) + фильтр аудиокниг + isUserBook
+        YandexBooksApiClient api = new YandexBooksApiClient(null);
+        String mockLibJson = "{\"meta\":{\"total\":3},\"library_cards\":["
+                + "{\"uuid\":\"c1\",\"state\":\"reading\",\"book\":{\"uuid\":\"b_text\",\"title\":\"Текстовая книга\",\"type\":\"Book\",\"can_be_read\":true,\"authors\":\"Автор 1\",\"authors_objects\":[{\"bio\":\"heavy\"}]}},"
+                + "{\"uuid\":\"c2\",\"state\":\"reading\",\"audiobook\":{\"uuid\":\"b_audio\",\"title\":\"Аудиокнига\",\"type\":\"Audiobook\",\"can_be_listened\":true}},"
+                + "{\"uuid\":\"c3\",\"state\":\"reading\",\"is_uploaded\":true,\"book\":{\"uuid\":\"b_user\",\"title\":\"Личный EPUB\",\"is_uploaded\":true,\"file_url\":\"https://example.com/u.epub\",\"can_be_read\":false}}"
+                + "]}";
+        java.util.List<com.onyx.yandexbooks.core.api.models.Book> acc = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int[] stats = api.streamLibraryPageInto(new java.io.StringReader(mockLibJson), acc, seen);
+        check(stats[0] == 3 && stats[1] == 2 && stats[2] == 3,
+                "streamLibraryPageInto stats mismatch: " + java.util.Arrays.toString(stats));
+        check(acc.size() == 2, "Expected 2 readable books (1 text + 1 user_book, audiobook excluded), got " + acc.size());
+        check("b_text".equals(acc.get(0).getUuid()) && "reading".equals(acc.get(0).getShelfType()) && !acc.get(0).isUserBook(),
+                "First streamed book mismatch");
+        check("b_user".equals(acc.get(1).getUuid()) && "reading".equals(acc.get(1).getShelfType()) && acc.get(1).isUserBook(),
+                "Personal uploaded book must keep isUserBook=true AND shelfType=reading!");
+
+        // 3. Проверка фильтра аудиокниг / can_be_read:false напрямую
+        org.json.JSONObject unreadable = new org.json.JSONObject("{\"uuid\":\"x1\",\"title\":\"Только аудио\",\"type\":\"Book\",\"can_be_read\":false}");
+        check(YandexBooksApiClient.isNonTextOrAudioBookCard(unreadable, unreadable, false),
+                "can_be_read:false catalog card must be rejected");
+        check(!YandexBooksApiClient.isNonTextOrAudioBookCard(unreadable, unreadable, true),
+                "Uploaded user book must never be rejected");
+
+        // 4. EpubFormatting: скрытие display:none и popup-блока .footnotes/.footnote-content без дублирования ссылок
+        String htmlWithPopupNotes = "<html><head><style>.inlineanchor{display:none}</style></head><body>"
+                + "<p>Текст главы с примечанием<span class=\"inlineanchor\">1</span><a href=\"#fn1\">1</a>.</p>"
+                + "<div class=\"footnotes\"><div class=\"footnote-content\" id=\"fn1\"><p>1</p><p>Текст сноски 1</p></div></div>"
+                + "</body></html>";
+        String rich = EpubFormatting.extractRichHtmlText(htmlWithPopupNotes, "OEBPS/ch1.xhtml", null);
+        String plain = EpubFormatting.stripFormattingTokens(rich);
+        check(plain.contains("Текст главы с примечанием") && plain.contains("[1]"),
+                "Main chapter text and [1] marker must survive: " + plain);
+        check(!plain.contains("Текст сноски 1"),
+                "Popup .footnote-content must NOT duplicate at chapter end: " + plain);
+        check(!plain.contains("примечанием1"),
+                "display:none .inlineanchor must NOT leak into text: " + plain);
+
+        // 5. Fallback: отдельная глава notes.xhtml целиком из .footnotes не должна становиться пустой
+        String standaloneNotes = "<html><body><div class=\"footnotes\"><div class=\"footnote-content\" id=\"fn1\"><p>Отдельное примечание</p></div></div></body></html>";
+        String notesPlain = EpubFormatting.stripFormattingTokens(EpubFormatting.extractRichHtmlText(standaloneNotes, "OEBPS/notes.xhtml", null));
+        check(notesPlain.contains("Отдельное примечание"),
+                "Standalone notes.xhtml must remain readable via fallback: " + notesPlain);
+
+        System.out.println("[harness] v2.0.9 OOM stream parser, audiobook filter, 0.75x spacing & EPUB footnotes dedup: OK");
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("=== DeviceRuntimeHarness on Real Android Runtime ===");
         if (Looper.getMainLooper() == null) {
@@ -550,6 +608,7 @@ public class DeviceRuntimeHarness {
                     testEpubCssCfiHyphenation();
                     testApiCfiHelpers();
                     testDiagnosticsAndSanitizer();
+                    testV209RuntimeFixes();
                     System.out.println("=== ALL DEVICE RUNTIME HARNESS TESTS PASSED ===");
                 } catch (Throwable t) {
                     failure.set(t);

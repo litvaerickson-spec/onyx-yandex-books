@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.9] - 2026-12-03
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 72`):** Устранение вылета `OutOfMemoryError` на устройствах с 48 МБ Heap (`#RPT-D465`), плотный межстрочный интервал от `0.75x`, универсальный цикл очистки экрана E-Ink в светлой и тёмной теме, отображение читаемых личных файлов в «Читаю» и «Файлы», доработка каталога (фильтрация аудиокниг, состояние загрузки, подсветка и автопрокрутка выбранной категории), устранение дублирующихся popup-сносок в конце глав EPUB и исправление работы клавиатуры/кнопки «Назад» в форме обратной связи.
+
+### Added
+- **Плотный межстрочный интервал от `0.75x` (`TypographyConfig`, `ReaderActivity`, `ReaderCanvasView`, `TextPaginator`)**:
+  - Снижен минимальный порог `lineSpacingMultiplier` с `0.90f` до `0.75f`, а цикл переключения в `ReaderActivity.cycleLineSpacing` расширен до 8 шагов: `0.75x` → `0.85x` → `0.95x` → `1.00x` → `1.15x` → `1.25x` → `1.50x` → `1.75x`.
+  - В `ReaderCanvasView` вертикальные отступы хитбоксов выделения слов и ссылок масштабируются пропорционально реальному межстрочному зазору, предотвращая перекрытие соседних строк при плотной вёрстке.
+- **Универсальный E-Ink диалог выбора категории каталога (`MainActivity.showCatalogCategoryPickerDialog`)**:
+  - Стандартный системный список заменён на высококонтрастный E-Ink диалог с инвертированной чёрно-белой подсветкой текущей категории (`Color.BLACK` / `Color.WHITE`), автоматической прокруткой прямо к активной строке при открытии и листанием боковыми аппаратными кнопками.
+- **Тест `79` и расширение `DeviceRuntimeHarness` (`tools/verify_core_logic.py`, `tools/emulator/DeviceRuntimeHarness.java`)**:
+  - Добавлена автоматическая проверка всех 9 исправлений `v2.0.9`, включая потоковый разбор `streamLibraryPageInto`, фильтрацию аудиокниг `isNonTextOrAudioBookCard`, скрытие `.footnotes`/`display: none` в `EpubFormatting` и плотный интервал `0.75x`.
+
+### Fixed
+- **Устранён сбой `OutOfMemoryError` на больших библиотеках с 48 МБ Heap (`#RPT-D465`) (`YandexBooksApiClient`, `AndroidManifest.xml`)**:
+  - В `YandexBooksApiClient.loadLibraryPage` внедрён потоковый парсер `streamLibraryPageInto` на базе `android.util.JsonReader` (API 11+) с пропуском тяжёлых неиспользуемых полей JSON, уменьшен размер страницы (`per_page=25` вместо `100`), увеличен лимит пагинации (`page < 200`, до 5000 книг), ограничена длина кэшируемой аннотации (`<= 800` символов), добавлен `android:largeHeap="true"` и перехват `Throwable` с возвратом уже загруженных книг.
+- **Работающая частота обновления экрана E-Ink в светлой и тёмной теме (`ReaderCanvasView`, `ReaderActivity`)**:
+  - Добавлен метод `ReaderCanvasView.triggerEinkFlashRefresh` (краткий 95-мс инверсный кадр `Color.BLACK`/`Color.WHITE` + чистая перерисовка страницы + аппаратный `EpdController.applyGCOnce` / `requestFullRefresh`), вызываемый по счётчику реальных перелистываний (`pageTurnCounter >= refreshInterval`) и по кнопке/долгому нажатию ручного сброса.
+- **Личные файлы (`user_books`) снова видны в «Читаю» (`Book`, `DatabaseHelper`, `YandexBooksApiClient`, `MainActivity`)**:
+  - В таблицу `books` добавлена колонка `is_user_book` с автоматической миграцией и бэкфиллом; вкладка «Файлы» (`getBooksByShelf("user_books")`) отбирает записи по `is_user_book = 1 OR shelf_type = 'user_books'`, благодаря чему открытые или читаемые личные файлы отображаются одновременно и в «Читаю», и в «Файлы».
+- **Корректное состояние загрузки в «Каталоге» (`MainActivity`)**:
+  - Добавлен флаг `isCatalogLoading`, устанавливаемый до `updateEmptyState()`: во время загрузки новой категории по центру показывается *«Загрузка каталога... Пожалуйста, подождите...»*, а кнопка *«Обновить каталог»* скрыта (`View.GONE`).
+- **Фильтрация аудиокниг и надёжная синхронизация каталога с библиотекой (`YandexBooksApiClient`)**:
+  - В `parseBookFromCard` (метод `isNonTextOrAudioBookCard`) и `searchBooks` исключены аудиокниги, подкасты, комиксы и нетекстовые карточки (`can_be_read: false`); в `parseBookFromCard` добавлена поддержка статусов `wishlist`/`in_library`/`saved`, а в `updateBookShelfState` — резервный минимальный `POST /profile/library_cards` с `{"book_uuid":...}`.
+- **Устранение дублирующихся ссылок/сносок в конце глав EPUB (`EpubFormatting`)**:
+  - Реализована поддержка CSS `display: none`, атрибута `hidden` и скрытие служебных popup-блоков `.footnotes` / `.footnote-content` / `aside[epub:type=footnote]` в конце глав с автоматическим фолбэком для отдельных глав-приложений (`notes.xhtml`).
+- **Клавиатура и кнопка «Назад» в окне «Сообщить об ошибке» (`AboutSupportDialogs`)**:
+  - Окно отчёта переведено в режим `SOFT_INPUT_ADJUST_RESIZE` с динамической подгонкой высоты под видимую область экрана (`OnGlobalLayoutListener`), чтобы кнопки «Отмена» и «Отправить» всегда оставались над клавиатурой; добавлена кнопка «Скрыть клав.», обработка `IME_ACTION_DONE`, а нажатие «Назад» при фокусе/открытой клавиатуре сначала скрывает клавиатуру, не закрывая диалог.
+
 ## [v2.0.8] - 2026-11-28
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE / RELEASE CANDIDATE, `versionCode 71`):** Новая иконка приложения в стиле нео-супрематизма, исправление старта сброшенной книги строго с начала, быстрый доступ к «Полный экран», частота полного обновления E-Ink, встроенный шрифт `Merriweather`, «Бионический текст», точная двусторонняя CFI-синхронизация с `ReaderV2`, встроенное EPUB-руководство, раздел «О программе» с анонимной диагностикой, канал обновлений `pre-release` и комплексная доводка интерфейса по итогам живой проверки на Onyx Boox Darwin 5 и Xiaomi Pad 6.

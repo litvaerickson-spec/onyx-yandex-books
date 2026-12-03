@@ -145,6 +145,7 @@ public class EpubFormatting {
         Boolean spaceBottom = null;
         Boolean pageBreakBefore = null;
         Boolean pageBreakAfter = null;
+        Boolean displayNone = null;
 
         void mergeFrom(CssRuleProps other) {
             if (other == null) return;
@@ -160,6 +161,7 @@ public class EpubFormatting {
             if (other.spaceBottom != null) spaceBottom = other.spaceBottom;
             if (other.pageBreakBefore != null) pageBreakBefore = other.pageBreakBefore;
             if (other.pageBreakAfter != null) pageBreakAfter = other.pageBreakAfter;
+            if (other.displayNone != null) displayNone = other.displayNone;
         }
     }
 
@@ -292,7 +294,7 @@ public class EpubFormatting {
             return p.align == '\0' && p.bold == null && p.italic == null && p.underline == null
                     && p.strike == null && p.mono == null && p.noIndent == null && p.quote == null
                     && p.spaceTop == null && p.spaceBottom == null && p.pageBreakBefore == null
-                    && p.pageBreakAfter == null;
+                    && p.pageBreakAfter == null && p.displayNone == null;
         }
 
         private static CssRuleProps parseDeclarations(String decls) {
@@ -363,6 +365,12 @@ public class EpubFormatting {
                 } else if ("page-break-after".equals(prop) || "break-after".equals(prop)) {
                     if (val.contains("always") || val.contains("page")) {
                         p.pageBreakAfter = Boolean.TRUE;
+                    }
+                } else if ("display".equals(prop)) {
+                    if ("none".equals(val) || val.startsWith("none ")) {
+                        p.displayNone = Boolean.TRUE;
+                    } else if (!val.isEmpty()) {
+                        p.displayNone = Boolean.FALSE;
                     }
                 }
             }
@@ -623,8 +631,12 @@ public class EpubFormatting {
             // 3. Короткие ссылки-сноски ([1], [*]) нормализуем к виду [1] для существующих всплывающих сносок
             work = EpubParser.normalizeInlineFootnoteLinks(work);
 
-            // 4. Однопроходный разбор тегов с отслеживанием стека блоков и инлайн-стилей
-            List<String> outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet);
+            // 4. Однопроходный разбор тегов с отслеживанием стека блоков, скрытых блоков и инлайн-стилей
+            List<String> outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true);
+            if (outputBlocks.isEmpty()) {
+                // Защита для отдельных глав-приложений (notes.xhtml), состоящих целиком из блока footnotes
+                outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false);
+            }
 
             StringBuilder out = new StringBuilder(work.length());
             boolean lastWasEmpty = false;
@@ -824,6 +836,7 @@ public class EpubFormatting {
         boolean underlineDelta;
         boolean strikeDelta;
         boolean monoDelta;
+        boolean hiddenDelta;
         String linkTarget;
 
         void setAttrs(String id, String cls) {
@@ -846,11 +859,40 @@ public class EpubFormatting {
         }
     }
 
+    private static boolean hasHtmlHiddenAttr(String attrsStr) {
+        if (attrsStr == null || attrsStr.isEmpty()) return false;
+        String low = attrsStr.toLowerCase(Locale.US);
+        return low.equals("hidden") || low.startsWith("hidden ") || low.startsWith("hidden=")
+                || low.contains(" hidden ") || low.endsWith(" hidden") || low.contains(" hidden=");
+    }
+
+    private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr) {
+        if (tagName == null) return false;
+        if ("div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)) {
+            if (classAttr != null && !classAttr.trim().isEmpty()) {
+                String[] parts = classAttr.trim().toLowerCase(Locale.US).split("\\s+");
+                for (String p : parts) {
+                    if ("footnotes".equals(p) || "footnote-content".equals(p) || "endnotes".equals(p)) {
+                        return true;
+                    }
+                }
+            }
+            if ("aside".equals(tagName) && attrsStr != null && !attrsStr.isEmpty()) {
+                String low = attrsStr.toLowerCase(Locale.US);
+                if (low.contains("footnote") || low.contains("endnote") || low.contains("rearnote")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static List<String> tokenizeHtmlToRichLines(
             String html,
             String baseDir,
             String normChapterHref,
-            CssSheet cssSheet) {
+            CssSheet cssSheet,
+            boolean skipPopupFootnoteBlocks) {
         List<String> lines = new ArrayList<>();
         Stack<Frame> stack = new Stack<>();
 
@@ -870,6 +912,7 @@ public class EpubFormatting {
         boolean underline = false;
         boolean strike = false;
         boolean mono = false;
+        int hiddenDepth = 0;
         String activeLinkTarget = null;
         StringBuilder linkTextBuffer = null;
 
@@ -879,7 +922,7 @@ public class EpubFormatting {
             int lt = html.indexOf('<', i);
             if (lt < 0) lt = len;
 
-            if (lt > i) {
+            if (lt > i && hiddenDepth <= 0) {
                 String chunk = decodeAndCleanTextChunk(html.substring(i, lt));
                 if (!chunk.isEmpty()) {
                     processTextChunk(chunk, lines, curBody, activeLineStyle, stack,
@@ -900,9 +943,11 @@ public class EpubFormatting {
             if (html.startsWith("<![CDATA[", lt)) {
                 int endCdata = html.indexOf("]]>", lt + 9);
                 if (endCdata >= 0) {
-                    String chunk = html.substring(lt + 9, endCdata);
-                    processTextChunk(chunk, lines, curBody, activeLineStyle, stack,
-                            bold, italic, underline, strike, mono, activeLinkTarget, linkTextBuffer);
+                    if (hiddenDepth <= 0) {
+                        String chunk = html.substring(lt + 9, endCdata);
+                        processTextChunk(chunk, lines, curBody, activeLineStyle, stack,
+                                bold, italic, underline, strike, mono, activeLinkTarget, linkTextBuffer);
+                    }
                     i = endCdata + 3;
                 } else {
                     i = len;
@@ -930,19 +975,21 @@ public class EpubFormatting {
             String attrsStr = (spaceIdx > 0 && !isClosing) ? tagInner.substring(spaceIdx + 1) : "";
 
             if ("br".equals(tagName)) {
-                flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
-                        activeLineStyleLocked, activeLinkTarget, linkTextBuffer);
-                activeLinkTarget = null;
-                linkTextBuffer = null;
-                activeLineStyle = stack.peek().blockStyle.copy();
-                activeLineStyleLocked = false;
+                if (hiddenDepth <= 0) {
+                    flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
+                            activeLineStyleLocked, activeLinkTarget, linkTextBuffer);
+                    activeLinkTarget = null;
+                    linkTextBuffer = null;
+                    activeLineStyle = stack.peek().blockStyle.copy();
+                    activeLineStyleLocked = false;
+                }
                 continue;
             }
 
             boolean blockTag = isBlockTagName(tagName);
 
             if (isClosing) {
-                if ("a".equals(tagName) && activeLinkTarget != null) {
+                if ("a".equals(tagName) && activeLinkTarget != null && hiddenDepth <= 0) {
                     closePendingLink(curBody, activeLinkTarget, linkTextBuffer);
                     activeLinkTarget = null;
                     linkTextBuffer = null;
@@ -961,7 +1008,9 @@ public class EpubFormatting {
                     while (stack.size() - 1 >= matchIdx) {
                         Frame f = stack.pop();
                         if (f.linkTarget != null && activeLinkTarget != null) {
-                            closePendingLink(curBody, activeLinkTarget, linkTextBuffer);
+                            if (hiddenDepth <= 0) {
+                                closePendingLink(curBody, activeLinkTarget, linkTextBuffer);
+                            }
                             activeLinkTarget = null;
                             linkTextBuffer = null;
                         }
@@ -970,14 +1019,15 @@ public class EpubFormatting {
                         if (f.underlineDelta) underline = !underline;
                         if (f.strikeDelta) strike = !strike;
                         if (f.monoDelta) mono = !mono;
+                        if (f.hiddenDelta && hiddenDepth > 0) hiddenDepth--;
                         if (f.isBlock) {
                             poppedBlock = true;
-                            if (f.blockStyle != null && f.blockStyle.pageBreakAfter) {
+                            if (hiddenDepth <= 0 && f.blockStyle != null && f.blockStyle.pageBreakAfter) {
                                 emitBreakAfter = true;
                             }
                         }
                     }
-                    if (poppedBlock) {
+                    if (poppedBlock && hiddenDepth <= 0) {
                         flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
                                 activeLineStyleLocked, activeLinkTarget, linkTextBuffer);
                         activeLineStyle = stack.peek().blockStyle.copy();
@@ -1018,6 +1068,33 @@ public class EpubFormatting {
             String alignAttr = extractAttr(attrsStr, "align");
             String styleAttr = extractAttr(attrsStr, "style");
             CssRuleProps css = cssSheet.resolveElement(tagName, idAttr, classAttr, alignAttr, styleAttr, stack);
+            boolean shouldHideTag = Boolean.TRUE.equals(css.displayNone)
+                    || hasHtmlHiddenAttr(attrsStr)
+                    || (skipPopupFootnoteBlocks && isPopupFootnoteContainer(tagName, classAttr, attrsStr));
+
+            if (hiddenDepth > 0 || shouldHideTag) {
+                if (!isSelfClosing && !"img".equals(tagName) && !"hr".equals(tagName) && !"meta".equals(tagName) && !"link".equals(tagName)) {
+                    if (hiddenDepth <= 0 && blockTag) {
+                        flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
+                                activeLineStyleLocked, activeLinkTarget, linkTextBuffer);
+                        activeLinkTarget = null;
+                        linkTextBuffer = null;
+                        activeLineStyle = stack.peek().blockStyle.copy();
+                        activeLineStyleLocked = false;
+                    }
+                    Frame hf = new Frame();
+                    hf.tag = tagName;
+                    hf.isBlock = blockTag;
+                    hf.blockStyle = stack.peek().blockStyle;
+                    hf.setAttrs(idAttr, classAttr);
+                    if (shouldHideTag) {
+                        hf.hiddenDelta = true;
+                        hiddenDepth++;
+                    }
+                    stack.push(hf);
+                }
+                continue;
+            }
 
             if (blockTag) {
                 boolean absorbFirstListChildBlock = ("p".equals(tagName) || "div".equals(tagName))

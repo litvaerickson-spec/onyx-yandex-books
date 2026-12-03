@@ -66,6 +66,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "ALTER TABLE chapters ADD COLUMN opf_item_id TEXT",
                 "ALTER TABLE chapters ADD COLUMN char_count INTEGER DEFAULT 0",
                 "ALTER TABLE books ADD COLUMN file_url TEXT",
+                "ALTER TABLE books ADD COLUMN is_user_book INTEGER DEFAULT 0",
                 "ALTER TABLE books ADD COLUMN linked_audio_uuid TEXT",
                 "ALTER TABLE books ADD COLUMN audio_percent REAL DEFAULT 0",
                 "ALTER TABLE books ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
@@ -78,6 +79,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 db.execSQL(sql);
             } catch (Throwable ignored) {}
         }
+        try {
+            db.execSQL("UPDATE books SET is_user_book = 1 WHERE is_user_book = 0 AND (shelf_type = 'user_books' OR (file_url IS NOT NULL AND file_url != ''))");
+        } catch (Throwable ignored) {}
         // Автовосстановление таблицы chapters, если осталась устаревшая схема с одиночным id TEXT PRIMARY KEY
         Cursor schemaCur = null;
         try {
@@ -130,6 +134,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "document_uuid TEXT," +
                 "cfi TEXT," +
                 "file_url TEXT," +
+                "is_user_book INTEGER DEFAULT 0," +
                 "linked_audio_uuid TEXT," +
                 "audio_percent REAL DEFAULT 0," +
                 "audio_updated_at INTEGER DEFAULT 0" +
@@ -458,6 +463,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         String localShelfType = null;
         String localCardId = null;
         String localFileUrl = null;
+        boolean localIsUserBook = false;
         String localDocUuid = null;
         String bestLocalCfi = null;
         String localLinkedAudioUuid = null;
@@ -469,7 +475,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // 1. Проверяем локальную запись в таблице books
             Cursor c = null;
             try {
-                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at FROM books WHERE uuid = ?", new String[]{book.getUuid()});
+                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book FROM books WHERE uuid = ?", new String[]{book.getUuid()});
                 if (c != null && c.moveToFirst()) {
                     hasLocalRecord = true;
                     double localPercent = c.getDouble(0);
@@ -482,6 +488,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if (cardIdx >= 0) localCardId = c.getString(cardIdx);
                     int fileUrlIdx = c.getColumnIndex("file_url");
                     if (fileUrlIdx >= 0) localFileUrl = c.getString(fileUrlIdx);
+                    int userBookIdx = c.getColumnIndex("is_user_book");
+                    if (userBookIdx >= 0) localIsUserBook = (c.getInt(userBookIdx) == 1);
                     int docIdx = c.getColumnIndex("document_uuid");
                     if (docIdx >= 0) localDocUuid = c.getString(docIdx);
                     int cfiIdx = c.getColumnIndex("cfi");
@@ -729,12 +737,16 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             }
 
+            boolean effectiveIsUserBook = book.isUserBook() || localIsUserBook
+                    || "user_books".equals(book.getShelfType()) || "user_books".equals(localShelfType)
+                    || (book.getFileUrl() != null && !book.getFileUrl().isEmpty())
+                    || (localFileUrl != null && !localFileUrl.isEmpty());
+
             // Определение актуальной полки (Читаю / В планах / Прочитано / Мои файлы):
+            // Личные файлы (is_user_book = 1) всегда видны на вкладке «Файлы», а если читаются — одновременно и в «Читаю».
             String targetShelf;
             if (overrideShelfType != null) {
                 targetShelf = overrideShelfType;
-            } else if ("user_books".equals(book.getShelfType()) || "user_books".equals(localShelfType)) {
-                targetShelf = "user_books";
             } else if (book.getShelfType() != null && ("reading".equals(book.getShelfType()) || "to_read".equals(book.getShelfType()) || "done".equals(book.getShelfType()))) {
                 boolean localReadingIsNewer = "reading".equals(localShelfType) && (hasLocalProgress || bestLocalTs > 0) && (cloudTimestamp <= 0 || bestLocalTs >= cloudTimestamp);
                 boolean localToReadIsNewer = "to_read".equals(localShelfType) && bestLocalTs > 0 && (cloudTimestamp <= 0 || bestLocalTs > cloudTimestamp);
@@ -746,7 +758,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if ("reading".equals(localShelfType) || (effectivePercent > 0.0 && effectivePercent < 99.0)) {
                         targetShelf = "reading";
                     } else {
-                        targetShelf = "to_read";
+                        targetShelf = effectiveIsUserBook ? "user_books" : "to_read";
                     }
                 } else if ("to_read".equals(book.getShelfType()) && ("reading".equals(localShelfType) && (localReadingIsNewer || !localFullySynced))) {
                     targetShelf = "reading";
@@ -761,8 +773,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 } else {
                     targetShelf = book.getShelfType();
                 }
-            } else if (effectivePercent > 0.0 && effectivePercent < 99.0) {
+            } else if ("reading".equals(localShelfType) || (effectivePercent > 0.0 && effectivePercent < 99.0)) {
                 targetShelf = "reading";
+            } else if ("done".equals(localShelfType) || (effectivePercent >= 99.0 && effectiveChapter > 0 && !cloudDoneBlockedByReset)) {
+                targetShelf = "done";
+            } else if (effectiveIsUserBook) {
+                targetShelf = "user_books";
             } else if (localShelfType != null) {
                 targetShelf = localShelfType;
             } else {
@@ -815,6 +831,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (effectiveFileUrl != null && !effectiveFileUrl.isEmpty()) {
                 cv.put("file_url", effectiveFileUrl);
             }
+            book.setUserBook(effectiveIsUserBook);
+            cv.put("is_user_book", effectiveIsUserBook ? 1 : 0);
 
             String effectiveAudioUuid = book.getLinkedAudioUuid();
             if ((effectiveAudioUuid == null || effectiveAudioUuid.isEmpty()) && localLinkedAudioUuid != null && !localLinkedAudioUuid.isEmpty()) {
@@ -999,6 +1017,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         long now = System.currentTimeMillis();
         ContentValues cv = new ContentValues();
         cv.put("shelf_type", shelfType);
+        if ("user_books".equals(prevShelf)) {
+            cv.put("is_user_book", 1);
+        }
         cv.put("last_read_timestamp", System.currentTimeMillis());
         if ("done".equals(shelfType)) {
             clearBookResetOverrideInternal(db, uuid);
@@ -1129,7 +1150,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         Cursor c = null;
         int count = 0;
         try {
-            c = db.rawQuery("SELECT COUNT(*) FROM books WHERE shelf_type = ?", new String[]{shelfType});
+            if ("user_books".equals(shelfType)) {
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE is_user_book = 1 OR shelf_type = 'user_books'", null);
+            } else {
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE shelf_type = ?", new String[]{shelfType});
+            }
             if (c != null && c.moveToFirst()) {
                 count = c.getInt(0);
             }
@@ -1159,7 +1184,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = getReadableDatabase();
         Cursor c = null;
         try {
-            c = db.rawQuery("SELECT * FROM books WHERE shelf_type = ? ORDER BY last_read_timestamp DESC", new String[]{shelfType});
+            if ("user_books".equals(shelfType)) {
+                c = db.rawQuery("SELECT * FROM books WHERE is_user_book = 1 OR shelf_type = 'user_books' ORDER BY last_read_timestamp DESC", null);
+            } else {
+                c = db.rawQuery("SELECT * FROM books WHERE shelf_type = ? ORDER BY last_read_timestamp DESC", new String[]{shelfType});
+            }
             if (c != null) {
                 while (c.moveToNext()) {
                     list.add(parseBookFromCursor(c));
@@ -1216,6 +1245,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         int fileUrlIdx = c.getColumnIndex("file_url");
         if (fileUrlIdx >= 0) {
             b.setFileUrl(c.getString(fileUrlIdx));
+        }
+
+        int userBookIdx = c.getColumnIndex("is_user_book");
+        if (userBookIdx >= 0) {
+            b.setUserBook(c.getInt(userBookIdx) == 1 || "user_books".equals(b.getShelfType()));
+        } else {
+            b.setUserBook("user_books".equals(b.getShelfType()) || (b.getFileUrl() != null && !b.getFileUrl().isEmpty()));
         }
 
         int audioUuidIdx = c.getColumnIndex("linked_audio_uuid");
@@ -1352,8 +1388,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             bookCv.put("last_read_timestamp", System.currentTimeMillis());
         }
         if ("user_books".equals(existingShelf)) {
-            bookCv.put("shelf_type", "user_books");
-        } else if (progress.getPercent() >= 99.0 && (progress.getChapterIndex() > 0 || progress.getPercent() >= 99.9)) {
+            bookCv.put("is_user_book", 1);
+        }
+        if (progress.getPercent() >= 99.0 && (progress.getChapterIndex() > 0 || progress.getPercent() >= 99.9)) {
             bookCv.put("shelf_type", "done");
             clearBookResetOverrideInternal(db, progress.getBookUuid());
         } else {

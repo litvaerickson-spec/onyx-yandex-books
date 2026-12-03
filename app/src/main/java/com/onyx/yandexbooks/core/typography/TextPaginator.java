@@ -518,7 +518,9 @@ public class TextPaginator {
         float availableHeight = Math.max(40f, screenHeight - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx());
 
         Paint.FontMetrics fm = paint.getFontMetrics();
-        float baseLineHeight = Math.max(10f, (fm.bottom - fm.top) * config.getLineSpacingMultiplier());
+        float rawFontHeight = Math.max(10f, fm.bottom - fm.top);
+        float effLineMult = Math.max(0.75f, config.getLineSpacingMultiplier());
+        float baseLineHeight = Math.max(rawFontHeight * 0.72f, rawFontHeight * effLineMult);
         StyleMeasurer measurer = (sharedMeasurer != null) ? sharedMeasurer : new StyleMeasurer(paint);
         ImageDimensionProvider dimProvider = this.imageDimensionProvider;
         float densityScale = (config != null && config.getDensityScale() > 0f) ? config.getDensityScale() : 1.0f;
