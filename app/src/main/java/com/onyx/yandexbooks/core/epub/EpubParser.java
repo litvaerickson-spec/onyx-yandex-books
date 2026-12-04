@@ -1731,7 +1731,16 @@ public class EpubParser {
 
     static String normalizeFootnoteBareToken(String rawLabel) {
         if (rawLabel == null) return null;
-        String s = rawLabel.trim();
+        String s = rawLabel;
+        if (s.indexOf('&') >= 0) {
+            if (s.indexOf("&#") >= 0) {
+                s = decodeNumericEntities(s);
+            }
+            s = s.replace("&nbsp;", " ").replace("&NBSP;", " ")
+                    .replace("&thinsp;", " ").replace("&ensp;", " ").replace("&emsp;", " ")
+                    .replace("&zwj;", "").replace("&zwnj;", "");
+        }
+        s = s.replace('\u00A0', ' ').replace("\u200B", "").replace("\uFEFF", "").trim();
         if (s.startsWith("[") && s.endsWith("]") && s.length() >= 3) {
             s = s.substring(1, s.length() - 1).trim();
         }

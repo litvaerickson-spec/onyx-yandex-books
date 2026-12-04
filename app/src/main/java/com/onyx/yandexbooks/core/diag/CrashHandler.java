@@ -40,6 +40,9 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
         if (installed || context == null) {
             return;
         }
+        try {
+            DiagLogger.initPersistence(context.getApplicationContext().getFilesDir());
+        } catch (Throwable ignored) {}
         Thread.UncaughtExceptionHandler current = Thread.getDefaultUncaughtExceptionHandler();
         if (current instanceof CrashHandler) {
             installed = true;

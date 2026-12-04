@@ -110,6 +110,20 @@ public class YandexBooksApiClient {
                 .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .addNetworkInterceptor(new okhttp3.Interceptor() {
+                    @Override
+                    public Response intercept(Chain chain) throws IOException {
+                        Request req = chain.request();
+                        if (!isYandexOrBookmateHost(req.url().toString())
+                                && (req.header("Authorization") != null || req.header("Auth-Token") != null)) {
+                            req = req.newBuilder()
+                                    .removeHeader("Authorization")
+                                    .removeHeader("Auth-Token")
+                                    .build();
+                        }
+                        return chain.proceed(req);
+                    }
+                })
                 .build();
         this.tokenStorage = tokenStorage;
         this.mainHandler = new Handler(Looper.getMainLooper());
@@ -2212,11 +2226,25 @@ public class YandexBooksApiClient {
                     if (redirectUrl == null) redirectUrl = json.optString("content_url", null);
                     if (redirectUrl == null && json.has("file")) {
                         JSONObject fileObj = json.optJSONObject("file");
-                        if (fileObj != null) redirectUrl = fileObj.optString("url", null);
+                        if (fileObj != null) redirectUrl = fileObj.optString("url", fileObj.optString("download_url", null));
+                    }
+                    if (redirectUrl == null && json.has("upload")) {
+                        JSONObject uploadObj = json.optJSONObject("upload");
+                        if (uploadObj != null) {
+                            redirectUrl = uploadObj.optString("file_url",
+                                    uploadObj.optString("download_url", uploadObj.optString("url", null)));
+                        }
+                    }
+                    if (redirectUrl == null && json.has("book")) {
+                        JSONObject bJson = json.optJSONObject("book");
+                        if (bJson != null) {
+                            redirectUrl = bJson.optString("file_url",
+                                    bJson.optString("download_url", bJson.optString("url", null)));
+                        }
                     }
                     if (redirectUrl == null && json.has("data")) {
                         JSONObject dataObj = json.optJSONObject("data");
-                        if (dataObj != null) redirectUrl = dataObj.optString("url", null);
+                        if (dataObj != null) redirectUrl = dataObj.optString("url", dataObj.optString("file_url", null));
                     }
 
                     if (redirectUrl != null && (redirectUrl.startsWith("http://") || redirectUrl.startsWith("https://"))) {
@@ -2577,6 +2605,8 @@ public class YandexBooksApiClient {
         final String[] uploadPaths = new String[]{
                 BASE_URL + "/uploads/" + bookUuid + "/file",
                 BASE_URL + "/uploads/" + bookUuid + "/content",
+                BASE_URL + "/uploads/" + bookUuid,
+                BASE_URL + "/profile/uploads/" + bookUuid,
                 BASE_URL + "/books/" + bookUuid + "/download"
         };
         if (step >= uploadPaths.length) {
@@ -2635,11 +2665,25 @@ public class YandexBooksApiClient {
                     if (redirectUrl == null) redirectUrl = json.optString("content_url", null);
                     if (redirectUrl == null && json.has("file")) {
                         JSONObject fileObj = json.optJSONObject("file");
-                        if (fileObj != null) redirectUrl = fileObj.optString("url", null);
+                        if (fileObj != null) redirectUrl = fileObj.optString("url", fileObj.optString("download_url", null));
+                    }
+                    if (redirectUrl == null && json.has("upload")) {
+                        JSONObject uploadObj = json.optJSONObject("upload");
+                        if (uploadObj != null) {
+                            redirectUrl = uploadObj.optString("file_url",
+                                    uploadObj.optString("download_url", uploadObj.optString("url", null)));
+                        }
+                    }
+                    if (redirectUrl == null && json.has("book")) {
+                        JSONObject bJson = json.optJSONObject("book");
+                        if (bJson != null) {
+                            redirectUrl = bJson.optString("file_url",
+                                    bJson.optString("download_url", bJson.optString("url", null)));
+                        }
                     }
                     if (redirectUrl == null && json.has("data")) {
                         JSONObject dataObj = json.optJSONObject("data");
-                        if (dataObj != null) redirectUrl = dataObj.optString("url", null);
+                        if (dataObj != null) redirectUrl = dataObj.optString("url", dataObj.optString("file_url", null));
                     }
 
                     if (redirectDepth < 3 && redirectUrl != null && (redirectUrl.startsWith("http://") || redirectUrl.startsWith("https://"))) {

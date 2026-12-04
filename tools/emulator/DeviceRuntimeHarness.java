@@ -637,16 +637,17 @@ public class DeviceRuntimeHarness {
         // а основной текст книги (даже при обратной ссылке ↑ на id абзаца) и всплывающие сноски — работать.
         String chHtml1 = "<html><body>"
                 + "<p id=\"ref1\">Первый абзац книги с примечанием<a href=\"#fn1\">1</a>.</p>"
-                + "<p>Второй абзац книги со сноской<a id=\"ref2\" href=\"#fn2\">2</a>.</p>"
+                + "<p>Второй абзац книги со сноской<a id=\"ref2\" href=\"#fn2\">&nbsp;2&nbsp;</a>.</p>"
                 + "<p>Третий абзац с заголовком сноски<a href=\"#fn3\">3</a> и якорем<a href=\"#fn4\">4</a>.</p>"
-                + "<p>Четвёртый абзац со сноской в диве<a href=\"#fn5\">5</a>.</p>"
+                + "<p>Четвёртый абзац со сноской в диве<a href=\"#fn5\">5</a> и числом до якоря<a href=\"#fn6\">6</a>.</p>"
                 + "<hr/><h3>Примечания</h3>"
                 + "<p id=\"fn1\"><a href=\"#ref1\">1</a> Текст первой сноски в p#fn1.</p>"
                 + "<p><a id=\"fn2\" href=\"#ref2\">2</a> Текст второй сноски через a#fn2 с backlink.</p>"
-                + "<h4 id=\"fn3\">3</h4><p>Текст третьей сноски после h4#fn3.</p>"
+                + "<h4 id=\"fn3\">3</h4><p>Текст третьей сноски после h4#fn3.</p><p>Второй абзац третьей сноски.</p>"
                 + "<a id=\"fn4\"></a><p>Текст четвёртой сноски после голого якоря a#fn4.</p>"
                 + "<div class=\"footnote\" id=\"fn5\"><p>Текст пятой сноски в div.footnote.</p></div>"
-                + "<aside epub:type=\"footnote\"><p>Текст шестой сноски в aside.</p></aside>"
+                + "<p><b>6.</b> <span id=\"fn6\"></span>Текст шестой сноски с числом до якоря.</p>"
+                + "<aside epub:type=\"footnote\"><p>Текст седьмой сноски в aside.</p></aside>"
                 + "</body></html>";
         String plain1 = EpubFormatting.stripFormattingTokens(
                 EpubFormatting.extractRichHtmlText(chHtml1, "OEBPS/ch1.xhtml", null));
@@ -656,16 +657,18 @@ public class DeviceRuntimeHarness {
                 && plain1.contains("Четвёртый абзац со сноской в диве"),
                 "Main book paragraphs must NEVER be hidden by footnote backlinks: " + plain1);
         check(plain1.contains("[1]") && plain1.contains("[2]") && plain1.contains("[3]")
-                && plain1.contains("[4]") && plain1.contains("[5]"),
-                "Inline clickable footnote markers [1]..[5] must stay in chapter text: " + plain1);
+                && plain1.contains("[4]") && plain1.contains("[5]") && plain1.contains("[6]"),
+                "Inline clickable footnote markers [1]..[6] must stay in chapter text: " + plain1);
         check(!plain1.contains("Текст первой сноски")
                 && !plain1.contains("Текст второй сноски")
                 && !plain1.contains("Текст третьей сноски")
+                && !plain1.contains("Второй абзац третьей сноски")
                 && !plain1.contains("Текст четвёртой сноски")
                 && !plain1.contains("Текст пятой сноски")
                 && !plain1.contains("Текст шестой сноски")
+                && !plain1.contains("Текст седьмой сноски")
                 && !plain1.contains("Примечания"),
-                "ALL chapter-end footnote texts and dangling Примечания header must be stripped: " + plain1);
+                "ALL chapter-end footnote texts (including multi-para & leading-number) and Примечания must be stripped: " + plain1);
 
         // 2. Полный цикл EPUB через EpubParser.parseEpubFull: всплывающая сноска извлекается, а в конце главы её текста нет
         java.io.File workTmpDir = new java.io.File("/data/local/tmp");

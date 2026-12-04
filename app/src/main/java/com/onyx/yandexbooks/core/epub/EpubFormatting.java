@@ -1011,7 +1011,8 @@ public class EpubFormatting {
         while (m.find()) {
             String attrs = m.group(1);
             String inner = m.group(2);
-            String cleanInner = inner != null ? HTML_TAG_STRIP_PATTERN.matcher(inner).replaceAll("").trim() : "";
+            String cleanInner = inner != null ? HTML_TAG_STRIP_PATTERN.matcher(inner).replaceAll("") : "";
+            cleanInner = decodeAndCleanTextChunk(cleanInner).replace('\u00A0', ' ').replace("\u200B", "").trim();
             String bare = EpubParser.normalizeFootnoteBareToken(cleanInner);
             if (bare == null) continue;
 
@@ -1047,8 +1048,9 @@ public class EpubFormatting {
         if (html == null || targetIds == null || targetIds.isEmpty() || afterOpenGt < 0 || afterOpenGt >= html.length()) {
             return false;
         }
-        int limit = Math.min(html.length(), afterOpenGt + 220);
+        int limit = Math.min(html.length(), afterOpenGt + 280);
         int pos = afterOpenGt;
+        int visiblePrefixChars = 0;
         while (pos < limit) {
             char c = html.charAt(pos);
             if (Character.isWhitespace(c)) {
@@ -1056,13 +1058,25 @@ public class EpubFormatting {
                 continue;
             }
             if (c != '<') {
-                // Встретили видимый текст до якоря — это не стартовый якорь сноски
-                return false;
+                // Допускаем короткий префикс вида "1. ", "[1] ", "Прим. 1: " до якоря сноски внутри <p>1. <a id="fn1"/>...</p>
+                visiblePrefixChars++;
+                if (visiblePrefixChars > 24) {
+                    return false;
+                }
+                pos++;
+                continue;
             }
             int gt = findTagEnd(html, pos + 1);
             if (gt < 0 || gt >= limit) return false;
             String inner = html.substring(pos + 1, gt).trim();
             if (inner.startsWith("/")) {
+                String closeTag = inner.substring(1).trim().toLowerCase(Locale.US);
+                if ("a".equals(closeTag) || "span".equals(closeTag) || "sup".equals(closeTag)
+                        || "b".equals(closeTag) || "strong".equals(closeTag) || "em".equals(closeTag)
+                        || "i".equals(closeTag) || "small".equals(closeTag)) {
+                    pos = gt + 1;
+                    continue;
+                }
                 return false;
             }
             int sp = firstWhitespace(inner);
@@ -1178,14 +1192,21 @@ public class EpubFormatting {
         if (isContainerTag) {
             if (hasClassToken(classAttr, "footnotes")
                     || hasClassToken(classAttr, "footnote-content")
+                    || hasClassToken(classAttr, "footnote-text")
                     || hasClassToken(classAttr, "footnote")
                     || hasClassToken(classAttr, "endnotes")
+                    || hasClassToken(classAttr, "endnote-text")
                     || hasClassToken(classAttr, "endnote")
                     || hasClassToken(classAttr, "rearnote")
                     || hasClassToken(classAttr, "note-content")
+                    || hasClassToken(classAttr, "note-body")
                     || hasClassToken(classAttr, "footnote-body")
                     || hasClassToken(classAttr, "footnote-item")
                     || hasClassToken(classAttr, "footnotes-block")
+                    || hasClassToken(classAttr, "footnotes-list")
+                    || hasClassToken(classAttr, "footnotelist")
+                    || hasClassToken(classAttr, "endnotes-list")
+                    || hasClassToken(classAttr, "notes-list")
                     || hasClassToken(classAttr, "notes-block")
                     || hasClassToken(classAttr, "fb2-notes")) {
                 return true;
@@ -1430,12 +1451,16 @@ public class EpubFormatting {
                 }
             }
             boolean matchedPendingBody = false;
+            boolean inChapterTail = lt >= (len / 2);
             if (skipPopupFootnoteBlocks && hiddenDepth <= 0 && pendingFootnoteBodyParagraph
                     && !matchedPopupContainer && !matchedSameChapterBlock && !matchedStandaloneFootnoteAnchor) {
                 if ("p".equals(tagName) || "div".equals(tagName) || "li".equals(tagName)
                         || "dd".equals(tagName) || "blockquote".equals(tagName)) {
                     matchedPendingBody = true;
-                    pendingFootnoteBodyParagraph = false;
+                    // В хвостовой части главы многоабзацные сноски продолжаются до следующего несносочного заголовка/секции
+                    if (!inChapterTail) {
+                        pendingFootnoteBodyParagraph = false;
+                    }
                 } else if (blockTag) {
                     pendingFootnoteBodyParagraph = false;
                 }
