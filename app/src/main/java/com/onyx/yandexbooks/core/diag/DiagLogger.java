@@ -90,11 +90,25 @@ public final class DiagLogger {
         String cleanMsg = DiagSanitizer.capLength(
                 DiagSanitizer.sanitize(message != null ? message.replace('\n', ' ').replace('\r', ' ').trim() : ""),
                 MAX_MESSAGE_LEN);
+        String body = level + "/" + safeTag + ": " + cleanMsg;
         String ts = formatTime(System.currentTimeMillis());
-        String line = "[" + ts + "] " + level + "/" + safeTag + ": " + cleanMsg;
+        String line = "[" + ts + "] " + body;
         final String snapshotToSave;
         final File targetFile;
         synchronized (LOCK) {
+            // Защита от замусоривания кольцевого буфера повторяющимися однотипными ошибками (например, офлайн-DNS)
+            int skipCheck = Math.max(0, RING.size() - 6);
+            int idxCheck = 0;
+            for (String existing : RING) {
+                if (idxCheck++ >= skipCheck) {
+                    int closeBr = existing.indexOf("] ");
+                    String existingBody = (closeBr >= 0 && closeBr + 2 < existing.length())
+                            ? existing.substring(closeBr + 2) : existing;
+                    if (body.equals(existingBody)) {
+                        return;
+                    }
+                }
+            }
             while (RING.size() >= MAX_ENTRIES) {
                 RING.pollFirst();
             }

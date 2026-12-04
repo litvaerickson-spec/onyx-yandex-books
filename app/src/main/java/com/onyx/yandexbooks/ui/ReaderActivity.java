@@ -256,6 +256,17 @@ public class ReaderActivity extends Activity {
         }
     };
 
+    private boolean isNetworkAvailable() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                android.net.NetworkInfo netInfo = cm.getActiveNetworkInfo();
+                return netInfo != null && netInfo.isConnected();
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
     private void scheduleAutoSaveProgress() {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         autoSaveHandler.postDelayed(autoSaveRunnable, 1500L);
@@ -640,7 +651,9 @@ public class ReaderActivity extends Activity {
                     autoSaveHandler.removeCallbacks(autoSaveRunnable);
                     if (userHasInteracted && !isPaginating) {
                         saveProgress();
-                        syncManager.flushOfflineQueue();
+                        if (!isLocalOnlyBook && isNetworkAvailable() && syncManager != null) {
+                            syncManager.flushOfflineQueue();
+                        }
                     }
                     finish();
                 }
@@ -6724,7 +6737,7 @@ public class ReaderActivity extends Activity {
                 }
                 if (syncManager != null) {
                     attachReadingSessionStats(progress, true);
-                    syncManager.saveAndSyncProgress(progress, true, null);
+                    syncManager.saveAndSyncProgress(progress, isNetworkAvailable(), null);
                 }
                 if (apiClient != null) {
                     apiClient.updateBookShelfState(bookUuid, cardId, "done", new YandexBooksApiClient.ApiCallback<Boolean>() {
@@ -6946,7 +6959,7 @@ public class ReaderActivity extends Activity {
                     lastSavedCloudSignature = sig;
                     lastCloudPushElapsedMs = elapsedNow;
                     attachReadingSessionStats(progress, true);
-                    syncManager.saveAndSyncProgress(progress, true, null);
+                    syncManager.saveAndSyncProgress(progress, isNetworkAvailable(), null);
                 }
             }
         } catch (Throwable t) {
@@ -6986,7 +6999,7 @@ public class ReaderActivity extends Activity {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
             saveProgress();
-            if (!isLocalOnlyBook && syncManager != null) {
+            if (!isLocalOnlyBook && syncManager != null && isNetworkAvailable()) {
                 syncManager.flushOfflineQueue();
             }
         }
@@ -7026,7 +7039,7 @@ public class ReaderActivity extends Activity {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
             saveProgress();
-            if (!isLocalOnlyBook && syncManager != null) {
+            if (!isLocalOnlyBook && syncManager != null && isNetworkAvailable()) {
                 syncManager.flushOfflineQueue();
             }
         }

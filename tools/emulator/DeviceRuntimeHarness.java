@@ -487,6 +487,12 @@ public class DeviceRuntimeHarness {
         String dump = DiagLogger.dumpFormatted();
         check(!dump.contains("y0_AgAAAA"), "Ring log dump must remain sanitized");
         DiagLogger.clear();
+        for (int i = 0; i < 10; i++) {
+            DiagLogger.w("SyncManager", "Send progress failed, queued: Unable to resolve host");
+        }
+        check(DiagLogger.getEntryCount() == 1,
+                "Repeated identical DiagLogger warnings must be deduplicated, got " + DiagLogger.getEntryCount());
+        DiagLogger.clear();
 
         String rid = BugReportPayload.generateReportId();
         check(rid.matches("^#RPT-[0-9A-F]{4}$"), "Invalid reportId format: " + rid);

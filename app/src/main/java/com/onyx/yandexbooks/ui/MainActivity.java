@@ -349,7 +349,9 @@ public class MainActivity extends Activity {
         } else {
             isAuthLaunching = false;
             loadBooks(currentShelf);
-            syncManager.flushOfflineQueue();
+            if (isNetworkAvailable()) {
+                syncManager.flushOfflineQueue();
+            }
             checkAppUpdate(false);
             scheduleCrashRecoveryDialogIfNeeded();
         }

@@ -26,7 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Убраны тексты сносок из конца глав EPUB (`EpubFormatting`, `CacheManager`)**:
   - В `EpubFormatting` добавлен `collectSameChapterFootnoteTargetIds`: перед нормализацией ссылок собираются локальные `#id` сносок, на которые ссылаются маркеры `[1]..[N]` внутри главы и чьё определение расположено ниже ссылки (защита от ложного скрытия абзацев по обратным ссылкам `↑`).
   - Блоки определений сносок (`p`, `li`, `dd`, `div`, `section`, `aside`, `article`, `blockquote` с собственным `id` или вложенным стартовым якорем `<a id/name>` / `<span id>` / `<sup id>`, а также классы `.footnote`, `.endnote`, `.notes`, `role="doc-footnote"`) полностью скрываются из основного потока главы, а `trimTrailingFootnoteSectionArtifacts` убирает висячий заголовок «Примечания» / «Сноски» и пустые разделители в конце главы.
-  - Флаг формата кэша повышен с `format_v205.flag` до `format_v210.flag` для автоматического однократного переразбора ранее сохранённых книг.
+  - Флаг формата кэша повышен с `format_v205.flag` до `format_v210.flag` для автоматического однократного переразбора ранее сохранённых книг; в `normalizeFootnoteBareToken` добавлено декодирование `&nbsp;` / числовых сущностей, в `startsWithFootnoteAnchorId` поддержан префикс до якоря (`1. <a id="fn1">`) и многоабзацные сноски в хвосте главы.
+- **Устранение фонового DNS-спама и перезаписи лога при чтении офлайн (`#RPT-3BC4`) (`ReaderActivity`, `MainActivity`, `SyncManager`, `DiagLogger`)**:
+  - В `ReaderActivity.saveProgress`, `markBookCompletedAtEnd`, `onPause`, `onBackPressed`, `btnReaderBack`, `MainActivity.checkAuthAndLoad` и `SyncManager` добавлена проверка `ConnectivityManager`: без интернета позиция сразу ложится в офлайн-очередь без холостых запросов к GraphQL/REST.
+  - В `DiagLogger` добавлены дедупликация подряд идущих однотипных предупреждений и сохранение хвоста ошибок в `diag_tail.txt`, чтобы отчёт об ошибке не терял историю при перезапуске.
 
 ## [v2.0.9] - 2026-12-03
 

@@ -26,6 +26,7 @@ public class SyncManager {
         void onSyncFinished(int count);
     }
 
+    private final Context appContext;
     private final DatabaseHelper dbHelper;
     private final YandexBooksApiClient apiClient;
     private final TokenStorage tokenStorage;
@@ -88,9 +89,22 @@ public class SyncManager {
     }
 
     public SyncManager(Context context, YandexBooksApiClient apiClient) {
+        this.appContext = context != null ? context.getApplicationContext() : null;
         this.dbHelper = DatabaseHelper.getInstance(context);
         this.apiClient = apiClient;
         this.tokenStorage = context != null ? new TokenStorage(context) : null;
+    }
+
+    private static boolean isNetworkConnected(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            }
+        } catch (Throwable ignored) {}
+        return true;
     }
 
     private long currentAuthEpoch() {
@@ -139,8 +153,8 @@ public class SyncManager {
             markBookSavedRecently(localProgress.getBookUuid());
             dbHelper.saveProgress(localProgress);
 
-            if (!isOnline) {
-                // Офлайн-режим: добавляем в очередь синхронизации
+            if (!isOnline || !isNetworkConnected(appContext)) {
+                // Офлайн-режим: добавляем в очередь синхронизации без лишних сетевых запросов и засорения лога
                 dbHelper.enqueueOfflineProgress(localProgress);
                 Log.d(TAG, "Device is offline. Progress enqueued for future sync: " + localProgress.getPercent() + "%");
                 if (callback != null) {
@@ -293,6 +307,10 @@ public class SyncManager {
     }
 
     public void flushOfflineQueue(final SyncCompleteCallback onComplete) {
+        if (!isNetworkConnected(appContext)) {
+            if (onComplete != null) onComplete.onSyncFinished(0);
+            return;
+        }
         List<ReadingProgress> queue = dbHelper.getUnsyncedProgressList();
         List<com.onyx.yandexbooks.core.api.models.Book> pendingResets = dbHelper.getBooksNeedingCloudReset();
         if (queue.isEmpty() && pendingResets.isEmpty()) {
