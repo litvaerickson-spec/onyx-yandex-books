@@ -48,13 +48,15 @@ public class CacheManager {
     private final DatabaseHelper dbHelper;
     private final LruCache<String, Bitmap> imageCache;
     private final java.util.concurrent.ConcurrentHashMap<String, int[]> imageDimCache = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.concurrent.ExecutorService bookPrepExecutor = java.util.concurrent.Executors.newFixedThreadPool(4);
-    private final java.util.concurrent.ExecutorService backgroundMaintExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
-    private final java.util.concurrent.ConcurrentHashMap<String, List<BookReadyCallback>> inFlightPrep = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> prepCancelFlags = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong> bookDeleteEpochs = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.concurrent.ConcurrentHashMap<String, Boolean> bgUpgradeInFlight = new java.util.concurrent.ConcurrentHashMap<>();
-    private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    // Общие на процесс пулы и синхронизаторы подготовки книг: исключают гонки между MainActivity, ReaderActivity и recreate()
+    private static final java.util.concurrent.ExecutorService bookPrepExecutor = java.util.concurrent.Executors.newFixedThreadPool(4);
+    private static final java.util.concurrent.ExecutorService backgroundMaintExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.ConcurrentHashMap<String, List<BookReadyCallback>> inFlightPrep = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, List<PrepStageListener>> inFlightStageListeners = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> prepCancelFlags = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong> bookDeleteEpochs = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> bgUpgradeInFlight = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
     public interface DownloadProgressCallback {
         void onProgress(int downloadedCount, int totalCount);
@@ -65,6 +67,10 @@ public class CacheManager {
     public interface BookReadyCallback {
         void onReady(List<Chapter> chapters);
         void onError(String message);
+    }
+
+    public interface PrepStageListener {
+        void onStageChanged(String stageMessage);
     }
 
     private static class ImageBitmapCache extends LruCache<String, Bitmap> {
@@ -577,6 +583,27 @@ public class CacheManager {
         }
         apiClient.cancelBookDownloads(bookUuid);
         inFlightPrep.remove(bookUuid);
+        inFlightStageListeners.remove(bookUuid);
+    }
+
+    private void notifyInFlightStage(final String bookUuid, final String stageMessage) {
+        if (bookUuid == null || stageMessage == null) return;
+        final List<PrepStageListener> listeners = inFlightStageListeners.get(bookUuid);
+        if (listeners == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                List<PrepStageListener> copy;
+                synchronized (listeners) {
+                    copy = new ArrayList<>(listeners);
+                }
+                for (PrepStageListener l : copy) {
+                    if (l != null) {
+                        try { l.onStageChanged(stageMessage); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        });
     }
 
     public boolean isChapterCached(String bookUuid, String chapterId) {
@@ -936,6 +963,7 @@ public class CacheManager {
         String directFileUrl = bookMeta != null ? bookMeta.getFileUrl() : null;
         boolean isUserBook = bookMeta != null && (bookMeta.isUserBook() || "user_books".equals(bookMeta.getShelfType()));
 
+        notifyInFlightStage(bookUuid, "Скачивание файла книги...");
         apiClient.downloadBookEpub(bookUuid, directFileUrl, isUserBook, epubFile, new YandexBooksApiClient.ApiCallback<File>() {
             @Override
             public void onSuccess(final File downloadedFile) {
@@ -948,6 +976,7 @@ public class CacheManager {
                     }
                     return;
                 }
+                notifyInFlightStage(bookUuid, "Разбор глав и оглавления...");
                 bookPrepExecutor.execute(new Runnable() {
                     @Override
                     public void run() {
@@ -971,12 +1000,21 @@ public class CacheManager {
                                 if (getDeleteEpoch(bookUuid) != startEpoch) {
                                     try { downloadedFile.delete(); } catch (Throwable ignored) {}
                                 }
+                                mainHandler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (callback != null) callback.onError("Загрузка отменена");
+                                    }
+                                });
                                 return;
                             }
                             if (parsed == null || parsed.chapters.isEmpty()) {
-                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Parsed 0 chapters from downloaded book (" + downloadedFile.length() + " B)");
-                                try { downloadedFile.delete(); } catch (Throwable ignored) {}
-                                dbHelper.updateBookDownloaded(bookUuid, false);
+                                long fLen = downloadedFile.exists() ? downloadedFile.length() : 0L;
+                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Parsed 0 chapters from downloaded book (" + fLen + " B)");
+                                if (getDeleteEpoch(bookUuid) == startEpoch && downloadedFile.exists()) {
+                                    try { downloadedFile.delete(); } catch (Throwable ignored) {}
+                                    dbHelper.updateBookDownloaded(bookUuid, false);
+                                }
                             } else {
                                 parsedChapters = saveParsedBookChapters(bookUuid, parsed);
                                 com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Book parsed OK: chapters=" + parsedChapters.size()
@@ -985,8 +1023,10 @@ public class CacheManager {
                         } catch (Throwable e) {
                             Log.e(TAG, "Error parsing downloaded EPUB", e);
                             com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Error parsing downloaded book", e);
-                            try { downloadedFile.delete(); } catch (Throwable ignored) {}
-                            dbHelper.updateBookDownloaded(bookUuid, false);
+                            if (getDeleteEpoch(bookUuid) == startEpoch && downloadedFile.exists()) {
+                                try { downloadedFile.delete(); } catch (Throwable ignored) {}
+                                dbHelper.updateBookDownloaded(bookUuid, false);
+                            }
                         }
 
                         final List<Chapter> finalChapters = parsedChapters;
@@ -1037,6 +1077,7 @@ public class CacheManager {
 
     private void notifyInFlightReady(final String bookUuid, final List<Chapter> chapters) {
         final List<BookReadyCallback> waiters = inFlightPrep.remove(bookUuid);
+        inFlightStageListeners.remove(bookUuid);
         if (waiters == null) return;
         mainHandler.post(new Runnable() {
             @Override
@@ -1047,7 +1088,12 @@ public class CacheManager {
                 }
                 for (BookReadyCallback cb : copy) {
                     if (cb != null) {
-                        try { cb.onReady(chapters); } catch (Throwable ignored) {}
+                        try {
+                            cb.onReady(chapters);
+                        } catch (Throwable t) {
+                            Log.e(TAG, "Unhandled error in BookReadyCallback.onReady", t);
+                            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "BookReadyCallback.onReady error", t);
+                        }
                     }
                 }
             }
@@ -1056,6 +1102,7 @@ public class CacheManager {
 
     private void notifyInFlightError(final String bookUuid, final String message) {
         final List<BookReadyCallback> waiters = inFlightPrep.remove(bookUuid);
+        inFlightStageListeners.remove(bookUuid);
         if (waiters == null) return;
         mainHandler.post(new Runnable() {
             @Override
@@ -1066,7 +1113,12 @@ public class CacheManager {
                 }
                 for (BookReadyCallback cb : copy) {
                     if (cb != null) {
-                        try { cb.onError(message); } catch (Throwable ignored) {}
+                        try {
+                            cb.onError(message);
+                        } catch (Throwable t) {
+                            Log.e(TAG, "Unhandled error in BookReadyCallback.onError", t);
+                            com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "BookReadyCallback.onError error", t);
+                        }
                     }
                 }
             }
@@ -1078,6 +1130,11 @@ public class CacheManager {
      * Дедуплицирует параллельные запросы на подготовку одной и той же книги.
      */
     public void ensureBookReady(final String bookUuid, final String bookTitle, final BookReadyCallback callback) {
+        ensureBookReady(bookUuid, bookTitle, callback, null);
+    }
+
+    public void ensureBookReady(final String bookUuid, final String bookTitle, final BookReadyCallback callback,
+                                final PrepStageListener stageListener) {
         final File epub = getEpubFile(bookUuid);
         List<Chapter> chapters = dbHelper.getChapters(bookUuid);
 
@@ -1093,6 +1150,16 @@ public class CacheManager {
         List<BookReadyCallback> newWaiters = new ArrayList<>();
         if (callback != null) newWaiters.add(callback);
         List<BookReadyCallback> existingWaiters = inFlightPrep.putIfAbsent(bookUuid, newWaiters);
+        if (stageListener != null) {
+            List<PrepStageListener> newStageList = new ArrayList<>();
+            newStageList.add(stageListener);
+            List<PrepStageListener> existingStageList = inFlightStageListeners.putIfAbsent(bookUuid, newStageList);
+            if (existingStageList != null) {
+                synchronized (existingStageList) {
+                    existingStageList.add(stageListener);
+                }
+            }
+        }
         if (existingWaiters != null) {
             if (callback != null) {
                 synchronized (existingWaiters) {
@@ -1117,6 +1184,7 @@ public class CacheManager {
         // Если EPUB/FB2 файл уже на устройстве, но список глав неполный, повреждён или кэш от старой версии:
         if (epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)
                 && ((chapters == null || chapters.size() <= 1) || !isFormattedCacheCurrent(bookUuid) || !isChapterCacheValid(bookUuid, chapters))) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "ensureBookReady: reparse existing (" + epub.length() + " B)");
             reparseAndSaveBookInternal(bookUuid, bookTitle, sharedCallback);
             return;
         }
@@ -1126,6 +1194,7 @@ public class CacheManager {
         }
 
         // Скачиваем книгу
+        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "ensureBookReady: download");
         downloadBookAsync(bookUuid, bookTitle, new DownloadProgressCallback() {
             @Override
             public void onProgress(int downloadedCount, int totalCount) {}
@@ -1235,10 +1304,17 @@ public class CacheManager {
         final long startEpoch = getDeleteEpoch(bookUuid);
         final java.util.concurrent.atomic.AtomicBoolean cancelFlag = createFreshCancelFlag(bookUuid);
         if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
+            notifyInFlightStage(bookUuid, "Разбор глав и оглавления...");
             bookPrepExecutor.execute(new Runnable() {
                 @Override
                 public void run() {
                     if (cancelFlag.get() || getDeleteEpoch(bookUuid) != startEpoch) {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (callback != null) callback.onError("Загрузка отменена");
+                            }
+                        });
                         return;
                     }
                     List<Chapter> parsedChapters = null;
@@ -1246,12 +1322,20 @@ public class CacheManager {
                     try {
                         EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, getEpubFontsDir(bookUuid), cancelFlag);
                         if (cancelFlag.get() || getDeleteEpoch(bookUuid) != startEpoch) {
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (callback != null) callback.onError("Загрузка отменена");
+                                }
+                            });
                             return;
                         }
                         if (parsed == null || parsed.chapters.isEmpty()) {
-                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse produced 0 chapters (" + epub.length() + " B)");
-                            try { epub.delete(); } catch (Throwable ignored) {}
-                            dbHelper.updateBookDownloaded(bookUuid, false);
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse produced 0 chapters (" + (epub.exists() ? epub.length() : 0L) + " B)");
+                            if (getDeleteEpoch(bookUuid) == startEpoch && epub.exists()) {
+                                try { epub.delete(); } catch (Throwable ignored) {}
+                                dbHelper.updateBookDownloaded(bookUuid, false);
+                            }
                         } else {
                             parsedChapters = saveParsedBookChapters(bookUuid, parsed);
                             com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Reparse OK: chapters=" + parsedChapters.size()
@@ -1260,8 +1344,10 @@ public class CacheManager {
                     } catch (Throwable e) {
                         Log.e(TAG, "Error reparsing EPUB", e);
                         com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Error reparsing book", e);
-                        try { epub.delete(); } catch (Throwable ignored) {}
-                        dbHelper.updateBookDownloaded(bookUuid, false);
+                        if (getDeleteEpoch(bookUuid) == startEpoch && epub.exists()) {
+                            try { epub.delete(); } catch (Throwable ignored) {}
+                            dbHelper.updateBookDownloaded(bookUuid, false);
+                        }
                     }
 
                     final List<Chapter> res = parsedChapters;
@@ -1269,6 +1355,7 @@ public class CacheManager {
                         @Override
                         public void run() {
                             if (cancelFlag.get() || getDeleteEpoch(bookUuid) != startEpoch) {
+                                if (callback != null) callback.onError("Загрузка отменена");
                                 return;
                             }
                             if (res != null && !res.isEmpty()) {

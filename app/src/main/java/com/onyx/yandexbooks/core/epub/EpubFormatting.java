@@ -174,18 +174,41 @@ public class EpubFormatting {
     private static final Pattern HTML_ENTITY_NUM_PATTERN = Pattern.compile("&#(x[0-9a-fA-F]+|[0-9]+);");
     private static final Pattern IMG_TAG_PATTERN = Pattern.compile("<img\\b[^>]*?src\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?>", Pattern.CASE_INSENSITIVE);
     private static final Pattern SVG_IMG_PATTERN = Pattern.compile("<image\\b[^>]*?(?:xlink:href|href)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?>", Pattern.CASE_INSENSITIVE);
-    private static final Pattern BODY_TAG_PATTERN = Pattern.compile("(?is)<body\\b[^>]*>(.*)</body>");
     private static final Pattern STRIP_HEAD_PATTERN = Pattern.compile("(?is)<(script|style|head)\\b[^>]*>.*?</\\1>");
     private static final Pattern HR_TAG_PATTERN = Pattern.compile("(?i)<hr\\b[^>]*/?>");
-    private static final Pattern EMPTY_P_TAG_PATTERN = Pattern.compile("(?i)<p[^>]*>(\\s*|&nbsp;|<br\\s*/?>|\\*\\s*\\*\\s*\\*)</p>");
-    private static final Pattern ATTR_ID_PATTERN = Pattern.compile("(?is)(?:^|\\s)id\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
-    private static final Pattern ATTR_CLASS_PATTERN = Pattern.compile("(?is)(?:^|\\s)class\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
-    private static final Pattern ATTR_ALIGN_PATTERN = Pattern.compile("(?is)(?:^|\\s)align\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
-    private static final Pattern ATTR_STYLE_PATTERN = Pattern.compile("(?is)(?:^|\\s)style\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
-    private static final Pattern ATTR_HREF_PATTERN = Pattern.compile("(?is)(?:^|\\s)href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
-    private static final Pattern ATTR_NAME_PATTERN = Pattern.compile("(?is)(?:^|\\s)name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern TOC_ANCHOR_STUB_PATTERN = Pattern.compile("(?is)<a\\b([^>]*)>(.*?)</a>");
     private static final Pattern HTML_TAG_STRIP_PATTERN = Pattern.compile("<[^>]+>");
+
+    private static final CssRuleProps EMPTY_CSS_PROPS = new CssRuleProps();
+    private static final String[] EMPTY_STR_ARRAY = new String[0];
+    private static final Set<String> POPUP_FOOTNOTE_CLASSES = new HashSet<String>(java.util.Arrays.asList(
+            "footnotes", "footnote-content", "footnote-text", "footnote",
+            "endnotes", "endnote-text", "endnote", "rearnote",
+            "note-content", "note-body", "footnote-body", "footnote-item",
+            "footnotes-block", "footnotes-list", "footnotelist",
+            "endnotes-list", "notes-list", "notes-block", "fb2-notes"
+    ));
+    private static final Set<String> SAME_CHAPTER_EXTRA_FOOTNOTE_CLASSES = new HashSet<String>(java.util.Arrays.asList(
+            "notes", "note", "comments", "comment"
+    ));
+
+    private static final class TagAttrs {
+        String id;
+        String cls;
+        String align;
+        String style;
+        String href;
+        String name;
+
+        void reset() {
+            id = null;
+            cls = null;
+            align = null;
+            style = null;
+            href = null;
+            name = null;
+        }
+    }
 
     public static final class CssSheet {
         private static final class DescendantRule {
@@ -417,42 +440,50 @@ public class EpubFormatting {
         }
 
         CssRuleProps resolveElement(String tagName, String idAttr, String classAttr, String alignAttr, String inlineStyle) {
-            return resolveElement(tagName, idAttr, classAttr, alignAttr, inlineStyle, null);
+            return resolveElement(tagName, idAttr, splitLowerTokens(classAttr), alignAttr, inlineStyle, null);
         }
 
         CssRuleProps resolveElement(String tagName, String idAttr, String classAttr, String alignAttr, String inlineStyle, List<Frame> ancestorStack) {
+            return resolveElement(tagName, idAttr, splitLowerTokens(classAttr), alignAttr, inlineStyle, ancestorStack);
+        }
+
+        CssRuleProps resolveElement(String tagName, String idAttr, String[] parsedClasses, String alignAttr, String inlineStyle, List<Frame> ancestorStack) {
+            boolean noRules = rules.isEmpty() && descendantRules.isEmpty();
+            if (noRules && (alignAttr == null || alignAttr.isEmpty()) && (inlineStyle == null || inlineStyle.isEmpty())) {
+                return EMPTY_CSS_PROPS;
+            }
             CssRuleProps merged = new CssRuleProps();
             String tag = tagName != null ? tagName.toLowerCase(Locale.US) : "";
-            merged.mergeFrom(rules.get(tag));
+            if (!rules.isEmpty()) {
+                merged.mergeFrom(rules.get(tag));
 
-            String[] parsedClasses = null;
-            if (classAttr != null && !classAttr.trim().isEmpty()) {
-                parsedClasses = classAttr.trim().split("\\s+");
-                for (int k = 0; k < parsedClasses.length; k++) {
-                    parsedClasses[k] = parsedClasses[k].toLowerCase(Locale.US).trim();
+                if (parsedClasses != null && parsedClasses.length > 0) {
+                    for (int k = 0; k < parsedClasses.length; k++) {
+                        String c = parsedClasses[k];
+                        if (c == null || c.isEmpty()) continue;
+                        merged.mergeFrom(rules.get("." + c));
+                        merged.mergeFrom(rules.get(tag + "." + c));
+                    }
                 }
-                for (String c : parsedClasses) {
-                    if (c.isEmpty()) continue;
-                    merged.mergeFrom(rules.get("." + c));
-                    merged.mergeFrom(rules.get(tag + "." + c));
-                }
-            }
 
-            String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? idAttr.trim().toLowerCase(Locale.US) : "";
-            if (!normId.isEmpty()) {
-                merged.mergeFrom(rules.get("#" + normId));
-                merged.mergeFrom(rules.get(tag + "#" + normId));
+                String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? idAttr.trim().toLowerCase(Locale.US) : "";
+                if (!normId.isEmpty()) {
+                    merged.mergeFrom(rules.get("#" + normId));
+                    merged.mergeFrom(rules.get(tag + "#" + normId));
+                }
             }
 
             if (!descendantRules.isEmpty() && ancestorStack != null && !ancestorStack.isEmpty()) {
                 applyDescendantRules(merged, tag, ancestorStack);
-                if (parsedClasses != null) {
-                    for (String c : parsedClasses) {
-                        if (c.isEmpty()) continue;
+                if (parsedClasses != null && parsedClasses.length > 0) {
+                    for (int k = 0; k < parsedClasses.length; k++) {
+                        String c = parsedClasses[k];
+                        if (c == null || c.isEmpty()) continue;
                         applyDescendantRules(merged, "." + c, ancestorStack);
                         applyDescendantRules(merged, tag + "." + c, ancestorStack);
                     }
                 }
+                String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? idAttr.trim().toLowerCase(Locale.US) : "";
                 if (!normId.isEmpty()) {
                     applyDescendantRules(merged, "#" + normId, ancestorStack);
                     applyDescendantRules(merged, tag + "#" + normId, ancestorStack);
@@ -544,8 +575,10 @@ public class EpubFormatting {
             baseDir = chapterFileHref.substring(0, chapterFileHref.lastIndexOf('/') + 1);
         }
 
-        if (zip != null) {
-            Matcher lm = LINK_STYLE_HREF_PATTERN.matcher(html);
+        if (zip != null && containsIgnoreCaseAscii(html, "<link")) {
+            int headEnd = indexOfIgnoreCaseAscii(html, "</head>", 0);
+            String linkScope = (headEnd > 0) ? html.substring(0, headEnd) : html;
+            Matcher lm = LINK_STYLE_HREF_PATTERN.matcher(linkScope);
             while (lm.find()) {
                 Matcher hm = HREF_ATTR_PATTERN.matcher(lm.group(0));
                 if (hm.find()) {
@@ -579,23 +612,25 @@ public class EpubFormatting {
             }
         }
 
-        Matcher sm = INLINE_STYLE_BLOCK_PATTERN.matcher(html);
-        while (sm.find()) {
-            String inlineCss = sm.group(1);
-            if (inlineCss == null || inlineCss.isEmpty()) continue;
-            if (parsedCssSheetCache != null) {
-                String key = "__inline__:" + inlineCss.length() + ":" + inlineCss.hashCode();
-                CssSheet cachedInline = parsedCssSheetCache.get(key);
-                if (cachedInline != null) {
-                    sheet.mergeSheet(cachedInline);
+        if (containsIgnoreCaseAscii(html, "<style")) {
+            Matcher sm = INLINE_STYLE_BLOCK_PATTERN.matcher(html);
+            while (sm.find()) {
+                String inlineCss = sm.group(1);
+                if (inlineCss == null || inlineCss.isEmpty()) continue;
+                if (parsedCssSheetCache != null) {
+                    String key = "__inline__:" + inlineCss.length() + ":" + inlineCss.hashCode();
+                    CssSheet cachedInline = parsedCssSheetCache.get(key);
+                    if (cachedInline != null) {
+                        sheet.mergeSheet(cachedInline);
+                    } else {
+                        CssSheet inlineSheet = new CssSheet();
+                        inlineSheet.parseCss(inlineCss);
+                        parsedCssSheetCache.put(key, inlineSheet);
+                        sheet.mergeSheet(inlineSheet);
+                    }
                 } else {
-                    CssSheet inlineSheet = new CssSheet();
-                    inlineSheet.parseCss(inlineCss);
-                    parsedCssSheetCache.put(key, inlineSheet);
-                    sheet.mergeSheet(inlineSheet);
+                    sheet.parseCss(inlineCss);
                 }
-            } else {
-                sheet.parseCss(inlineCss);
             }
         }
         return sheet;
@@ -606,7 +641,13 @@ public class EpubFormatting {
      * заголовков (h1-h6), выравнивания, цитат, разрывов страниц, начертаний и ссылок.
      */
     public static String extractRichHtmlText(String html, String chapterFileHref, CssSheet cssSheet) {
+        return extractRichHtmlText(html, chapterFileHref, cssSheet, null);
+    }
+
+    public static String extractRichHtmlText(String html, String chapterFileHref, CssSheet cssSheet,
+                                             java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (html == null || html.isEmpty()) return "";
+        if (cancelFlag != null && cancelFlag.get()) return "";
         try {
             String baseDir = "";
             String normChapterHref = resolveZipPath("", chapterFileHref != null ? chapterFileHref : "");
@@ -618,20 +659,25 @@ public class EpubFormatting {
                 cssSheet = buildCssSheet(null, html, chapterFileHref, null);
             }
 
-            String work = html;
-            Matcher bodyMatcher = BODY_TAG_PATTERN.matcher(work);
-            if (bodyMatcher.find()) {
-                work = bodyMatcher.group(1);
-            } else {
-                work = STRIP_HEAD_PATTERN.matcher(work).replaceAll("");
+            String work = extractBodyInnerFast(html);
+            if (work == null) {
+                work = html;
+                if (containsIgnoreCaseAscii(work, "<head") || containsIgnoreCaseAscii(work, "<style")
+                        || containsIgnoreCaseAscii(work, "<script")) {
+                    work = STRIP_HEAD_PATTERN.matcher(work).replaceAll("");
+                }
             }
 
             // 1. Картинки <img> и <image> переводим в маркеры до удаления прочих тегов
             work = replaceImagesWithTokens(work, baseDir);
 
-            // 2. Разделители <hr> и пустые ***-абзацы
-            work = HR_TAG_PATTERN.matcher(work).replaceAll("\n___SECTION_BREAK___\n");
-            work = EMPTY_P_TAG_PATTERN.matcher(work).replaceAll("\n___SECTION_BREAK___\n");
+            // 2. Разделители <hr> и пустые ***-абзацы (без regex-сканирования, если тегов нет)
+            if (containsIgnoreCaseAscii(work, "<hr")) {
+                work = HR_TAG_PATTERN.matcher(work).replaceAll("\n___SECTION_BREAK___\n");
+            }
+            if (containsIgnoreCaseAscii(work, "</p>")) {
+                work = replaceEmptySeparatorParagraphsFast(work);
+            }
 
             // 3. Очищаем синтетические Bookmate-блоки <div class="toc"> от голых ссылок-заглушек (1, 2, 3...)
             work = stripBrokenTocFootnoteStubs(work);
@@ -642,17 +688,20 @@ public class EpubFormatting {
             // 3.1 Короткие ссылки-сноски ([1], [*]) нормализуем к виду [1] для существующих всплывающих сносок
             work = EpubParser.normalizeInlineFootnoteLinks(work);
 
+            if (cancelFlag != null && cancelFlag.get()) return "";
+
             // 4. Однопроходный разбор тегов с отслеживанием стека блоков, скрытых блоков и инлайн-стилей
             int[] hiddenFootnoteCounter = new int[]{0};
             List<String> outputBlocks = sameChapterFootnoteIds.isEmpty()
-                    ? tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true)
-                    : tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, sameChapterFootnoteIds, hiddenFootnoteCounter);
+                    ? tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, null, hiddenFootnoteCounter, cancelFlag)
+                    : tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, sameChapterFootnoteIds, hiddenFootnoteCounter, cancelFlag);
+            if (cancelFlag != null && cancelFlag.get()) return "";
             if (hiddenFootnoteCounter[0] > 0 && !outputBlocks.isEmpty()) {
                 trimTrailingFootnoteSectionArtifacts(outputBlocks);
             }
             if (outputBlocks.isEmpty()) {
                 // Защита для отдельных глав-приложений (notes.xhtml), состоящих целиком из блока footnotes
-                outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false);
+                outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false, null, null, cancelFlag);
             }
 
             StringBuilder out = new StringBuilder(work.length());
@@ -857,14 +906,12 @@ public class EpubFormatting {
         String linkTarget;
 
         void setAttrs(String id, String cls) {
+            setAttrs(id, splitLowerTokens(cls));
+        }
+
+        void setAttrs(String id, String[] parsedClasses) {
             this.idAttr = (id != null && !id.trim().isEmpty()) ? id.trim().toLowerCase(Locale.US) : "";
-            if (cls != null && !cls.trim().isEmpty()) {
-                String[] parts = cls.trim().split("\\s+");
-                for (int k = 0; k < parts.length; k++) {
-                    parts[k] = parts[k].toLowerCase(Locale.US).trim();
-                }
-                this.classList = parts;
-            }
+            this.classList = (parsedClasses != null && parsedClasses.length > 0) ? parsedClasses : null;
         }
 
         boolean hasClass(String cls) {
@@ -877,19 +924,49 @@ public class EpubFormatting {
     }
 
     private static boolean hasHtmlHiddenAttr(String attrsStr) {
-        if (attrsStr == null || attrsStr.isEmpty()) return false;
+        if (attrsStr == null || attrsStr.isEmpty() || !containsIgnoreCaseAscii(attrsStr, "hidden")) return false;
         String low = attrsStr.toLowerCase(Locale.US);
         return low.equals("hidden") || low.startsWith("hidden ") || low.startsWith("hidden=")
                 || low.contains(" hidden ") || low.endsWith(" hidden") || low.contains(" hidden=");
     }
 
+    private static String[] splitLowerTokens(String raw) {
+        if (raw == null || raw.isEmpty()) return EMPTY_STR_ARRAY;
+        int len = raw.length();
+        int i = 0;
+        while (i < len && raw.charAt(i) <= ' ') i++;
+        if (i >= len) return EMPTY_STR_ARRAY;
+        int end = len;
+        while (end > i && raw.charAt(end - 1) <= ' ') end--;
+        // Быстрый путь: один токен без пробелов (95% всех class="...")
+        int firstSp = -1;
+        for (int k = i; k < end; k++) {
+            if (raw.charAt(k) <= ' ') {
+                firstSp = k;
+                break;
+            }
+        }
+        if (firstSp < 0) {
+            return new String[]{raw.substring(i, end).toLowerCase(Locale.US)};
+        }
+        List<String> list = new ArrayList<String>(4);
+        int tokStart = i;
+        for (int k = i; k <= end; k++) {
+            if (k == end || raw.charAt(k) <= ' ') {
+                if (k > tokStart) {
+                    list.add(raw.substring(tokStart, k).toLowerCase(Locale.US));
+                }
+                tokStart = k + 1;
+            }
+        }
+        return list.isEmpty() ? EMPTY_STR_ARRAY : list.toArray(new String[list.size()]);
+    }
+
     private static boolean hasClassToken(String classAttr, String token) {
         if (classAttr == null || token == null || token.isEmpty()) return false;
-        String trimmed = classAttr.trim();
-        if (trimmed.isEmpty()) return false;
-        String[] parts = trimmed.toLowerCase(Locale.US).split("\\s+");
-        for (String p : parts) {
-            if (token.equals(p)) {
+        String[] parts = splitLowerTokens(classAttr);
+        for (int k = 0; k < parts.length; k++) {
+            if (token.equals(parts[k])) {
                 return true;
             }
         }
@@ -1288,43 +1365,26 @@ public class EpubFormatting {
         }
     }
 
-    private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr) {
-        return isPopupFootnoteContainer(tagName, classAttr, attrsStr, false);
-    }
-
-    private static boolean isPopupFootnoteContainer(String tagName, String classAttr, String attrsStr, boolean hasSameChapterFootnotes) {
+    private static boolean isPopupFootnoteContainer(String tagName, String[] classTokens, String attrsStr, boolean hasSameChapterFootnotes) {
         if (tagName == null) return false;
         boolean isContainerTag = "div".equals(tagName) || "section".equals(tagName) || "aside".equals(tagName)
                 || "ol".equals(tagName) || "ul".equals(tagName) || "p".equals(tagName)
                 || "li".equals(tagName) || "dd".equals(tagName) || "dl".equals(tagName);
         if (isContainerTag) {
-            if (hasClassToken(classAttr, "footnotes")
-                    || hasClassToken(classAttr, "footnote-content")
-                    || hasClassToken(classAttr, "footnote-text")
-                    || hasClassToken(classAttr, "footnote")
-                    || hasClassToken(classAttr, "endnotes")
-                    || hasClassToken(classAttr, "endnote-text")
-                    || hasClassToken(classAttr, "endnote")
-                    || hasClassToken(classAttr, "rearnote")
-                    || hasClassToken(classAttr, "note-content")
-                    || hasClassToken(classAttr, "note-body")
-                    || hasClassToken(classAttr, "footnote-body")
-                    || hasClassToken(classAttr, "footnote-item")
-                    || hasClassToken(classAttr, "footnotes-block")
-                    || hasClassToken(classAttr, "footnotes-list")
-                    || hasClassToken(classAttr, "footnotelist")
-                    || hasClassToken(classAttr, "endnotes-list")
-                    || hasClassToken(classAttr, "notes-list")
-                    || hasClassToken(classAttr, "notes-block")
-                    || hasClassToken(classAttr, "fb2-notes")) {
-                return true;
+            if (classTokens != null && classTokens.length > 0) {
+                for (int k = 0; k < classTokens.length; k++) {
+                    String tok = classTokens[k];
+                    if (POPUP_FOOTNOTE_CLASSES.contains(tok)) {
+                        return true;
+                    }
+                    if (hasSameChapterFootnotes && SAME_CHAPTER_EXTRA_FOOTNOTE_CLASSES.contains(tok)) {
+                        return true;
+                    }
+                }
             }
-            if (hasSameChapterFootnotes
-                    && (hasClassToken(classAttr, "notes") || hasClassToken(classAttr, "note")
-                    || hasClassToken(classAttr, "comments") || hasClassToken(classAttr, "comment"))) {
-                return true;
-            }
-            if (attrsStr != null && !attrsStr.isEmpty()) {
+            if (attrsStr != null && !attrsStr.isEmpty()
+                    && (containsIgnoreCaseAscii(attrsStr, "note") || containsIgnoreCaseAscii(attrsStr, "epub:type")
+                    || containsIgnoreCaseAscii(attrsStr, "role="))) {
                 String low = attrsStr.toLowerCase(Locale.US);
                 if ("aside".equals(tagName) && (low.contains("footnote") || low.contains("endnote") || low.contains("rearnote"))) {
                     return true;
@@ -1349,7 +1409,7 @@ public class EpubFormatting {
             CssSheet cssSheet,
             boolean skipPopupFootnoteBlocks) {
         return tokenizeHtmlToRichLines(html, baseDir, normChapterHref, cssSheet, skipPopupFootnoteBlocks, null,
-                skipPopupFootnoteBlocks ? new int[]{0} : null);
+                skipPopupFootnoteBlocks ? new int[]{0} : null, null);
     }
 
     private static List<String> tokenizeHtmlToRichLines(
@@ -1359,7 +1419,8 @@ public class EpubFormatting {
             CssSheet cssSheet,
             boolean skipPopupFootnoteBlocks,
             Set<String> sameChapterFootnoteTargetIds,
-            int[] hiddenFootnoteCounter) {
+            int[] hiddenFootnoteCounter,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         List<String> lines = new ArrayList<>();
         Stack<Frame> stack = new Stack<>();
 
@@ -1373,6 +1434,7 @@ public class EpubFormatting {
         StringBuilder curBody = new StringBuilder();
         BlockStyle activeLineStyle = rootStyle.copy();
         boolean activeLineStyleLocked = false;
+        TagAttrs parsedAttrs = new TagAttrs();
 
         boolean bold = false;
         boolean italic = false;
@@ -1386,7 +1448,11 @@ public class EpubFormatting {
 
         int len = html.length();
         int i = 0;
+        int tagCounter = 0;
         while (i < len) {
+            if (cancelFlag != null && ((++tagCounter & 0xFF) == 0) && cancelFlag.get()) {
+                return lines;
+            }
             int lt = html.indexOf('<', i);
             if (lt < 0) lt = len;
 
@@ -1533,22 +1599,27 @@ public class EpubFormatting {
                 continue;
             }
 
-            // Открывающий тег
-            String idAttr = extractAttr(attrsStr, "id");
-            String classAttr = extractAttr(attrsStr, "class");
-            String alignAttr = extractAttr(attrsStr, "align");
-            String styleAttr = extractAttr(attrsStr, "style");
-            CssRuleProps css = cssSheet.resolveElement(tagName, idAttr, classAttr, alignAttr, styleAttr, stack);
+            // Открывающий тег — однопроходный разбор атрибутов без regex
+            parsedAttrs.reset();
+            if (!attrsStr.isEmpty()) {
+                parseTagAttributes(attrsStr, parsedAttrs);
+            }
+            String idAttr = parsedAttrs.id;
+            String classAttr = parsedAttrs.cls;
+            String alignAttr = parsedAttrs.align;
+            String styleAttr = parsedAttrs.style;
+            String[] classTokens = (classAttr != null && !classAttr.isEmpty()) ? splitLowerTokens(classAttr) : EMPTY_STR_ARRAY;
+            CssRuleProps css = cssSheet.resolveElement(tagName, idAttr, classTokens, alignAttr, styleAttr, stack);
             boolean hasSameChapterFn = (sameChapterFootnoteTargetIds != null && !sameChapterFootnoteTargetIds.isEmpty());
             boolean matchedPopupContainer = skipPopupFootnoteBlocks
-                    && isPopupFootnoteContainer(tagName, classAttr, attrsStr, hasSameChapterFn);
+                    && isPopupFootnoteContainer(tagName, classTokens, attrsStr, hasSameChapterFn);
             boolean matchedSameChapterBlock = skipPopupFootnoteBlocks && hasSameChapterFn
                     && isSameChapterFootnoteBlock(html, lt, gt, tagName, idAttr, sameChapterFootnoteTargetIds);
             boolean matchedStandaloneFootnoteAnchor = false;
             if (skipPopupFootnoteBlocks && hasSameChapterFn && hiddenDepth <= 0 && !matchedPopupContainer && !matchedSameChapterBlock
                     && ("a".equals(tagName) || "span".equals(tagName) || "sup".equals(tagName))
                     && curBody.length() == 0) {
-                String nameAttr = extractAttr(attrsStr, "name");
+                String nameAttr = parsedAttrs.name;
                 boolean idInFn = idAttr != null && !idAttr.trim().isEmpty()
                         && sameChapterFootnoteTargetIds.contains(idAttr.trim().toLowerCase(Locale.US));
                 boolean nameInFn = nameAttr != null && !nameAttr.trim().isEmpty()
@@ -1600,7 +1671,7 @@ public class EpubFormatting {
                     hf.tag = tagName;
                     hf.isBlock = blockTag;
                     hf.blockStyle = stack.peek().blockStyle;
-                    hf.setAttrs(idAttr, classAttr);
+                    hf.setAttrs(idAttr, classTokens);
                     if (shouldHideTag) {
                         hf.hiddenDelta = true;
                         hiddenDepth++;
@@ -1635,7 +1706,7 @@ public class EpubFormatting {
                 f.tag = tagName;
                 f.isBlock = true;
                 f.blockStyle = inherited;
-                f.setAttrs(idAttr, classAttr);
+                f.setAttrs(idAttr, classTokens);
 
                 // Вычисляем инлайн-дельты от блока/CSS (с поддержкой сброса normal внутри унаследованного italic/bold)
                 boolean targetBold = Boolean.TRUE.equals(css.bold) || isHeadingTag(tagName);
@@ -1667,13 +1738,13 @@ public class EpubFormatting {
 
             // Инлайн-тег
             if ("a".equals(tagName) && !isSelfClosing) {
-                String href = extractAttr(attrsStr, "href");
+                String href = parsedAttrs.href;
                 String resolvedHref = resolveLinkHref(href, baseDir, normChapterHref);
                 Frame f = new Frame();
                 f.tag = tagName;
                 f.isBlock = false;
                 f.blockStyle = stack.peek().blockStyle;
-                f.setAttrs(idAttr, classAttr);
+                f.setAttrs(idAttr, classTokens);
                 if (resolvedHref != null && !resolvedHref.isEmpty()) {
                     if (activeLinkTarget != null) {
                         closePendingLink(curBody, activeLinkTarget, linkTextBuffer);
@@ -1694,7 +1765,7 @@ public class EpubFormatting {
             f.tag = tagName;
             f.isBlock = false;
             f.blockStyle = stack.peek().blockStyle;
-            f.setAttrs(idAttr, classAttr);
+            f.setAttrs(idAttr, classTokens);
 
             boolean addBold = ("b".equals(tagName) || "strong".equals(tagName) || Boolean.TRUE.equals(css.bold));
             boolean addItalic = ("i".equals(tagName) || "em".equals(tagName) || "cite".equals(tagName)
@@ -2043,27 +2114,170 @@ public class EpubFormatting {
         return out.toString();
     }
 
+    private static boolean containsIgnoreCaseAscii(String haystack, String needleLower) {
+        return indexOfIgnoreCaseAscii(haystack, needleLower, 0) >= 0;
+    }
+
+    private static int indexOfIgnoreCaseAscii(String haystack, String needleLower, int fromIndex) {
+        if (haystack == null || needleLower == null) return -1;
+        int nLen = needleLower.length();
+        int hLen = haystack.length();
+        if (nLen == 0) return Math.max(0, Math.min(fromIndex, hLen));
+        if (fromIndex < 0) fromIndex = 0;
+        if (nLen > hLen - fromIndex) return -1;
+        char firstLo = needleLower.charAt(0);
+        char firstHi = (firstLo >= 'a' && firstLo <= 'z') ? (char) (firstLo - 32) : firstLo;
+        int max = hLen - nLen;
+        for (int i = fromIndex; i <= max; i++) {
+            char c = haystack.charAt(i);
+            if (c == firstLo || c == firstHi) {
+                if (haystack.regionMatches(true, i, needleLower, 0, nLen)) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static String extractBodyInnerFast(String html) {
+        int len = html.length();
+        int bodyStart = indexOfIgnoreCaseAscii(html, "<body", 0);
+        while (bodyStart >= 0) {
+            int after = bodyStart + 5;
+            if (after < len) {
+                char next = html.charAt(after);
+                if (next == '>' || Character.isWhitespace(next)) {
+                    int openGt = findTagEnd(html, after);
+                    if (openGt >= 0) {
+                        int closeIdx = -1;
+                        int scan = openGt + 1;
+                        while (true) {
+                            int found = indexOfIgnoreCaseAscii(html, "</body>", scan);
+                            if (found < 0) break;
+                            closeIdx = found;
+                            scan = found + 7;
+                        }
+                        if (closeIdx > openGt) {
+                            return html.substring(openGt + 1, closeIdx);
+                        }
+                    }
+                    break;
+                }
+            }
+            bodyStart = indexOfIgnoreCaseAscii(html, "<body", bodyStart + 5);
+        }
+        return null;
+    }
+
+    private static String replaceEmptySeparatorParagraphsFast(String html) {
+        if (html == null || html.length() < 7) return html;
+        int len = html.length();
+        StringBuilder out = null;
+        int cursor = 0;
+        int search = 0;
+        while (search < len) {
+            int lt = html.indexOf('<', search);
+            if (lt < 0 || lt + 3 >= len) break;
+            char c1 = html.charAt(lt + 1);
+            if (c1 != 'p' && c1 != 'P') {
+                search = lt + 1;
+                continue;
+            }
+            char c2 = html.charAt(lt + 2);
+            if (c2 != '>' && !Character.isWhitespace(c2)) {
+                search = lt + 1;
+                continue;
+            }
+            int gt = findTagEnd(html, lt + 2);
+            if (gt < 0 || gt + 4 > len) break;
+            int close = indexOfIgnoreCaseAscii(html, "</p>", gt + 1);
+            if (close < 0) break;
+            int innerLen = close - (gt + 1);
+            if (innerLen <= 32) {
+                String inner = html.substring(gt + 1, close).trim();
+                boolean isSep = inner.isEmpty()
+                        || "&nbsp;".equalsIgnoreCase(inner)
+                        || isBrOnlyTag(inner)
+                        || isThreeAsterisks(inner);
+                if (isSep) {
+                    if (out == null) out = new StringBuilder(len);
+                    out.append(html, cursor, lt).append("\n___SECTION_BREAK___\n");
+                    cursor = close + 4;
+                    search = cursor;
+                    continue;
+                }
+            }
+            search = gt + 1;
+        }
+        if (out == null) return html;
+        out.append(html, cursor, len);
+        return out.toString();
+    }
+
+    private static boolean isBrOnlyTag(String s) {
+        if (s.length() < 4 || s.charAt(0) != '<' || s.charAt(s.length() - 1) != '>') return false;
+        if (!s.regionMatches(true, 1, "br", 0, 2)) return false;
+        for (int k = 3; k < s.length() - 1; k++) {
+            char c = s.charAt(k);
+            if (c != '/' && !Character.isWhitespace(c)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isThreeAsterisks(String s) {
+        int stars = 0;
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            if (c == '*') stars++;
+            else if (!Character.isWhitespace(c)) return false;
+        }
+        return stars == 3;
+    }
+
     private static String decodeAndCleanTextChunk(String raw) {
         if (raw == null || raw.isEmpty()) return "";
-        String text = raw
-                .replace("\uFFFC", "")
-                .replace("\uFFFD", "")
-                .replace("\uFEFF", "")
-                .replace("\u200B", "")
-                .replace("\u200C", "")
-                .replace("\u200D", "")
-                .replace("\u00AD", "");
+        int len = raw.length();
+        boolean hasAmp = false;
+        boolean hasControl = false;
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            if (c == '&') {
+                hasAmp = true;
+            } else if (c == '\uFFFC' || c == '\uFFFD' || c == '\uFEFF'
+                    || c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\u00AD') {
+                hasControl = true;
+            }
+        }
+        if (!hasAmp && !hasControl) {
+            return raw;
+        }
 
-        text = text.replace("&nbsp;", " ")
-                .replace("&laquo;", "«")
-                .replace("&raquo;", "»")
-                .replace("&mdash;", "—")
-                .replace("&ndash;", "–")
-                .replace("&hellip;", "…")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'");
+        String text = raw;
+        if (hasControl) {
+            StringBuilder clean = new StringBuilder(len);
+            for (int i = 0; i < len; i++) {
+                char c = raw.charAt(i);
+                if (c != '\uFFFC' && c != '\uFFFD' && c != '\uFEFF'
+                        && c != '\u200B' && c != '\u200C' && c != '\u200D' && c != '\u00AD') {
+                    clean.append(c);
+                }
+            }
+            text = clean.toString();
+        }
+        if (!hasAmp) {
+            return text;
+        }
+
+        if (text.indexOf("&nbsp;") >= 0) text = text.replace("&nbsp;", " ");
+        if (text.indexOf("&laquo;") >= 0) text = text.replace("&laquo;", "«");
+        if (text.indexOf("&raquo;") >= 0) text = text.replace("&raquo;", "»");
+        if (text.indexOf("&mdash;") >= 0) text = text.replace("&mdash;", "—");
+        if (text.indexOf("&ndash;") >= 0) text = text.replace("&ndash;", "–");
+        if (text.indexOf("&hellip;") >= 0) text = text.replace("&hellip;", "…");
+        if (text.indexOf("&lt;") >= 0) text = text.replace("&lt;", "<");
+        if (text.indexOf("&gt;") >= 0) text = text.replace("&gt;", ">");
+        if (text.indexOf("&quot;") >= 0) text = text.replace("&quot;", "\"");
+        if (text.indexOf("&apos;") >= 0) text = text.replace("&apos;", "'");
 
         if (text.contains("&#")) {
             Matcher matcher = HTML_ENTITY_NUM_PATTERN.matcher(text);
@@ -2088,7 +2302,9 @@ public class EpubFormatting {
             matcher.appendTail(sb);
             text = sb.toString();
         }
-        text = text.replace("&amp;", "&");
+        if (text.indexOf("&amp;") >= 0) {
+            text = text.replace("&amp;", "&");
+        }
         return text;
     }
 
@@ -2114,21 +2330,117 @@ public class EpubFormatting {
         return -1;
     }
 
+    private static void parseTagAttributes(String attrsStr, TagAttrs out) {
+        if (attrsStr == null || attrsStr.isEmpty() || attrsStr.indexOf('=') < 0) return;
+        int len = attrsStr.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && (attrsStr.charAt(i) <= ' ' || attrsStr.charAt(i) == '/')) i++;
+            if (i >= len) break;
+            int nameStart = i;
+            while (i < len) {
+                char c = attrsStr.charAt(i);
+                if (c <= ' ' || c == '=' || c == '/' || c == '>') break;
+                i++;
+            }
+            int nameEnd = i;
+            while (i < len && attrsStr.charAt(i) <= ' ') i++;
+            if (i >= len || attrsStr.charAt(i) != '=') {
+                continue;
+            }
+            i++; // skip '='
+            while (i < len && attrsStr.charAt(i) <= ' ') i++;
+            if (i >= len) break;
+            int valStart;
+            int valEnd;
+            char q = attrsStr.charAt(i);
+            if (q == '"' || q == '\'') {
+                i++;
+                valStart = i;
+                int closeQ = attrsStr.indexOf(q, i);
+                if (closeQ >= 0) {
+                    valEnd = closeQ;
+                    i = closeQ + 1;
+                } else {
+                    valEnd = len;
+                    i = len;
+                }
+            } else {
+                valStart = i;
+                while (i < len) {
+                    char c = attrsStr.charAt(i);
+                    if (c <= ' ' || c == '"' || c == '\'' || c == '=' || c == '<' || c == '>' || c == '`') break;
+                    i++;
+                }
+                valEnd = i;
+            }
+            int nameLen = nameEnd - nameStart;
+            if (nameLen == 2 && attrsStr.regionMatches(true, nameStart, "id", 0, 2)) {
+                if (out.id == null) out.id = attrsStr.substring(valStart, valEnd);
+            } else if (nameLen == 5 && attrsStr.regionMatches(true, nameStart, "class", 0, 5)) {
+                if (out.cls == null) out.cls = attrsStr.substring(valStart, valEnd);
+            } else if (nameLen == 5 && attrsStr.regionMatches(true, nameStart, "align", 0, 5)) {
+                if (out.align == null) out.align = attrsStr.substring(valStart, valEnd);
+            } else if (nameLen == 5 && attrsStr.regionMatches(true, nameStart, "style", 0, 5)) {
+                if (out.style == null) out.style = attrsStr.substring(valStart, valEnd);
+            } else if (nameLen == 4 && attrsStr.regionMatches(true, nameStart, "href", 0, 4)) {
+                if (out.href == null) out.href = attrsStr.substring(valStart, valEnd);
+            } else if (nameLen == 4 && attrsStr.regionMatches(true, nameStart, "name", 0, 4)) {
+                if (out.name == null) out.name = attrsStr.substring(valStart, valEnd);
+            }
+        }
+    }
+
     private static String extractAttr(String attrsStr, String attrName) {
-        if (attrsStr == null || attrsStr.isEmpty() || attrsStr.indexOf('=') < 0) return null;
-        Pattern p;
-        if ("id".equals(attrName)) p = ATTR_ID_PATTERN;
-        else if ("class".equals(attrName)) p = ATTR_CLASS_PATTERN;
-        else if ("align".equals(attrName)) p = ATTR_ALIGN_PATTERN;
-        else if ("style".equals(attrName)) p = ATTR_STYLE_PATTERN;
-        else if ("href".equals(attrName)) p = ATTR_HREF_PATTERN;
-        else if ("name".equals(attrName)) p = ATTR_NAME_PATTERN;
-        else p = Pattern.compile("(?is)(?:^|\\s)" + Pattern.quote(attrName) + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
-        Matcher m = p.matcher(attrsStr);
-        if (m.find()) {
-            if (m.group(1) != null) return m.group(1);
-            if (m.group(2) != null) return m.group(2);
-            return m.group(3);
+        if (attrsStr == null || attrsStr.isEmpty() || attrName == null || attrName.isEmpty() || attrsStr.indexOf('=') < 0) {
+            return null;
+        }
+        int targetLen = attrName.length();
+        int len = attrsStr.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && (attrsStr.charAt(i) <= ' ' || attrsStr.charAt(i) == '/')) i++;
+            if (i >= len) break;
+            int nameStart = i;
+            while (i < len) {
+                char c = attrsStr.charAt(i);
+                if (c <= ' ' || c == '=' || c == '/' || c == '>') break;
+                i++;
+            }
+            int nameEnd = i;
+            while (i < len && attrsStr.charAt(i) <= ' ') i++;
+            if (i >= len || attrsStr.charAt(i) != '=') {
+                continue;
+            }
+            i++; // skip '='
+            while (i < len && attrsStr.charAt(i) <= ' ') i++;
+            if (i >= len) break;
+            int valStart;
+            int valEnd;
+            char q = attrsStr.charAt(i);
+            if (q == '"' || q == '\'') {
+                i++;
+                valStart = i;
+                int closeQ = attrsStr.indexOf(q, i);
+                if (closeQ >= 0) {
+                    valEnd = closeQ;
+                    i = closeQ + 1;
+                } else {
+                    valEnd = len;
+                    i = len;
+                }
+            } else {
+                valStart = i;
+                while (i < len) {
+                    char c = attrsStr.charAt(i);
+                    if (c <= ' ' || c == '"' || c == '\'' || c == '=' || c == '<' || c == '>' || c == '`') break;
+                    i++;
+                }
+                valEnd = i;
+            }
+            if ((nameEnd - nameStart) == targetLen && attrsStr.regionMatches(true, nameStart, attrName, 0, targetLen)) {
+                return attrsStr.substring(valStart, valEnd);
+            }
         }
         return null;
     }

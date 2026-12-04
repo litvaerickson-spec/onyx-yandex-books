@@ -105,6 +105,8 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicLong loadBooksSeqId = new java.util.concurrent.atomic.AtomicLong(0L);
     private final Handler mainUiHandler = new Handler(Looper.getMainLooper());
     private final java.util.Set<Dialog> activeDialogs = new java.util.HashSet<Dialog>();
+    private AlertDialog activeBookLoadingDialog = null;
+    private String activeBookLoadingUuid = null;
 
     private TextView shelfFooterStatus;
     private Button btnShelfPrevPage;
@@ -1787,11 +1789,11 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private Dialog showEinkLoadingDialog(String title, String message) {
+    private AlertDialog showEinkLoadingDialog(String title, String message) {
         return showEinkLoadingDialog(title, message, null);
     }
 
-    private Dialog showEinkLoadingDialog(String title, String message, final Runnable onCancel) {
+    private AlertDialog showEinkLoadingDialog(String title, String message, final Runnable onCancel) {
         if (!isActivityAlive()) return null;
         final java.util.concurrent.atomic.AtomicBoolean cancelNotified = new java.util.concurrent.atomic.AtomicBoolean(false);
         final Runnable fireCancelOnce = new Runnable() {
@@ -3089,9 +3091,11 @@ public class MainActivity extends Activity {
     }
 
     private void openBook(final Book book) {
-        boolean isUnloadedUserBook = book != null
-                && (book.isUserBook() || "user_books".equals(book.getShelfType()) || "user_books".equals(currentShelf))
-                && !cacheManager.isBookDownloaded(book.getUuid());
+        if (book == null || book.getUuid() == null || book.getUuid().isEmpty()) {
+            return;
+        }
+        boolean isUnloadedUserBook = (book.isUserBook() || "user_books".equals(book.getShelfType()) || "user_books".equals(currentShelf))
+                && !cacheManager.isBookReadyForInstantOpen(book.getUuid());
         if (isUnloadedUserBook && !appSettings.isOnyxReaderPreferred()) {
             // Не переносим личный файл на полку «Читаю», пока он реально не скачался и не разобрался
             openInLiteReader(book, true);
@@ -3477,6 +3481,9 @@ public class MainActivity extends Activity {
     }
 
     private void openInLiteReader(final Book book, final boolean promoteToReadingOnReady) {
+        if (book == null || book.getUuid() == null || book.getUuid().isEmpty()) {
+            return;
+        }
         if (cacheManager.isBookReadyForInstantOpen(book.getUuid())) {
             if (promoteToReadingOnReady) {
                 ensureBookOnReadingShelf(book, new Runnable() {
@@ -3491,18 +3498,39 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // Защита от двойного нажатия на E-Ink: не накладываем второй диалог загрузки поверх уже открытого
+        if (activeBookLoadingDialog != null && activeBookLoadingDialog.isShowing()) {
+            if (book.getUuid().equals(activeBookLoadingUuid)) {
+                return;
+            }
+            dismissEinkLoadingDialog(activeBookLoadingDialog);
+            activeBookLoadingDialog = null;
+            activeBookLoadingUuid = null;
+        }
+
         final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
-        final Dialog dialog = showEinkLoadingDialog("Яндекс Книги", "Загрузка и подготовка книги к чтению...", new Runnable() {
+        final AlertDialog dialog = showEinkLoadingDialog("Яндекс Книги", "Загрузка и подготовка книги к чтению...", new Runnable() {
             @Override
             public void run() {
                 cancelled.set(true);
+                if (activeBookLoadingDialog != null && book.getUuid().equals(activeBookLoadingUuid)) {
+                    activeBookLoadingDialog = null;
+                    activeBookLoadingUuid = null;
+                }
+                com.onyx.yandexbooks.core.diag.DiagLogger.i("MainActivity", "Book prep cancelled by user");
                 cacheManager.cancelBookPrep(book.getUuid());
             }
         });
+        activeBookLoadingDialog = dialog;
+        activeBookLoadingUuid = book.getUuid();
 
         cacheManager.ensureBookReady(book.getUuid(), book.getTitle(), new CacheManager.BookReadyCallback() {
             @Override
             public void onReady(List<Chapter> chapters) {
+                if (activeBookLoadingDialog == dialog) {
+                    activeBookLoadingDialog = null;
+                    activeBookLoadingUuid = null;
+                }
                 dismissEinkLoadingDialog(dialog);
                 if (cancelled.get() || !isActivityAlive()) {
                     return;
@@ -3524,11 +3552,24 @@ public class MainActivity extends Activity {
 
             @Override
             public void onError(String message) {
+                if (activeBookLoadingDialog == dialog) {
+                    activeBookLoadingDialog = null;
+                    activeBookLoadingUuid = null;
+                }
                 dismissEinkLoadingDialog(dialog);
                 if (cancelled.get() || !isActivityAlive()) {
                     return;
                 }
                 EinkNotice.show(MainActivity.this, "Ошибка книги", "Не удалось открыть книгу: " + message);
+            }
+        }, new CacheManager.PrepStageListener() {
+            @Override
+            public void onStageChanged(String stageMessage) {
+                if (!cancelled.get() && isActivityAlive() && dialog != null && dialog.isShowing() && stageMessage != null) {
+                    try {
+                        dialog.setMessage(stageMessage);
+                    } catch (Throwable ignored) {}
+                }
             }
         });
     }
@@ -3891,12 +3932,18 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
-                ensureBookOnReadingShelf(book, new Runnable() {
-                    @Override
-                    public void run() {
-                        openInLiteReader(book);
-                    }
-                });
+                boolean isUnloadedUserBook = (book.isUserBook() || "user_books".equals(book.getShelfType()) || "user_books".equals(currentShelf))
+                        && !cacheManager.isBookReadyForInstantOpen(book.getUuid());
+                if (isUnloadedUserBook) {
+                    openInLiteReader(book, true);
+                } else {
+                    ensureBookOnReadingShelf(book, new Runnable() {
+                        @Override
+                        public void run() {
+                            openInLiteReader(book, false);
+                        }
+                    });
+                }
             }
         });
         readRow.addView(btnLite);

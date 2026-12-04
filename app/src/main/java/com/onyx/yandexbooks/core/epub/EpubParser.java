@@ -148,7 +148,10 @@ public class EpubParser {
             FileInputStream fis = null;
             try {
                 fis = new FileInputStream(epubFile);
-                ParseResult fb2Res = parseFb2Stream(fis);
+                ParseResult fb2Res = parseFb2Stream(fis, cancelFlag);
+                if (cancelFlag != null && cancelFlag.get()) {
+                    return null;
+                }
                 if (fb2Res != null && !fb2Res.chapters.isEmpty()) {
                     return fb2Res;
                 }
@@ -225,7 +228,10 @@ public class EpubParser {
                         InputStream fb2Is = null;
                         try {
                             fb2Is = zip.getInputStream(fb2Entry);
-                            ParseResult fb2Res = parseFb2Stream(fb2Is);
+                            ParseResult fb2Res = parseFb2Stream(fb2Is, cancelFlag);
+                            if (cancelFlag != null && cancelFlag.get()) {
+                                return null;
+                            }
                             if (fb2Res != null && !fb2Res.chapters.isEmpty()) {
                                 return fb2Res;
                             }
@@ -266,7 +272,10 @@ public class EpubParser {
             if (chapterHrefs.size() == 1) {
                 // Если файл книги всего 1 большой HTML: проверяем деление по h1/h2
                 SpineItem singleMeta = spineItems.isEmpty() ? null : spineItems.get(0);
-                List<ChapterData> byHeadings = splitSingleFileByHeadings(zip, chapterHrefs.get(0), singleMeta, rawHtmlCache);
+                List<ChapterData> byHeadings = splitSingleFileByHeadings(zip, chapterHrefs.get(0), singleMeta, rawHtmlCache, cancelFlag);
+                if (cancelFlag != null && cancelFlag.get()) {
+                    return null;
+                }
                 if (byHeadings != null && byHeadings.size() > 1) {
                     chapters = byHeadings;
                 }
@@ -284,7 +293,10 @@ public class EpubParser {
                     rawHtmlCache.put(s, rawHtml);
 
                     EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, cssFileCache, parsedCssSheetCache);
-                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet);
+                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag);
+                    if (cancelFlag != null && cancelFlag.get()) {
+                        return null;
+                    }
 
                     ChapterData cd = new ChapterData();
                     cd.id = "ch_" + chIndex;
@@ -361,7 +373,10 @@ public class EpubParser {
                 }
             } else {
                 // Связываем дерево TOC со сформированными главами и символьными смещениями charOffset
-                resolveNodeOffsets(tocTree, chapters, chapterHrefs, rawHtmlCache);
+                resolveNodeOffsets(tocTree, chapters, chapterHrefs, rawHtmlCache, cancelFlag);
+                if (cancelFlag != null && cancelFlag.get()) {
+                    return null;
+                }
             }
             rawHtmlCache.clear();
 
@@ -523,16 +538,20 @@ public class EpubParser {
         }
     }
 
-    private static void resolveNodeOffsets(List<TocNode> nodes, List<ChapterData> chapters, List<String> spineHrefs, Map<Integer, String> rawHtmlCache) {
+    private static void resolveNodeOffsets(List<TocNode> nodes, List<ChapterData> chapters, List<String> spineHrefs, Map<Integer, String> rawHtmlCache,
+                                           java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (nodes == null || chapters == null || chapters.isEmpty()) return;
+        if (cancelFlag != null && cancelFlag.get()) return;
         TocLookupIndex lookup = new TocLookupIndex(chapters, spineHrefs);
-        resolveNodeOffsetsRecursive(nodes, chapters, lookup, rawHtmlCache);
+        resolveNodeOffsetsRecursive(nodes, chapters, lookup, rawHtmlCache, cancelFlag);
     }
 
-    private static void resolveNodeOffsetsRecursive(List<TocNode> nodes, List<ChapterData> chapters, TocLookupIndex lookup, Map<Integer, String> rawHtmlCache) {
+    private static void resolveNodeOffsetsRecursive(List<TocNode> nodes, List<ChapterData> chapters, TocLookupIndex lookup, Map<Integer, String> rawHtmlCache,
+                                                    java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (nodes == null || chapters == null || chapters.isEmpty()) return;
 
         for (TocNode node : nodes) {
+            if (cancelFlag != null && cancelFlag.get()) return;
             List<Integer> candidates = lookup.findChapterCandidates(node.fileHref);
             if ((candidates == null || candidates.isEmpty()) && node.rawHref != null && !node.rawHref.isEmpty()) {
                 candidates = lookup.findChapterCandidates(node.rawHref);
@@ -589,7 +608,7 @@ public class EpubParser {
 
             node.hasChildren = (node.children != null && !node.children.isEmpty());
             if (node.children != null && !node.children.isEmpty()) {
-                resolveNodeOffsetsRecursive(node.children, chapters, lookup, rawHtmlCache);
+                resolveNodeOffsetsRecursive(node.children, chapters, lookup, rawHtmlCache, cancelFlag);
             }
         }
     }
@@ -624,8 +643,10 @@ public class EpubParser {
     /**
      * Разделение единого большого XHTML-файла по тегам h1/h2 для книг без детального spine.
      */
-    private static List<ChapterData> splitSingleFileByHeadings(ZipFile zip, String href, SpineItem singleMeta, Map<Integer, String> rawHtmlCache) {
+    private static List<ChapterData> splitSingleFileByHeadings(ZipFile zip, String href, SpineItem singleMeta, Map<Integer, String> rawHtmlCache,
+                                                               java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         List<ChapterData> list = new ArrayList<>();
+        if (cancelFlag != null && cancelFlag.get()) return list;
         String rawHtml = readEntryRawHtml(zip, href);
         if (rawHtml == null || rawHtml.length() < 200) return list;
         if (rawHtmlCache != null) {
@@ -648,6 +669,7 @@ public class EpubParser {
 
         List<HeadingPos> headings = new ArrayList<>();
         while (m.find()) {
+            if (cancelFlag != null && cancelFlag.get()) return list;
             String titleText = cleanHtmlText(m.group(2)).replaceAll("\\s+", " ").trim();
             if (!titleText.isEmpty() && titleText.length() < 120) {
                 headings.add(new HeadingPos(m.start(), titleText));
@@ -657,7 +679,8 @@ public class EpubParser {
         if (headings.size() >= 2) {
             EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, null);
             if (headings.get(0).start > 100) {
-                String front = EpubFormatting.extractRichHtmlText(rawHtml.substring(0, headings.get(0).start), href, cssSheet);
+                String front = EpubFormatting.extractRichHtmlText(rawHtml.substring(0, headings.get(0).start), href, cssSheet, cancelFlag);
+                if (cancelFlag != null && cancelFlag.get()) return list;
                 if (front.length() > 30) {
                     ChapterData cd0 = new ChapterData();
                     cd0.id = "ch_0";
@@ -674,10 +697,12 @@ public class EpubParser {
             }
 
             for (int i = 0; i < headings.size(); i++) {
+                if (cancelFlag != null && cancelFlag.get()) return list;
                 int from = headings.get(i).start;
                 int to = (i + 1 < headings.size()) ? headings.get(i + 1).start : rawHtml.length();
                 String chHtml = rawHtml.substring(from, to);
-                String formatted = EpubFormatting.extractRichHtmlText(chHtml, href, cssSheet);
+                String formatted = EpubFormatting.extractRichHtmlText(chHtml, href, cssSheet, cancelFlag);
+                if (cancelFlag != null && cancelFlag.get()) return list;
                 if (formatted.length() > 10) {
                     ChapterData cd = new ChapterData();
                     cd.id = "ch_" + (list.size() + 1);
@@ -1698,48 +1723,131 @@ public class EpubParser {
         return sb.toString();
     }
 
-    private static final Pattern INLINE_FN_LINK_PATTERN = Pattern.compile(
-            "(?is)(?:<sup>\\s*|\\[\\s*)?<a\\b([^>]*?href\\s*=\\s*[\"'][^\"']*#[^\"']+[\"'][^>]*)>(.{0,160}?)</a>(?:\\s*</sup>|\\s*\\])?");
     private static final Pattern INLINE_FN_ANCHOR_ATTR_PATTERN = Pattern.compile(
             "(?is)(?:^|\\s)(?:id|name)\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s\"'=<>`]+))");
+    private static final Pattern INLINE_FN_HREF_HASH_PATTERN = Pattern.compile(
+            "(?is)(?:^|\\s)href\\s*=\\s*[\"'][^\"']*#[^\"']+[\"']");
 
     /**
      * Преобразует инлайновые HTML-ссылки сносок (<sup><a href="...#fn1">1</a></sup>, [<a href="#n1">1</a>], <a href="#fn">*</a>)
      * в единые кликабельные маркеры вида [1] / [*], сохраняя пробел перед маркером и якорь id/name для фильтрации определений сносок.
+     * Работает линейно за O(N) без regex-бэктрекинга на Android 4.4 Dalvik.
      */
     static String normalizeInlineFootnoteLinks(String html) {
-        if (html == null || html.isEmpty() || !html.contains("#")) {
+        if (html == null || html.isEmpty() || html.indexOf('#') < 0 || !containsIgnoreCaseFast(html, "<a")) {
             return html;
         }
-        Matcher m = INLINE_FN_LINK_PATTERN.matcher(html);
-        StringBuffer sb = new StringBuffer();
-        while (m.find()) {
-            String attrsRaw = m.group(1);
-            String innerRaw = m.group(2);
-            String cleanInner = innerRaw != null ? FOOTNOTE_TAG_STRIP_PATTERN.matcher(innerRaw).replaceAll("") : "";
+        int len = html.length();
+        StringBuilder out = null;
+        int cursor = 0;
+        int pos = 0;
+        while (pos < len) {
+            int lt = html.indexOf('<', pos);
+            if (lt < 0 || lt + 4 >= len) break;
+            char c1 = html.charAt(lt + 1);
+            if ((c1 != 'a' && c1 != 'A') || !Character.isWhitespace(html.charAt(lt + 2))) {
+                pos = lt + 1;
+                continue;
+            }
+            int gt = -1;
+            char q = '\0';
+            for (int k = lt + 2; k < len; k++) {
+                char ch = html.charAt(k);
+                if (q != '\0') {
+                    if (ch == q) q = '\0';
+                } else if (ch == '"' || ch == '\'') {
+                    q = ch;
+                } else if (ch == '>') {
+                    gt = k;
+                    break;
+                }
+            }
+            if (gt < 0) break;
+            pos = gt + 1;
+
+            int hashInTag = html.indexOf('#', lt + 2);
+            if (hashInTag < 0 || hashInTag >= gt) {
+                continue;
+            }
+
+            int closeSearchEnd = Math.min(len, gt + 1 + 180);
+            int closeStart = -1;
+            for (int k = gt + 1; k + 4 <= closeSearchEnd; k++) {
+                if (html.charAt(k) == '<' && html.charAt(k + 1) == '/'
+                        && (html.charAt(k + 2) == 'a' || html.charAt(k + 2) == 'A')
+                        && (html.charAt(k + 3) == '>' || Character.isWhitespace(html.charAt(k + 3)))) {
+                    closeStart = k;
+                    break;
+                }
+            }
+            if (closeStart < gt + 1) continue;
+            int closeGt = html.indexOf('>', closeStart + 3);
+            if (closeGt < 0) break;
+
+            String attrsRaw = html.substring(lt + 2, gt);
+            if (!INLINE_FN_HREF_HASH_PATTERN.matcher(attrsRaw).find()) {
+                continue;
+            }
+
+            String innerRaw = html.substring(gt + 1, closeStart);
+            String cleanInner = innerRaw.indexOf('<') >= 0
+                    ? FOOTNOTE_TAG_STRIP_PATTERN.matcher(innerRaw).replaceAll("") : innerRaw;
             cleanInner = FOOTNOTE_WS_PATTERN.matcher(cleanInner).replaceAll(" ").trim();
             String bare = normalizeFootnoteBareToken(cleanInner);
-            if (bare != null) {
-                String anchorId = null;
-                if (attrsRaw != null && (attrsRaw.contains("id") || attrsRaw.contains("ID")
-                        || attrsRaw.contains("name") || attrsRaw.contains("NAME"))) {
-                    Matcher am = INLINE_FN_ANCHOR_ATTR_PATTERN.matcher(attrsRaw);
-                    if (am.find()) {
-                        anchorId = am.group(1) != null ? am.group(1) : (am.group(2) != null ? am.group(2) : am.group(3));
-                    }
-                }
-                if (anchorId != null && !anchorId.trim().isEmpty()) {
-                    String safeId = anchorId.trim().replace("\"", "");
-                    m.appendReplacement(sb, Matcher.quoteReplacement("<span id=\"" + safeId + "\"> [" + bare + "]</span>"));
-                } else {
-                    m.appendReplacement(sb, Matcher.quoteReplacement(" [" + bare + "]"));
-                }
-            } else {
-                m.appendReplacement(sb, Matcher.quoteReplacement(m.group(0)));
+            if (bare == null) {
+                pos = closeGt + 1;
+                continue;
             }
+
+            // Поглощаем опциональную обёртку <sup>...</sup> или [...] вокруг ссылки сноски
+            int matchStart = lt;
+            int back = lt;
+            while (back > cursor && Character.isWhitespace(html.charAt(back - 1))) {
+                back--;
+            }
+            if (back > cursor && html.charAt(back - 1) == '[') {
+                matchStart = back - 1;
+            } else if (back - 5 >= cursor && html.regionMatches(true, back - 5, "<sup>", 0, 5)) {
+                matchStart = back - 5;
+            }
+
+            int matchEnd = closeGt + 1;
+            int fwd = matchEnd;
+            while (fwd < len && Character.isWhitespace(html.charAt(fwd))) {
+                fwd++;
+            }
+            if (fwd < len && html.charAt(fwd) == ']') {
+                matchEnd = fwd + 1;
+            } else if (fwd + 6 <= len && html.regionMatches(true, fwd, "</sup>", 0, 6)) {
+                matchEnd = fwd + 6;
+            }
+
+            String anchorId = null;
+            if (containsIgnoreCaseFast(attrsRaw, "id") || containsIgnoreCaseFast(attrsRaw, "name")) {
+                Matcher am = INLINE_FN_ANCHOR_ATTR_PATTERN.matcher(attrsRaw);
+                if (am.find()) {
+                    anchorId = am.group(1) != null ? am.group(1) : (am.group(2) != null ? am.group(2) : am.group(3));
+                }
+            }
+
+            if (out == null) {
+                out = new StringBuilder(len);
+            }
+            out.append(html, cursor, matchStart);
+            if (anchorId != null && !anchorId.trim().isEmpty()) {
+                String safeId = anchorId.trim().replace("\"", "");
+                out.append("<span id=\"").append(safeId).append("\"> [").append(bare).append("]</span>");
+            } else {
+                out.append(" [").append(bare).append("]");
+            }
+            cursor = matchEnd;
+            pos = matchEnd;
         }
-        m.appendTail(sb);
-        return sb.toString();
+        if (out == null) {
+            return html;
+        }
+        out.append(html, cursor, len);
+        return out.toString();
     }
 
     static String normalizeFootnoteBareToken(String rawLabel) {
@@ -1829,7 +1937,7 @@ public class EpubParser {
                         fileHtmlCache.put(srcNormHref, srcHtml);
                     }
                 }
-                if (srcHtml == null || srcHtml.isEmpty() || !srcHtml.contains("#")) {
+                if (srcHtml == null || srcHtml.isEmpty() || srcHtml.indexOf('#') < 0 || !containsIgnoreCaseFast(srcHtml, "<a")) {
                     continue;
                 }
 
@@ -1845,7 +1953,7 @@ public class EpubParser {
 
                 Matcher m = FOOTNOTE_REF_PATTERN.matcher(scanHtml);
                 while (m.find()) {
-                    if (extractedUnique >= 800 || System.currentTimeMillis() > deadlineMs) {
+                    if ((cancelFlag != null && cancelFlag.get()) || extractedUnique >= 800 || System.currentTimeMillis() > deadlineMs) {
                         break;
                     }
                     String href = m.group(1);
@@ -2782,8 +2890,12 @@ public class EpubParser {
      * с извлечением глав, оглавления и всплывающих сносок из <body name="notes">.
      */
     static ParseResult parseFb2Stream(InputStream rawStream) throws Exception {
+        return parseFb2Stream(rawStream, null);
+    }
+
+    static ParseResult parseFb2Stream(InputStream rawStream, java.util.concurrent.atomic.AtomicBoolean cancelFlag) throws Exception {
         ParseResult result = new ParseResult();
-        if (rawStream == null) return result;
+        if (rawStream == null || (cancelFlag != null && cancelFlag.get())) return result;
         ByteArrayOutputStream baos = new ByteArrayOutputStream(32768);
         byte[] buf = new byte[16384];
         int n;
@@ -2835,7 +2947,11 @@ public class EpubParser {
         StringBuilder curNoteDefText = new StringBuilder();
 
         int event = parser.getEventType();
+        int fb2Events = 0;
         while (event != XmlPullParser.END_DOCUMENT) {
+            if (cancelFlag != null && ((++fb2Events & 0xFF) == 0) && cancelFlag.get()) {
+                return null;
+            }
             if (event == XmlPullParser.START_TAG) {
                 String tag = parser.getName();
                 String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";

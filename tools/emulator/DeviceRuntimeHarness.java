@@ -854,6 +854,89 @@ public class DeviceRuntimeHarness {
         System.out.println("[harness] v2.0.11 cooperative parse cancel & fast linear footnote stripping (" + dt + "ms): OK");
     }
 
+    private static void testV212RuntimeFixes() throws Exception {
+        // Реалистичный стресс-бенчмарк (#RPT-C864): 33-главный кириллический EPUB (~1.5 МБ HTML с <p class="p">, &#160;, CSS, сносками, TOC)
+        java.io.File workTmpDir = new java.io.File("/data/local/tmp");
+        if (!workTmpDir.exists() || !workTmpDir.canWrite()) {
+            workTmpDir = new java.io.File(System.getProperty("java.io.tmpdir", "/data/local/tmp"));
+        }
+        java.io.File bigEpub = new java.io.File(workTmpDir, "v212_33ch_bench.epub");
+        try {
+            java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(bigEpub));
+            zos.putNextEntry(new java.util.zip.ZipEntry("META-INF/container.xml"));
+            zos.write(("<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                    + "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>").getBytes("UTF-8"));
+            zos.closeEntry();
+
+            StringBuilder manifest = new StringBuilder();
+            StringBuilder spine = new StringBuilder();
+            StringBuilder ncx = new StringBuilder();
+            manifest.append("<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>");
+            manifest.append("<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>");
+            ncx.append("<?xml version=\"1.0\" encoding=\"utf-8\"?><ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><navMap>");
+            for (int c = 1; c <= 33; c++) {
+                manifest.append("<item id=\"ch").append(c).append("\" href=\"ch").append(c).append(".xhtml\" media-type=\"application/xhtml+xml\"/>");
+                spine.append("<itemref idref=\"ch").append(c).append("\"/>");
+                ncx.append("<navPoint id=\"np").append(c).append("\" playOrder=\"").append(c)
+                        .append("\"><navLabel><text>Глава ").append(c)
+                        .append("</text></navLabel><content src=\"ch").append(c).append(".xhtml\"/></navPoint>");
+            }
+            ncx.append("</navMap></ncx>");
+
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/content.opf"));
+            zos.write(("<?xml version=\"1.0\" encoding=\"utf-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\">"
+                    + "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>33-Chapter Bench</dc:title></metadata>"
+                    + "<manifest>" + manifest + "</manifest>"
+                    + "<spine toc=\"ncx\">" + spine + "</spine></package>").getBytes("UTF-8"));
+            zos.closeEntry();
+
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/style.css"));
+            zos.write("p.p { text-indent: 1.5em; text-align: justify; } h1.t { text-align: center; font-weight: bold; }".getBytes("UTF-8"));
+            zos.closeEntry();
+
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/toc.ncx"));
+            zos.write(ncx.toString().getBytes("UTF-8"));
+            zos.closeEntry();
+
+            StringBuilder chTemplate = new StringBuilder(48000);
+            chTemplate.append("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head>")
+                    .append("<link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head><body>")
+                    .append("<h1 class=\"t\">Глава книги</h1>");
+            for (int p = 1; p <= 220; p++) {
+                chTemplate.append("<p class=\"p\" id=\"p").append(p).append("\">")
+                        .append("Длинный художественный абзац&#160;— проверка скорости разбора <i>курсива</i> и <b>жирного</b> текста &laquo;Яндекс Книг&raquo; на E-Ink.");
+                if (p == 50) {
+                    chTemplate.append("<sup><a href=\"#fn1\">1</a></sup>");
+                }
+                chTemplate.append("</p>\n");
+            }
+            chTemplate.append("<p id=\"fn1\">Сноска к главе для проверки быстрого вырезания из хвоста.</p></body></html>");
+            byte[] chBytes = chTemplate.toString().getBytes("UTF-8");
+
+            for (int c = 1; c <= 33; c++) {
+                zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/ch" + c + ".xhtml"));
+                zos.write(chBytes);
+                zos.closeEntry();
+            }
+            zos.close();
+
+            long t0 = System.currentTimeMillis();
+            EpubParser.ParseResult parsed = EpubParser.parseEpubFull(bigEpub, null, new java.util.concurrent.atomic.AtomicBoolean(false));
+            long dt = System.currentTimeMillis() - t0;
+            check(parsed != null && parsed.chapters != null && parsed.chapters.size() == 33,
+                    "33-chapter benchmark EPUB must parse all 33 chapters, got " + (parsed != null && parsed.chapters != null ? parsed.chapters.size() : -1));
+            String ch1Plain = EpubFormatting.stripFormattingTokens(parsed.chapters.get(0).textContent);
+            check(ch1Plain.contains("[1]") && !ch1Plain.contains("Сноска к главе"),
+                    "33-chapter benchmark must preserve [1] and strip inline footnote body");
+            check(parsed.footnotes.get("ch:0|[1]") != null && parsed.footnotes.get("ch:0|[1]").contains("Сноска к главе"),
+                    "33-chapter benchmark must extract popup footnote");
+            check(dt < 5000, "33-chapter 1.5MB EPUB parse must complete in <5000ms on Dalvik/ART (was 34-245s in #RPT-C864), got " + dt + "ms");
+            System.out.println("[harness] v2.0.12 33-ch 1.5MB EPUB full parse benchmark (" + dt + "ms): OK");
+        } finally {
+            bigEpub.delete();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("=== DeviceRuntimeHarness on Real Android Runtime ===");
         if (Looper.getMainLooper() == null) {
@@ -872,6 +955,7 @@ public class DeviceRuntimeHarness {
                     testV209RuntimeFixes();
                     testV210RuntimeFixes();
                     testV211RuntimeFixes();
+                    testV212RuntimeFixes();
                     System.out.println("=== ALL DEVICE RUNTIME HARNESS TESTS PASSED ===");
                 } catch (Throwable t) {
                     failure.set(t);

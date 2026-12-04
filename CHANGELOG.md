@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.12] - 2026-12-04
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 75`):** Устранение первопричины зависания при открытии книг из «Мои файлы» и долгого разбора EPUB на Android 4.4.4 Dalvik по диагностическому логу `#RPT-C864` (ускорение парсера в 5–10×, общая на процесс синхронизация `CacheManager`, атомарная запись `book.epub` и живой индикатор этапов подготовки).
+
+### Fixed
+- **Ускорение разбора EPUB в 5–10× на Android 4.4.4 Dalvik (`#RPT-C864`) (`EpubFormatting`, `EpubParser`)**:
+  - Устранена первопричина 34–245-секундного разбора 32–33-главных книг на Dalvik API 19: в `EpubFormatting.isPopupFootnoteContainer` 23 последовательных вызова `hasClassToken` (`String.split("\\s+")` на каждом теге `<p>`/`<div>`) заменены на проверку по `HashSet` (`POPUP_FOOTNOTE_CLASSES` / `SAME_CHAPTER_EXTRA_FOOTNOTE_CLASSES`) с однократным безрегулярным разбиением классов `splitLowerTokens`.
+  - В `EpubFormatting.tokenizeHtmlToRichLines` и `extractAttr` 4–6 ICU-регулярок на каждый HTML-тег заменены на однопроходный символьный парсер `parseTagAttributes` / `extractAttr` без regex; в `CssSheet.resolveElement` добавлен быстрый путь с `EMPTY_CSS_PROPS`.
+  - В `EpubParser.normalizeInlineFootnoteLinks` регулярка `INLINE_FN_LINK_PATTERN` с опциональным префиксом (вызывавшая посимвольный бэктрекинг на всех главах с `&#160;`) заменена на линейный сканер `<a ` с проверкой наличия `#` и `<a`; в `extractRichHtmlText` убраны тяжёлые регулярки `BODY_TAG_PATTERN` и `EMPTY_P_TAG_PATTERN`, а `decodeAndCleanTextChunk` получил быстрый проход без лишних аллокаций.
+  - Флаг кооперативной отмены `cancelFlag` проброшен внутрь `tokenizeHtmlToRichLines`, `splitSingleFileByHeadings`, `resolveNodeOffsets`, внутреннего цикла `extractFootnotes` и `parseFb2Stream`.
+- **Исправлено открытие личных книг из «Мои файлы» с первого раза и гонка «EPUB file missing or empty» (`CacheManager`, `MainActivity`, `YandexBooksApiClient`)**:
+  - Пулы `bookPrepExecutor` / `backgroundMaintExecutor` и карты `inFlightPrep` / `prepCancelFlags` / `bookDeleteEpochs` / `bgUpgradeInFlight` в `CacheManager` сделаны общими на процесс (`static final`), что устранило рассинхрон и гонки удаления/парсинга между `MainActivity`, `ReaderActivity` и пересозданием окна при масштабировании интерфейса (`130%`).
+  - В `MainActivity.openBook` и `showBookDetailsDialog` проверка готовности личного файла переведена с `isBookDownloaded` на `isBookReadyForInstantOpen` (книга переносится в «Читаю» только после реального извлечения глав), добавлена защита от наложения диалогов при двойном нажатии на E-Ink (`activeBookLoadingDialog` / `activeBookLoadingUuid`) и живое обновление этапа в диалоге (`PrepStageListener`: «Скачивание файла книги…» → «Разбор глав и оглавления…»).
+  - В `YandexBooksApiClient.attemptDownloadBookEpub` основной маршрут `/books/{uuid}/content/v4` для личных файлов переведён на `downloadHttpClient` (`25 с` вместо `10 с`), а в `saveResponseBodyToFile` замена `book.epub` выполняется атомарным `tempFile.renameTo(destFile)` без промежуточного удаления файла; ошибки в коллбэках `notifyInFlightReady`/`notifyInFlightError` теперь пишутся в `DiagLogger`.
+
 ## [v2.0.11] - 2026-12-04
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 74`):** Мгновенное открытие скачанных книг без блокирующего переразбора, быстрый линейный парсер сносок (без regex-бэктрекинга на Dalvik), реальная кооперативная отмена подготовки книг, перенос «Мои файлы» с верхней панели в «Меню» (5 широких вкладок сверху), жёсткий лимит ожидания при загрузке личных файлов, удаление личных загрузок через `/profile/uploads` и полная очистка памяти и SQLite при удалении книг с устройства.

@@ -2441,7 +2441,9 @@ public class YandexBooksApiClient {
                 .get()
                 .build();
 
-        (isUserBook ? fastFallbackHttpClient : downloadHttpClient).newCall(request).enqueue(new Callback() {
+        // Основной эндпоинт content/v4 всегда качаем через downloadHttpClient (25s readTimeout):
+        // личные загруженные файлы без directFileUrl тоже скачиваются отсюда (подтверждено #RPT-C864)
+        downloadHttpClient.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 if (call.isCanceled()) {
@@ -2798,10 +2800,11 @@ public class YandexBooksApiClient {
                     }
                     return;
                 }
-                if (destFile.exists()) {
-                    destFile.delete();
-                }
                 boolean renamed = tempFile.renameTo(destFile);
+                if (!renamed && destFile.exists()) {
+                    destFile.delete();
+                    renamed = tempFile.renameTo(destFile);
+                }
                 if (renamed && destFile.exists()) {
                     com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Book downloaded OK (" + destFile.length() + " B)");
                     postSuccess(callback, destFile);
