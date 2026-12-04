@@ -830,7 +830,9 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     tap_node(wait_for_node(res_id_contains="tab_done_btn", timeout=6)[1], "Tab Прочит.")
     wait_for_node(text_contains="Книга Завершена", timeout=8)
 
-    tap_node(wait_for_node(res_id_contains="tab_user_books_btn", timeout=6)[1], "Tab Файлы")
+    # «Мои файлы» перенесены с верхней панели в Меню (v2.0.11)
+    tap_node(wait_for_node(res_id_contains="btn_main_menu", timeout=6)[1], "Open Main Menu -> Мои файлы")
+    tap_node(wait_for_node(text_contains="Мои файлы", clickable_only=True, timeout=8)[1], "Menu item Мои файлы")
     wait_for_node(text_contains="Мой Загруженный Файл", timeout=8)
 
     tap_node(wait_for_node(res_id_contains="tab_catalog_btn", timeout=6)[1], "Tab Каталог")

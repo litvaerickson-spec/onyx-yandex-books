@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
     private EinkListView booksListView;
     private LinearLayout mainHeaderBar, mainTabsBar, shelfFooterBar;
     private TextView mainHeaderTitle;
-    private Button tabReadingBtn, tabToReadBtn, tabDoneBtn, tabUserBooksBtn, tabCatalogBtn, tabSearchBtn;
+    private Button tabReadingBtn, tabToReadBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn;
     private Button btnToggleReaderMode, btnCheckUpdate, btnMainMenu;
     private LinearLayout catalogBarContainer;
     private View catalogBarDivider;
@@ -241,7 +241,6 @@ public class MainActivity extends Activity {
         tabReadingBtn = (Button) findViewById(R.id.tab_reading_btn);
         tabToReadBtn = (Button) findViewById(R.id.tab_to_read_btn);
         tabDoneBtn = (Button) findViewById(R.id.tab_done_btn);
-        tabUserBooksBtn = (Button) findViewById(R.id.tab_user_books_btn);
         tabCatalogBtn = (Button) findViewById(R.id.tab_catalog_btn);
         tabSearchBtn = (Button) findViewById(R.id.tab_search_btn);
 
@@ -844,7 +843,7 @@ public class MainActivity extends Activity {
 
         setViewHeightPx(mainTabsBar, Math.round(tabsBarDp * density));
         float effectiveTabSp = Math.max(9.5f, tabSp);
-        Button[] tabs = new Button[]{tabReadingBtn, tabToReadBtn, tabDoneBtn, tabUserBooksBtn, tabCatalogBtn, tabSearchBtn};
+        Button[] tabs = new Button[]{tabReadingBtn, tabToReadBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn};
         for (Button t : tabs) {
             stylePanelButton(t, tabBtnDp, 0, effectiveTabSp, 1, density);
         }
@@ -1947,15 +1946,6 @@ public class MainActivity extends Activity {
             });
         }
 
-        if (tabUserBooksBtn != null) {
-            tabUserBooksBtn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    switchTab("user_books");
-                }
-            });
-        }
-
         tabCatalogBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2526,14 +2516,12 @@ public class MainActivity extends Activity {
         boolean isReading = "reading".equals(currentShelf);
         boolean isToRead = "to_read".equals(currentShelf);
         boolean isDone = "done".equals(currentShelf);
-        boolean isUserBooks = "user_books".equals(currentShelf);
         boolean isCatalog = "catalog".equals(currentShelf);
         boolean isSearch = "search".equals(currentShelf);
 
         styleShelfTab(tabReadingBtn, isReading);
         styleShelfTab(tabToReadBtn, isToRead);
         styleShelfTab(tabDoneBtn, isDone);
-        styleShelfTab(tabUserBooksBtn, isUserBooks);
         styleShelfTab(tabCatalogBtn, isCatalog);
         styleShelfTab(tabSearchBtn, isSearch);
     }
@@ -2542,15 +2530,11 @@ public class MainActivity extends Activity {
         int readingCount = dbHelper.getBooksCountByShelf("reading");
         int toReadCount = dbHelper.getBooksCountByShelf("to_read");
         int doneCount = dbHelper.getBooksCountByShelf("done");
-        int userBooksCount = dbHelper.getBooksCountByShelf("user_books");
 
         tabReadingBtn.setText("Читаю (" + readingCount + ")");
         tabToReadBtn.setText("В планах (" + toReadCount + ")");
         if (tabDoneBtn != null) {
             tabDoneBtn.setText("Прочит. (" + doneCount + ")");
-        }
-        if (tabUserBooksBtn != null) {
-            tabUserBooksBtn.setText("Файлы (" + userBooksCount + ")");
         }
         tabCatalogBtn.setText("Каталог");
         tabSearchBtn.setText("Поиск");
@@ -3105,6 +3089,14 @@ public class MainActivity extends Activity {
     }
 
     private void openBook(final Book book) {
+        boolean isUnloadedUserBook = book != null
+                && (book.isUserBook() || "user_books".equals(book.getShelfType()) || "user_books".equals(currentShelf))
+                && !cacheManager.isBookDownloaded(book.getUuid());
+        if (isUnloadedUserBook && !appSettings.isOnyxReaderPreferred()) {
+            // Не переносим личный файл на полку «Читаю», пока он реально не скачался и не разобрался
+            openInLiteReader(book, true);
+            return;
+        }
         ensureBookOnReadingShelf(book, new Runnable() {
             @Override
             public void run() {
@@ -3115,7 +3107,7 @@ public class MainActivity extends Activity {
                 if (appSettings.isOnyxReaderPreferred()) {
                     openInOnyxReader(book);
                 } else {
-                    openInLiteReader(book);
+                    openInLiteReader(book, false);
                 }
             }
         });
@@ -3284,7 +3276,10 @@ public class MainActivity extends Activity {
             updateShelfFooter();
         }
 
-        apiClient.removeBookFromLibrary(book.getUuid(), book.getLibraryCardId(), new YandexBooksApiClient.ApiCallback<Boolean>() {
+        boolean isUserBook = book.isUserBook()
+                || "user_books".equals(book.getShelfType())
+                || "user_books".equals(currentShelf);
+        apiClient.removeBookFromLibrary(book.getUuid(), book.getLibraryCardId(), isUserBook, new YandexBooksApiClient.ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean result) {
                 runOnUiThread(new Runnable() {
@@ -3478,8 +3473,21 @@ public class MainActivity extends Activity {
     }
 
     private void openInLiteReader(final Book book) {
+        openInLiteReader(book, false);
+    }
+
+    private void openInLiteReader(final Book book, final boolean promoteToReadingOnReady) {
         if (cacheManager.isBookReadyForInstantOpen(book.getUuid())) {
-            launchReader(book);
+            if (promoteToReadingOnReady) {
+                ensureBookOnReadingShelf(book, new Runnable() {
+                    @Override
+                    public void run() {
+                        launchReader(book);
+                    }
+                });
+            } else {
+                launchReader(book);
+            }
             return;
         }
 
@@ -3499,8 +3507,19 @@ public class MainActivity extends Activity {
                 if (cancelled.get() || !isActivityAlive()) {
                     return;
                 }
-                adapter.notifyDataSetChanged();
-                launchReader(book);
+                book.setDownloaded(true);
+                if (promoteToReadingOnReady) {
+                    ensureBookOnReadingShelf(book, new Runnable() {
+                        @Override
+                        public void run() {
+                            adapter.notifyDataSetChanged();
+                            launchReader(book);
+                        }
+                    });
+                } else {
+                    adapter.notifyDataSetChanged();
+                    launchReader(book);
+                }
             }
 
             @Override
@@ -4083,8 +4102,22 @@ public class MainActivity extends Activity {
                                 @Override
                                 public void run() {
                                     cacheManager.deleteBookCache(book.getUuid(), book.getTitle());
+                                    book.setDownloaded(false);
+                                    synchronized (currentBooks) {
+                                        for (Book cb : currentBooks) {
+                                            if (cb != null && book.getUuid().equals(cb.getUuid())) {
+                                                cb.setDownloaded(false);
+                                            }
+                                        }
+                                    }
+                                    boolean stillPresent = cacheManager.isBookDownloaded(book.getUuid());
                                     adapter.notifyDataSetChanged();
-                                    EinkNotice.show(MainActivity.this, "Память", "Файл книги «" + book.getTitle() + "» удален из памяти устройства.");
+                                    updateShelfFooter();
+                                    if (stillPresent) {
+                                        EinkNotice.show(MainActivity.this, "Память", "Не удалось полностью удалить файл книги «" + book.getTitle() + "». Проверьте права доступа к памяти.");
+                                    } else {
+                                        EinkNotice.show(MainActivity.this, "Память", "Файл книги «" + book.getTitle() + "» полностью удален из памяти устройства.");
+                                    }
                                     dialog.dismiss();
                                     EpdController.requestFullRefresh(MainActivity.this, booksListView);
                                 }

@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.11] - 2026-12-04
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 74`):** Мгновенное открытие скачанных книг без блокирующего переразбора, быстрый линейный парсер сносок (без regex-бэктрекинга на Dalvik), реальная кооперативная отмена подготовки книг, перенос «Мои файлы» с верхней панели в «Меню» (5 широких вкладок сверху), жёсткий лимит ожидания при загрузке личных файлов, удаление личных загрузок через `/profile/uploads` и полная очистка памяти и SQLite при удалении книг с устройства.
+
+### Changed
+- **5 широких вкладок на главном экране (`activity_main.xml`, `MainActivity`)**:
+  - Вкладка «Файлы» убрана с верхней панели (остались 5 просторных вкладок: `Читаю`, `В планах`, `Прочит.`, `Каталог`, `Поиск`), а облачный раздел «Мои файлы (N)» (`user_books`) сохранён в пункте **«Меню → Мои файлы»**.
+- **Неблокирующее фоновое обновление кэша (`CacheManager`, `ReaderActivity`)**:
+  - `CacheManager.isBookReadyForInstantOpen` и `ensureBookReady` открывают уже скачанные книги с валидными главами мгновенно (даже если кэш был создан в прошлой версии `format_v205.flag`), а обновление до `format_v210.flag` (очистка хвостов сносок) выполняется тихо на выделенном фоновом исполнителе `backgroundMaintExecutor` (`reparseInBackgroundIfStale`), не задерживая открытие книги.
+  - `CacheManager.isBookDownloaded` больше не открывает файлы с диска в UI-потоке списка книг, а `isChapterCacheValid` использует быструю 5-точечную выборку и для старого кэша.
+
+### Fixed
+- **Устранено долгое открытие книг, зависание после «Отмены» и голодание пула потоков (`CacheManager`, `EpubParser`, `EpubFormatting`)**:
+  - В `EpubFormatting.collectSameChapterFootnoteTargetIds` тяжёлая регулярка `SAME_CH_FN_LINK_PATTERN` и повторный `findAnchorOffset` в цикле заменены на однопроходный линейный сканер `<a ` и индекс якорей `buildAnchorOffsetMap` (`O(N)` без бэктрекинга), а в `startsWithFootnoteAnchorId` добавлен быстрый предварительный фильтр `hasIdOrNameAttrInWindow`.
+  - В `EpubParser.parseEpubFull` и `extractFootnotes` добавлен флаг кооперативной отмены `AtomicBoolean cancelFlag`; `CacheManager.cancelBookPrep` теперь немедленно останавливает разбор книги, пул `bookPrepExecutor` увеличен до 4 потоков, а фоновый экспорт `exportToPublicBooksDir` вынесен в `backgroundMaintExecutor`.
+- **Устранено зависание при открытии и невозможность удаления личных файлов (`YandexBooksApiClient`, `MainActivity`)**:
+  - В `YandexBooksApiClient.downloadBookEpub` введены общий дедлайн ожидания (`deadlineMs`, 28 с для личных файлов) и быстрый `fastFallbackHttpClient` (`8s / 10s`), исключающие минутное зависание на каскаде резервных эндпоинтов; личный файл больше не переносится в «Читаю» до фактического скачивания (`promoteToReadingOnReady`).
+  - В `YandexBooksApiClient.removeBookFromLibrary` добавлено удаление личных файлов через `DELETE /profile/uploads/{uuid}` и `DELETE /uploads/{uuid}` (`deleteUserUploadedBook`).
+- **Усилен механизм удаления книг из памяти устройства (`CacheManager`, `DatabaseHelper`, `MainActivity`)**:
+  - В `DatabaseHelper` добавлен `clearBookDownloadedState(uuid)` (сброс `books.is_downloaded = 0` и очистка строк в таблице `chapters`).
+  - `CacheManager.deleteBookCache` теперь инкрементирует `bookDeleteEpochs` (защита от обратной записи файла фоновым потоком/экспортом), отменяет активные задачи, удаляет внутреннюю папку кэша, все копии `*_uuid8.epub` / `.tmp` в `/sdcard/Books/YandexBooks/`, уведомляет системный `MediaScannerConnection` Onyx, чистит `imageDimCache`/`imageCache` и вызывает `clearBookDownloadedState`; `MainActivity` проверяет фактическое удаление файла перед уведомлением пользователя.
+
 ## [v2.0.10] - 2026-12-03
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 73`):** Устранение бесконечного зависания при открытии личных файлов из «Файлы» и «Читаю» (`#RPT-BC68`), поддержка личных книг FB2 / FB2.ZIP и полное удаление текстов сносок (включая висячие заголовки «Примечания» / «Сноски») из конца глав EPUB с сохранением всплывающих сносок.

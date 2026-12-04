@@ -788,6 +788,72 @@ public class DeviceRuntimeHarness {
         System.out.println("[harness] v2.0.10 footnote body stripping, FB2/FB2.ZIP parsing, S3 auth guard & fast findAnchorOffset (" + dt + "ms): OK");
     }
 
+    private static void testV211RuntimeFixes() throws Exception {
+        // 1. Кооперативная отмена parseEpubFull(file, fontsDir, cancelFlag)
+        java.io.File workTmpDir = new java.io.File("/data/local/tmp");
+        if (!workTmpDir.exists() || !workTmpDir.canWrite()) {
+            workTmpDir = new java.io.File(System.getProperty("java.io.tmpdir", "/data/local/tmp"));
+        }
+        java.io.File tmpEpub = new java.io.File(workTmpDir, "v211_cancel_test.epub");
+        try {
+            java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(tmpEpub));
+            zos.putNextEntry(new java.util.zip.ZipEntry("META-INF/container.xml"));
+            zos.write(("<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                    + "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>").getBytes("UTF-8"));
+            zos.closeEntry();
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/content.opf"));
+            zos.write(("<?xml version=\"1.0\" encoding=\"utf-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\">"
+                    + "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Cancel Test</dc:title></metadata>"
+                    + "<manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+                    + "<spine><itemref idref=\"c1\"/></spine></package>").getBytes("UTF-8"));
+            zos.closeEntry();
+            zos.putNextEntry(new java.util.zip.ZipEntry("OEBPS/ch1.xhtml"));
+            zos.write("<html><body><p>Текст главы для проверки отмены.</p></body></html>".getBytes("UTF-8"));
+            zos.closeEntry();
+            zos.close();
+
+            java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(true);
+            EpubParser.ParseResult aborted = EpubParser.parseEpubFull(tmpEpub, null, cancelled);
+            check(aborted == null, "Cancelled parseEpubFull must abort immediately and return null");
+
+            java.util.concurrent.atomic.AtomicBoolean active = new java.util.concurrent.atomic.AtomicBoolean(false);
+            EpubParser.ParseResult ok = EpubParser.parseEpubFull(tmpEpub, null, active);
+            check(ok != null && ok.chapters != null && ok.chapters.size() == 1,
+                    "Uncancelled parseEpubFull must parse cleanly");
+        } finally {
+            tmpEpub.delete();
+        }
+
+        // 2. Линейный разбор больших глав с сотнями ссылок и сносок (без regex-бэктрекинга на Dalvik)
+        StringBuilder perfHtml = new StringBuilder(360000);
+        perfHtml.append("<html><body>");
+        for (int i = 1; i <= 100; i++) {
+            perfHtml.append("<p>Длинный абзац книги номер ").append(i)
+                    .append(" с обычной <a class=\"ext\" href=\"https://example.org/").append(i).append("\">внешней ссылкой</a> и примечанием<a href=\"#fn")
+                    .append(i).append("\">").append(i).append("</a> для замера скорости линейного парсера на E-Ink.</p>");
+        }
+        for (int i = 0; i < 1200; i++) {
+            perfHtml.append("<p class=\"body-text\">Обычный текст книги без сносок для проверки отсутствия лишних аллокаций в startsWithFootnoteAnchorId.</p>");
+        }
+        perfHtml.append("<h3>Примечания</h3>");
+        for (int i = 1; i <= 100; i++) {
+            perfHtml.append("<p id=\"fn").append(i).append("\">Текст сноски #").append(i).append(" должен исчезнуть из хвоста главы.</p>");
+        }
+        perfHtml.append("</body></html>");
+
+        long t0 = System.currentTimeMillis();
+        String out = EpubFormatting.stripFormattingTokens(
+                EpubFormatting.extractRichHtmlText(perfHtml.toString(), "OEBPS/perf.xhtml", null));
+        long dt = System.currentTimeMillis() - t0;
+        check(out.contains("Длинный абзац книги номер 1") && out.contains("[1]") && out.contains("[100]"),
+                "Main paragraphs and footnote markers must stay intact");
+        check(!out.contains("Текст сноски #1 ") && !out.contains("Текст сноски #100 ") && !out.contains("Примечания"),
+                "All 100 trailing footnote bodies and header must be stripped");
+        check(dt < 1200, "Linear footnote scan on large chapter must be fast (<1200ms), got " + dt + "ms");
+
+        System.out.println("[harness] v2.0.11 cooperative parse cancel & fast linear footnote stripping (" + dt + "ms): OK");
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("=== DeviceRuntimeHarness on Real Android Runtime ===");
         if (Looper.getMainLooper() == null) {
@@ -805,6 +871,7 @@ public class DeviceRuntimeHarness {
                     testDiagnosticsAndSanitizer();
                     testV209RuntimeFixes();
                     testV210RuntimeFixes();
+                    testV211RuntimeFixes();
                     System.out.println("=== ALL DEVICE RUNTIME HARNESS TESTS PASSED ===");
                 } catch (Throwable t) {
                     failure.set(t);

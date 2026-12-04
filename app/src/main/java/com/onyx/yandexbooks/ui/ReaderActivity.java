@@ -4453,12 +4453,14 @@ public class ReaderActivity extends Activity {
         // Проверяем, есть ли уже главы в локальной БД
         List<Chapter> localChapters = dbHelper.getChapters(bookUuid);
         boolean isCacheValid = false;
+        boolean needsBackgroundFormatUpgrade = false;
         if (localChapters != null && !localChapters.isEmpty()) {
             isCacheValid = cacheManager.isChapterCacheValid(bookUuid, localChapters);
-            if (isCacheValid && !cacheManager.isFormattedCacheCurrent(bookUuid)) {
+            if (isCacheValid && !isLocalOnlyBook && !cacheManager.isFormattedCacheCurrent(bookUuid)) {
                 File epubCheck = cacheManager.getEpubFile(bookUuid);
-                if (epubCheck != null && epubCheck.exists() && epubCheck.length() > 0) {
-                    isCacheValid = false;
+                if (epubCheck != null && epubCheck.exists() && epubCheck.length() > 500) {
+                    // Открываем книгу МГНОВЕННО по текущему кэшу глав, а обновление формата (очистку сносок) выполняем тихо в фоне
+                    needsBackgroundFormatUpgrade = true;
                 }
             }
         }
@@ -4470,6 +4472,25 @@ public class ReaderActivity extends Activity {
                 readerCanvas.setEpubFontPaths(cacheManager.loadBookEpubFonts(bookUuid));
             }
             resolveInitialPositionAndOpen();
+            if (needsBackgroundFormatUpgrade) {
+                cacheManager.reparseInBackgroundIfStale(bookUuid, bookTitle, new CacheManager.BookReadyCallback() {
+                    @Override
+                    public void onReady(List<Chapter> upgradedChapters) {
+                        if (isFinishing() || upgradedChapters == null || upgradedChapters.isEmpty()) return;
+                        chapters = upgradedChapters;
+                        cachedTocTree = cacheManager.loadTocTree(bookUuid);
+                        if (readerCanvas != null) {
+                            readerCanvas.setFootnotes(cacheManager.loadFootnotes(bookUuid));
+                        }
+                        if (currentChapterIndex >= 0 && currentChapterIndex < chapters.size()) {
+                            loadChapter(currentChapterIndex, currentPageIndex);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {}
+                });
+            }
             // Загружаем дерево оглавления и прогреваем размеры изображений в фоне (название главы уже доступно)
             submitExecutorTask(prepaginationExecutor, new Runnable() {
                 @Override

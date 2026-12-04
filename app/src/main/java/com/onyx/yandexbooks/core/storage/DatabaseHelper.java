@@ -996,6 +996,25 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * Полностью сбрасывает статус локального скачивания книги в БД (books.is_downloaded = 0)
+     * и удаляет осиротевшие строки из таблицы chapters, сохраняя полку, прогресс, закладки и цитаты.
+     */
+    public synchronized void clearBookDownloadedState(String uuid) {
+        if (uuid == null || uuid.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put("is_downloaded", 0);
+            db.update("books", cv, "uuid = ?", new String[]{uuid});
+            db.delete("chapters", "book_uuid = ?", new String[]{uuid});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public synchronized void updateBookShelf(String uuid, String shelfType) {
         SQLiteDatabase db = getWritableDatabase();
         ensureHiddenBooksTable(db);

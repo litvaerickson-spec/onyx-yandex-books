@@ -185,7 +185,6 @@ public class EpubFormatting {
     private static final Pattern ATTR_HREF_PATTERN = Pattern.compile("(?is)(?:^|\\s)href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern ATTR_NAME_PATTERN = Pattern.compile("(?is)(?:^|\\s)name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))");
     private static final Pattern TOC_ANCHOR_STUB_PATTERN = Pattern.compile("(?is)<a\\b([^>]*)>(.*?)</a>");
-    private static final Pattern SAME_CH_FN_LINK_PATTERN = Pattern.compile("(?is)<a\\b([^>]*?href\\s*=\\s*[\"'][^\"']*#[^\"']+[\"'][^>]*)>(.{0,160}?)</a>");
     private static final Pattern HTML_TAG_STRIP_PATTERN = Pattern.compile("<[^>]+>");
 
     public static final class CssSheet {
@@ -998,24 +997,127 @@ public class EpubFormatting {
     }
 
     /**
+     * Однопроходный индекс позиций всех id/name якорей в главе без регулярных выражений (O(N)).
+     */
+    private static Map<String, Integer> buildAnchorOffsetMap(String html) {
+        Map<String, Integer> map = new HashMap<>();
+        int len = html.length();
+        int i = 0;
+        while (i < len) {
+            int lt = html.indexOf('<', i);
+            if (lt < 0 || lt + 3 >= len) break;
+            char next = html.charAt(lt + 1);
+            if (next == '/' || next == '!' || next == '?') {
+                int gt = html.indexOf('>', lt + 2);
+                if (gt < 0) break;
+                i = gt + 1;
+                continue;
+            }
+            int gt = findTagEnd(html, lt + 1);
+            if (gt < 0) break;
+            int eq = html.indexOf('=', lt + 2);
+            if (eq > lt + 2 && eq < gt && hasIdOrNameAttrInWindow(html, lt + 2, gt)) {
+                String tagContent = html.substring(lt + 1, gt);
+                int sp = firstWhitespace(tagContent);
+                if (sp > 0) {
+                    String attrs = tagContent.substring(sp + 1);
+                    String idVal = extractAttr(attrs, "id");
+                    if (idVal != null && !idVal.trim().isEmpty()) {
+                        String key = idVal.trim().toLowerCase(Locale.US);
+                        Integer prev = map.get(key);
+                        if (prev == null || lt > prev) map.put(key, lt);
+                    }
+                    String nameVal = extractAttr(attrs, "name");
+                    if (nameVal != null && !nameVal.trim().isEmpty()) {
+                        String key = nameVal.trim().toLowerCase(Locale.US);
+                        Integer prev = map.get(key);
+                        if (prev == null || lt > prev) map.put(key, lt);
+                    }
+                }
+            }
+            i = gt + 1;
+        }
+        return map;
+    }
+
+    private static boolean hasIdOrNameAttrInWindow(String html, int start, int end) {
+        int lim = Math.min(html.length(), end);
+        for (int p = start; p < lim - 2; p++) {
+            char c = html.charAt(p);
+            if (c == 'i' || c == 'I') {
+                char c1 = html.charAt(p + 1);
+                if (c1 == 'd' || c1 == 'D') {
+                    if (p == start || !Character.isLetterOrDigit(html.charAt(p - 1))) {
+                        int q = p + 2;
+                        while (q < lim && Character.isWhitespace(html.charAt(q))) q++;
+                        if (q < lim && html.charAt(q) == '=') return true;
+                    }
+                }
+            } else if ((c == 'n' || c == 'N') && p + 4 < lim) {
+                if (html.regionMatches(true, p, "name", 0, 4)) {
+                    if (p == start || !Character.isLetterOrDigit(html.charAt(p - 1))) {
+                        int q = p + 4;
+                        while (q < lim && Character.isWhitespace(html.charAt(q))) q++;
+                        if (q < lim && html.charAt(q) == '=') return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Собирает локальные #id определений сносок в конце текущей главы, на которые ссылаются
      * короткие маркеры ([1], [*]) выше в тексте этой же главы.
+     * Работает линейно за O(N) без regex-бэктрекинга (быстро на Android 4.4 Dalvik).
      * Ссылки назад (к уже пройденному тексту книги, defPos <= refPos) игнорируются, чтобы не скрыть основной текст.
      */
     static Set<String> collectSameChapterFootnoteTargetIds(String html, String baseDir, String normChapterHref) {
-        if (html == null || html.isEmpty() || html.indexOf('#') < 0 || (!html.contains("<a") && !html.contains("<A"))) {
+        if (html == null || html.isEmpty() || html.indexOf('#') < 0) {
             return Collections.emptySet();
         }
+        int len = html.length();
         Set<String> targets = null;
-        Matcher m = SAME_CH_FN_LINK_PATTERN.matcher(html);
-        while (m.find()) {
-            String attrs = m.group(1);
-            String inner = m.group(2);
-            String cleanInner = inner != null ? HTML_TAG_STRIP_PATTERN.matcher(inner).replaceAll("") : "";
+        Map<String, Integer> anchorOffsets = null;
+        int pos = 0;
+        while (pos < len) {
+            int lt = html.indexOf('<', pos);
+            if (lt < 0 || lt + 4 >= len) break;
+            char c1 = html.charAt(lt + 1);
+            if ((c1 != 'a' && c1 != 'A') || !Character.isWhitespace(html.charAt(lt + 2))) {
+                pos = lt + 1;
+                continue;
+            }
+            int gt = findTagEnd(html, lt + 2);
+            if (gt < 0) break;
+            pos = gt + 1;
+
+            int hashInTag = html.indexOf('#', lt + 2);
+            if (hashInTag < 0 || hashInTag >= gt) {
+                continue;
+            }
+
+            // Ищем закрывающий </a> не дальше 220 символов (маркеры сносок всегда короткие)
+            int closeSearchEnd = Math.min(len, gt + 1 + 220);
+            int closePos = -1;
+            for (int k = gt + 1; k + 4 <= closeSearchEnd; k++) {
+                if (html.charAt(k) == '<' && html.charAt(k + 1) == '/'
+                        && (html.charAt(k + 2) == 'a' || html.charAt(k + 2) == 'A')
+                        && (html.charAt(k + 3) == '>' || Character.isWhitespace(html.charAt(k + 3)))) {
+                    closePos = k;
+                    break;
+                }
+            }
+            if (closePos < gt + 1) continue;
+
+            String inner = html.substring(gt + 1, closePos);
+            String cleanInner = inner.indexOf('<') >= 0
+                    ? HTML_TAG_STRIP_PATTERN.matcher(inner).replaceAll("") : inner;
             cleanInner = decodeAndCleanTextChunk(cleanInner).replace('\u00A0', ' ').replace("\u200B", "").trim();
             String bare = EpubParser.normalizeFootnoteBareToken(cleanInner);
             if (bare == null) continue;
 
+            String attrs = html.substring(lt + 2, gt);
             String href = extractAttr(attrs, "href");
             if (href == null || href.indexOf('#') < 0) continue;
             int hashIdx = href.indexOf('#');
@@ -1034,11 +1136,14 @@ public class EpubFormatting {
                 }
             }
 
-            // Определение сноски в конце главы должно находиться ниже ссылки на неё
-            int defPos = EpubParser.findAnchorOffset(html, anchorId);
-            if (defPos > m.start()) {
+            if (anchorOffsets == null) {
+                anchorOffsets = buildAnchorOffsetMap(html);
+            }
+            String anchorKey = anchorId.toLowerCase(Locale.US);
+            Integer defPos = anchorOffsets.get(anchorKey);
+            if (defPos != null && defPos > lt) {
                 if (targets == null) targets = new HashSet<>();
-                targets.add(anchorId.toLowerCase(Locale.US));
+                targets.add(anchorKey);
             }
         }
         return targets != null ? targets : Collections.<String>emptySet();
@@ -1049,6 +1154,9 @@ public class EpubFormatting {
             return false;
         }
         int limit = Math.min(html.length(), afterOpenGt + 280);
+        if (!hasIdOrNameAttrInWindow(html, afterOpenGt, limit)) {
+            return false;
+        }
         int pos = afterOpenGt;
         int visiblePrefixChars = 0;
         while (pos < limit) {

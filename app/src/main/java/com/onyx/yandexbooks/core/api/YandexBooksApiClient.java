@@ -101,29 +101,37 @@ public class YandexBooksApiClient {
 
     private final OkHttpClient httpClient;
     private final OkHttpClient downloadHttpClient;
+    private final OkHttpClient fastFallbackHttpClient;
     private final TokenStorage tokenStorage;
     private final Handler mainHandler;
 
     public YandexBooksApiClient(TokenStorage tokenStorage) {
         this.httpClient = HttpClientFactory.getClient();
+        okhttp3.Interceptor externalHostAuthStripper = new okhttp3.Interceptor() {
+            @Override
+            public Response intercept(Chain chain) throws IOException {
+                Request req = chain.request();
+                if (!isYandexOrBookmateHost(req.url().toString())
+                        && (req.header("Authorization") != null || req.header("Auth-Token") != null)) {
+                    req = req.newBuilder()
+                            .removeHeader("Authorization")
+                            .removeHeader("Auth-Token")
+                            .build();
+                }
+                return chain.proceed(req);
+            }
+        };
         this.downloadHttpClient = this.httpClient.newBuilder()
                 .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .addNetworkInterceptor(new okhttp3.Interceptor() {
-                    @Override
-                    public Response intercept(Chain chain) throws IOException {
-                        Request req = chain.request();
-                        if (!isYandexOrBookmateHost(req.url().toString())
-                                && (req.header("Authorization") != null || req.header("Auth-Token") != null)) {
-                            req = req.newBuilder()
-                                    .removeHeader("Authorization")
-                                    .removeHeader("Auth-Token")
-                                    .build();
-                        }
-                        return chain.proceed(req);
-                    }
-                })
+                .addNetworkInterceptor(externalHostAuthStripper)
+                .build();
+        this.fastFallbackHttpClient = this.httpClient.newBuilder()
+                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .addNetworkInterceptor(externalHostAuthStripper)
                 .build();
         this.tokenStorage = tokenStorage;
         this.mainHandler = new Handler(Looper.getMainLooper());
@@ -136,6 +144,7 @@ public class YandexBooksApiClient {
         if (bookUuid == null || bookUuid.isEmpty()) return;
         String targetTag = "dl:" + bookUuid;
         cancelTaggedCalls(downloadHttpClient, targetTag);
+        cancelTaggedCalls(fastFallbackHttpClient, targetTag);
         cancelTaggedCalls(httpClient, targetTag);
     }
 
@@ -2375,6 +2384,7 @@ public class YandexBooksApiClient {
 
     public void downloadBookEpub(final String bookUuid, final String directFileUrl, final boolean isUserBook, final File destFile, final ApiCallback<File> callback) {
         final String dlTag = "dl:" + bookUuid;
+        final long deadlineMs = System.currentTimeMillis() + (isUserBook ? 28000L : 45000L);
         com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Start book download (userBook=" + isUserBook
                 + ", hasDirectUrl=" + (directFileUrl != null && !directFileUrl.trim().isEmpty()) + ")");
         if (directFileUrl != null && !directFileUrl.trim().isEmpty()) {
@@ -2389,7 +2399,7 @@ public class YandexBooksApiClient {
                         return;
                     }
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Direct file_url failed, falling back to content/v4");
-                    attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false);
+                    attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false, deadlineMs);
                 }
 
                 @Override
@@ -2403,23 +2413,27 @@ public class YandexBooksApiClient {
                         int code = response.code();
                         response.close();
                         com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Direct file_url HTTP " + code + ", falling back to content/v4");
-                        attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false);
+                        attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false, deadlineMs);
                         return;
                     }
                     saveResponseBodyToFile(bookUuid, response, destFile, callback, new Runnable() {
                         @Override
                         public void run() {
-                            attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false);
+                            attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false, deadlineMs);
                         }
                     }, 0);
                 }
             });
             return;
         }
-        attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false);
+        attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false, deadlineMs);
     }
 
-    private void attemptDownloadBookEpub(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final boolean isRetryAfterAdd) {
+    private void attemptDownloadBookEpub(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final boolean isRetryAfterAdd, final long deadlineMs) {
+        if (System.currentTimeMillis() >= deadlineMs) {
+            postError(callback, "Превышено время ожидания загрузки книги с сервера");
+            return;
+        }
         String urlV4 = BASE_URL + "/books/" + bookUuid + "/content/v4";
         Request request = createAuthRequestBuilder(urlV4)
                 .header("Accept", "*/*")
@@ -2427,14 +2441,14 @@ public class YandexBooksApiClient {
                 .get()
                 .build();
 
-        downloadHttpClient.newCall(request).enqueue(new Callback() {
+        (isUserBook ? fastFallbackHttpClient : downloadHttpClient).newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 if (call.isCanceled()) {
                     postError(callback, "Загрузка отменена");
                     return;
                 }
-                downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, e.getMessage(), isRetryAfterAdd);
+                downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, e.getMessage(), isRetryAfterAdd, deadlineMs);
             }
 
             @Override
@@ -2448,21 +2462,25 @@ public class YandexBooksApiClient {
                     int code = response.code();
                     response.close();
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "content/v4 HTTP " + code);
-                    downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, "HTTP " + code, isRetryAfterAdd);
+                    downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, "HTTP " + code, isRetryAfterAdd, deadlineMs);
                     return;
                 }
 
                 saveResponseBodyToFile(bookUuid, response, destFile, callback, new Runnable() {
                     @Override
                     public void run() {
-                        downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, "v4 вернул некорректный файл", isRetryAfterAdd);
+                        downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, "v4 вернул некорректный файл", isRetryAfterAdd, deadlineMs);
                     }
                 }, 0);
             }
         });
     }
 
-    private void downloadBookEpubFallback(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final String initialError, final boolean isRetryAfterAdd) {
+    private void downloadBookEpubFallback(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final String initialError, final boolean isRetryAfterAdd, final long deadlineMs) {
+        if (System.currentTimeMillis() >= deadlineMs) {
+            postError(callback, "Превышено время ожидания загрузки книги (" + initialError + ")");
+            return;
+        }
         boolean isAuthOrCardHttpError = initialError != null
                 && (initialError.contains("HTTP 401") || initialError.contains("HTTP 403")
                 || initialError.contains("HTTP 404") || initialError.contains("HTTP 422"));
@@ -2478,14 +2496,14 @@ public class YandexBooksApiClient {
                         .tag("dl:" + bookUuid)
                         .post(RequestBody.create(JSON_MEDIA_TYPE, postJson.toString()))
                         .build();
-                downloadHttpClient.newCall(postReq).enqueue(new Callback() {
+                fastFallbackHttpClient.newCall(postReq).enqueue(new Callback() {
                     @Override
                     public void onFailure(Call call, IOException e) {
                         if (call.isCanceled()) {
                             postError(callback, "Загрузка отменена");
                             return;
                         }
-                        tryAlternativeEndpoints(bookUuid, isUserBook, destFile, callback, initialError);
+                        tryAlternativeEndpoints(bookUuid, isUserBook, destFile, callback, initialError, deadlineMs);
                     }
 
                     @Override
@@ -2497,9 +2515,9 @@ public class YandexBooksApiClient {
                             return;
                         }
                         if (ok) {
-                            attemptDownloadBookEpub(bookUuid, false, destFile, callback, true);
+                            attemptDownloadBookEpub(bookUuid, false, destFile, callback, true, deadlineMs);
                         } else {
-                            tryAlternativeEndpoints(bookUuid, false, destFile, callback, initialError);
+                            tryAlternativeEndpoints(bookUuid, false, destFile, callback, initialError, deadlineMs);
                         }
                     }
                 });
@@ -2507,10 +2525,14 @@ public class YandexBooksApiClient {
             } catch (Exception ignored) {}
         }
 
-        tryAlternativeEndpoints(bookUuid, isUserBook, destFile, callback, initialError);
+        tryAlternativeEndpoints(bookUuid, isUserBook, destFile, callback, initialError, deadlineMs);
     }
 
-    private void tryAlternativeEndpoints(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final String initialError) {
+    private void tryAlternativeEndpoints(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final String initialError, final long deadlineMs) {
+        if (System.currentTimeMillis() >= deadlineMs) {
+            postError(callback, "Превышено время ожидания загрузки книги (" + initialError + ")");
+            return;
+        }
         String fallbackUrl = BASE_URL + "/books/" + bookUuid + "/content";
         Request request = createAuthRequestBuilder(fallbackUrl)
                 .header("Accept", "*/*")
@@ -2518,14 +2540,14 @@ public class YandexBooksApiClient {
                 .get()
                 .build();
 
-        downloadHttpClient.newCall(request).enqueue(new Callback() {
+        fastFallbackHttpClient.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 if (call.isCanceled()) {
                     postError(callback, "Загрузка отменена");
                     return;
                 }
-                tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> " + e.getMessage());
+                tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> " + e.getMessage(), deadlineMs);
             }
 
             @Override
@@ -2538,20 +2560,24 @@ public class YandexBooksApiClient {
                 if (!response.isSuccessful()) {
                     int code = response.code();
                     response.close();
-                    tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> HTTP " + code);
+                    tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> HTTP " + code, deadlineMs);
                     return;
                 }
                 saveResponseBodyToFile(bookUuid, response, destFile, callback, new Runnable() {
                     @Override
                     public void run() {
-                        tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> content non-epub");
+                        tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> content non-epub", deadlineMs);
                     }
                 }, 0);
             }
         });
     }
 
-    private void tryFileEndpoint(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final String initialError) {
+    private void tryFileEndpoint(final String bookUuid, final boolean isUserBook, final File destFile, final ApiCallback<File> callback, final String initialError, final long deadlineMs) {
+        if (System.currentTimeMillis() >= deadlineMs) {
+            postError(callback, "Превышено время ожидания загрузки книги (" + initialError + ")");
+            return;
+        }
         String fileUrl = BASE_URL + "/books/" + bookUuid + "/file";
         Request request = createAuthRequestBuilder(fileUrl)
                 .header("Accept", "*/*")
@@ -2559,7 +2585,7 @@ public class YandexBooksApiClient {
                 .get()
                 .build();
 
-        downloadHttpClient.newCall(request).enqueue(new Callback() {
+        fastFallbackHttpClient.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 if (call.isCanceled()) {
@@ -2567,7 +2593,7 @@ public class YandexBooksApiClient {
                     return;
                 }
                 if (isUserBook) {
-                    tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> " + e.getMessage(), 0);
+                    tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> " + e.getMessage(), 0, deadlineMs);
                 } else {
                     postError(callback, "Ошибка загрузки книги: " + initialError + " -> " + e.getMessage());
                 }
@@ -2584,7 +2610,7 @@ public class YandexBooksApiClient {
                     int code = response.code();
                     response.close();
                     if (isUserBook) {
-                        tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> HTTP " + code, 0);
+                        tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> HTTP " + code, 0, deadlineMs);
                     } else {
                         postError(callback, "Ошибка скачивания книги: " + initialError + " -> HTTP " + code);
                     }
@@ -2593,7 +2619,7 @@ public class YandexBooksApiClient {
                 Runnable nextFallback = isUserBook ? new Runnable() {
                     @Override
                     public void run() {
-                        tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> file non-epub", 0);
+                        tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> file non-epub", 0, deadlineMs);
                     }
                 } : null;
                 saveResponseBodyToFile(bookUuid, response, destFile, callback, nextFallback, 0);
@@ -2601,16 +2627,14 @@ public class YandexBooksApiClient {
         });
     }
 
-    private void tryUploadEndpoints(final String bookUuid, final File destFile, final ApiCallback<File> callback, final String initialError, final int step) {
+    private void tryUploadEndpoints(final String bookUuid, final File destFile, final ApiCallback<File> callback, final String initialError, final int step, final long deadlineMs) {
         final String[] uploadPaths = new String[]{
                 BASE_URL + "/uploads/" + bookUuid + "/file",
                 BASE_URL + "/uploads/" + bookUuid + "/content",
-                BASE_URL + "/uploads/" + bookUuid,
-                BASE_URL + "/profile/uploads/" + bookUuid,
                 BASE_URL + "/books/" + bookUuid + "/download"
         };
-        if (step >= uploadPaths.length) {
-            postError(callback, "Ошибка скачивания личного файла: " + initialError);
+        if (step >= uploadPaths.length || System.currentTimeMillis() >= deadlineMs) {
+            postError(callback, "Личный файл недоступен для скачивания (" + initialError + ")");
             return;
         }
         Request request = createAuthRequestBuilder(uploadPaths[step])
@@ -2618,14 +2642,14 @@ public class YandexBooksApiClient {
                 .tag("dl:" + bookUuid)
                 .get()
                 .build();
-        downloadHttpClient.newCall(request).enqueue(new Callback() {
+        fastFallbackHttpClient.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 if (call.isCanceled()) {
                     postError(callback, "Загрузка отменена");
                     return;
                 }
-                tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> " + e.getMessage(), step + 1);
+                tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> " + e.getMessage(), step + 1, deadlineMs);
             }
 
             @Override
@@ -2638,13 +2662,14 @@ public class YandexBooksApiClient {
                 if (!response.isSuccessful()) {
                     int code = response.code();
                     response.close();
-                    tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> HTTP " + code, step + 1);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "upload fallback[" + step + "] HTTP " + code);
+                    tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> HTTP " + code, step + 1, deadlineMs);
                     return;
                 }
                 Runnable next = (step + 1 < uploadPaths.length) ? new Runnable() {
                     @Override
                     public void run() {
-                        tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> upload non-book", step + 1);
+                        tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> upload non-book", step + 1, deadlineMs);
                     }
                 } : null;
                 saveResponseBodyToFile(bookUuid, response, destFile, callback, next, 0);
@@ -4368,10 +4393,18 @@ public class YandexBooksApiClient {
      * Удаление книги из личной библиотеки («Убрать с полки»).
      */
     public void removeBookFromLibrary(final String bookUuid, final ApiCallback<Boolean> callback) {
-        removeBookFromLibrary(bookUuid, null, callback);
+        removeBookFromLibrary(bookUuid, null, false, callback);
     }
 
     public void removeBookFromLibrary(final String bookUuid, final String cardIdHint, final ApiCallback<Boolean> callback) {
+        removeBookFromLibrary(bookUuid, cardIdHint, false, callback);
+    }
+
+    public void removeBookFromLibrary(final String bookUuid, final String cardIdHint, final boolean isUserBook, final ApiCallback<Boolean> callback) {
+        if (isUserBook) {
+            deleteUserUploadedBook(bookUuid, cardIdHint, 0, callback);
+            return;
+        }
         if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
             executeDeleteLibraryCard(cardIdHint, cardIdHint, bookUuid, callback);
             return;
@@ -4393,6 +4426,37 @@ public class YandexBooksApiClient {
                 }
             }
         }).start();
+    }
+
+    private void deleteUserUploadedBook(final String bookUuid, final String cardIdHint, final int step, final ApiCallback<Boolean> callback) {
+        final String[] endpoints = new String[]{
+                BASE_URL + "/profile/uploads/" + bookUuid,
+                BASE_URL + "/uploads/" + bookUuid
+        };
+        if (step >= endpoints.length) {
+            removeBookFromLibrary(bookUuid, cardIdHint, false, callback);
+            return;
+        }
+        Request req = createAuthRequestBuilder(endpoints[step]).delete().build();
+        fastFallbackHttpClient.newCall(req).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                deleteUserUploadedBook(bookUuid, cardIdHint, step + 1, callback);
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) {
+                try {
+                    if (response.isSuccessful() || response.code() == 404) {
+                        postSuccess(callback, true);
+                    } else {
+                        deleteUserUploadedBook(bookUuid, cardIdHint, step + 1, callback);
+                    }
+                } finally {
+                    response.close();
+                }
+            }
+        });
     }
 
     private void executeDeleteLibraryCard(final String cardId, final String cardUuid, final String bookUuid, final ApiCallback<Boolean> callback) {

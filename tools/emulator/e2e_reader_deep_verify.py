@@ -346,7 +346,7 @@ def assert_tabs_unclipped(root, screen_w, label):
     tab_ids = [
         ("tab_reading_btn", "Читаю ("),
         ("tab_to_read_btn", "В планах ("),
-        ("tab_user_books_btn", "Файлы ("),
+        ("tab_done_btn", "Прочит. ("),
         ("tab_catalog_btn", "Каталог"),
         ("tab_search_btn", "Поиск"),
     ]
@@ -490,10 +490,11 @@ def _run_tests(args):
     wait_for_node(text_contains="Архитектура E-Ink", timeout=15)
     screen_w, screen_h = get_screen_size()
 
-    # Check all 5 tabs + user_books tab
+    # Check all 5 top tabs + Мои файлы via Menu
     root = dump_ui()
     assert_tabs_unclipped(root, screen_w, "default")
-    tap_node(find_node(root, res_id_contains="tab_user_books_btn"), "Tab Файлы (1)")
+    tap_node(find_node(root, res_id_contains="btn_main_menu"), "Open Main Menu -> Мои файлы")
+    tap_node(wait_for_node(text_contains="Мои файлы", timeout=8)[1], "Menu Мои файлы (1)")
     wait_for_node(text_contains="Личный Конспект", timeout=10)
     tap_node(wait_for_node(res_id_contains="tab_catalog_btn", timeout=8)[1], "Tab Каталог")
     time.sleep(0.8)

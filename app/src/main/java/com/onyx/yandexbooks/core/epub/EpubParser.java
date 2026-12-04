@@ -125,11 +125,18 @@ public class EpubParser {
     }
 
     public static ParseResult parseEpubFull(File epubFile) {
-        return parseEpubFull(epubFile, null);
+        return parseEpubFull(epubFile, null, null);
     }
 
     public static ParseResult parseEpubFull(File epubFile, File destFontsDir) {
+        return parseEpubFull(epubFile, destFontsDir, null);
+    }
+
+    public static ParseResult parseEpubFull(File epubFile, File destFontsDir, java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         ParseResult result = new ParseResult();
+        if (cancelFlag != null && cancelFlag.get()) {
+            return null;
+        }
         if (epubFile == null || !epubFile.exists() || epubFile.length() == 0) {
             Log.e(TAG, "EPUB file does not exist or is empty");
             com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "EPUB file missing or empty");
@@ -268,6 +275,9 @@ public class EpubParser {
             if (chapters.isEmpty()) {
                 int chIndex = 1;
                 for (int s = 0; s < chapterHrefs.size(); s++) {
+                    if (cancelFlag != null && cancelFlag.get()) {
+                        return null;
+                    }
                     String href = chapterHrefs.get(s);
                     String rawHtml = readEntryRawHtml(zip, href);
                     if (rawHtml == null) rawHtml = "";
@@ -329,8 +339,11 @@ public class EpubParser {
                 }
             }
 
+            if (cancelFlag != null && cancelFlag.get()) {
+                return null;
+            }
             // 5. Извлечение интерактивных сносок для всплывающего просмотра без потери страницы
-            extractFootnotes(zip, chapters, chapterHrefs, rawHtmlCache, result.footnotes);
+            extractFootnotes(zip, chapters, chapterHrefs, rawHtmlCache, result.footnotes, cancelFlag);
 
             // 5.1 Извлечение встроенных в EPUB шрифтов (опционально включаются в настройках)
             if (destFontsDir != null) {
@@ -1769,6 +1782,16 @@ public class EpubParser {
             List<String> chapterHrefs,
             Map<Integer, String> rawHtmlCache,
             Map<String, String> outFootnotes) {
+        extractFootnotes(zip, chapters, chapterHrefs, rawHtmlCache, outFootnotes, null);
+    }
+
+    public static void extractFootnotes(
+            ZipFile zip,
+            List<ChapterData> chapters,
+            List<String> chapterHrefs,
+            Map<Integer, String> rawHtmlCache,
+            Map<String, String> outFootnotes,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (zip == null || chapters == null || chapters.isEmpty() || outFootnotes == null) {
             return;
         }
@@ -1791,7 +1814,7 @@ public class EpubParser {
             int extractedUnique = 0;
 
             for (int chIdx = 0; chIdx < chapters.size(); chIdx++) {
-                if (extractedUnique >= 800 || System.currentTimeMillis() > deadlineMs) {
+                if ((cancelFlag != null && cancelFlag.get()) || extractedUnique >= 800 || System.currentTimeMillis() > deadlineMs) {
                     break;
                 }
                 ChapterData cd = chapters.get(chIdx);
