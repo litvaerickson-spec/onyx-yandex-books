@@ -1200,6 +1200,8 @@ public class YandexBooksApiClient {
         }
 
         // 6. Поиск временной метки (long timestamp, unix seconds или ISO-8601 строка) в объектах позиции и самой карточке
+        final boolean isPlannedState = isPlannedShelfState(state);
+        long maxTs = 0L;
         JSONObject[] tsCandidates = new JSONObject[] {
             positionObjects[0], positionObjects[1], positionObjects[2],
             positionObjects[3], positionObjects[4], positionObjects[5],
@@ -1239,9 +1241,16 @@ public class YandexBooksApiClient {
 
             if (ts > 0) {
                 if (ts < 100000000000L) ts *= 1000L;
-                result.timestamp = ts;
-                break;
+                if (isPlannedState) {
+                    if (ts > maxTs) maxTs = ts;
+                } else {
+                    result.timestamp = ts;
+                    break;
+                }
             }
+        }
+        if (isPlannedState && maxTs > 0L) {
+            result.timestamp = maxTs;
         }
         // ВАЖНО: Если сервер не прислал timestamp, оставляем 0L, а НЕ System.currentTimeMillis()!
         // Иначе чужая карточка со свежим текущим временем затрет реальный локальный прогресс чтения.
@@ -1988,10 +1997,13 @@ public class YandexBooksApiClient {
 
                     // 1. Основной эндпоинт личных загрузок Bookmate v5: /profile/uploads
                     boolean uploadsEndpointWorked = fetchPaginatedUserBooksSync(BASE_URL + "/profile/uploads", false, collected, seenUuids);
+                    boolean anyEndpointWorked = uploadsEndpointWorked;
 
                     // 2. Если /profile/uploads пуст или вернул ошибку, проверяем /profile/books (фильтруя личные/загруженные файлы)
                     if (!uploadsEndpointWorked || collected.isEmpty()) {
-                        fetchPaginatedUserBooksSync(BASE_URL + "/profile/books", true, collected, seenUuids);
+                        if (fetchPaginatedUserBooksSync(BASE_URL + "/profile/books", true, collected, seenUuids)) {
+                            anyEndpointWorked = true;
+                        }
                     }
 
                     // 3. Также пробуем /users/{login}/books, если логин профиля известен
@@ -1999,10 +2011,16 @@ public class YandexBooksApiClient {
                         String login = ensureUserLoginSync();
                         if (login != null && !login.isEmpty()) {
                             String encLogin = java.net.URLEncoder.encode(login, "UTF-8").replace("+", "%20");
-                            fetchPaginatedUserBooksSync(BASE_URL + "/users/" + encLogin + "/books", true, collected, seenUuids);
+                            if (fetchPaginatedUserBooksSync(BASE_URL + "/users/" + encLogin + "/books", true, collected, seenUuids)) {
+                                anyEndpointWorked = true;
+                            }
                         }
                     }
 
+                    if (!anyEndpointWorked) {
+                        postError(callback, "Сервер личных файлов недоступен");
+                        return;
+                    }
                     postSuccess(callback, collected);
                 } catch (Exception e) {
                     Log.e(TAG, "Error loading user uploaded books", e);
@@ -3226,7 +3244,8 @@ public class YandexBooksApiClient {
                                         explicitRejectByServer = true;
                                     }
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (patchResp != null) {
                                     try { patchResp.close(); } catch (Exception ignored) {}
@@ -3241,7 +3260,8 @@ public class YandexBooksApiClient {
                             try {
                                 Request delReq = createAuthRequestBuilder(cardUrl).delete().build();
                                 delResp = httpClient.newCall(delReq).execute();
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (delResp != null) {
                                     try { delResp.close(); } catch (Exception ignored) {}
@@ -3291,7 +3311,8 @@ public class YandexBooksApiClient {
                                         }
                                     }
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (recreateResp != null) {
                                     try { recreateResp.close(); } catch (Exception ignored) {}
@@ -3321,7 +3342,8 @@ public class YandexBooksApiClient {
                                         stateConfirmed = true;
                                     }
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (recreateResp != null) {
                                     try { recreateResp.close(); } catch (Exception ignored) {}
@@ -4127,6 +4149,7 @@ public class YandexBooksApiClient {
                 try {
                     String resolvedCardId = (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid))
                             ? cardIdHint : findLibraryCardUuidForBookSync(bookUuid);
+                    Log.i(TAG, "updateBookShelfState start book=" + bookUuid + " target=" + apiState + " resolved=" + resolvedCardId);
 
                     JSONObject lcPutBody = buildLcPutPayload(
                             apiState,
@@ -4150,9 +4173,10 @@ public class YandexBooksApiClient {
                             if (putResp.isSuccessful()) {
                                 anyHttpSuccess = true;
                                 String rb = putResp.body() != null ? putResp.body().string() : "";
-                                if (rb.trim().isEmpty() || isCardStateMatchingResponse(rb, apiState)) {
-                                    stateConfirmed = true;
-                                }
+                                stateConfirmed = rb.trim().isEmpty() || isCardStateMatchingResponse(rb, apiState);
+                                Log.i(TAG, "updateBookShelfState PUT " + apiState + " code=" + putResp.code() + " confirmed=" + stateConfirmed);
+                            } else {
+                                Log.w(TAG, "updateBookShelfState PUT " + apiState + " HTTP " + putResp.code());
                             }
                         } catch (Exception ignored) {
                         } finally {
@@ -4175,7 +4199,8 @@ public class YandexBooksApiClient {
                                         stateConfirmed = true;
                                     }
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (patchResp != null) {
                                     try { patchResp.close(); } catch (Exception ignored) {}
@@ -4190,7 +4215,8 @@ public class YandexBooksApiClient {
                             try {
                                 Request delReq = createAuthRequestBuilder(cardEndpoint).delete().build();
                                 delResp = httpClient.newCall(delReq).execute();
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (delResp != null) {
                                     try { delResp.close(); } catch (Exception ignored) {}
@@ -4229,7 +4255,8 @@ public class YandexBooksApiClient {
                                         }
                                     }
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (postResp != null) {
                                     try { postResp.close(); } catch (Exception ignored) {}
@@ -4254,6 +4281,9 @@ public class YandexBooksApiClient {
                                 if (isCardStateMatchingResponse(postBodyStr, apiState)) {
                                     stateConfirmed = true;
                                 }
+                                Log.i(TAG, "updateBookShelfState POST " + apiState + " code=" + postResp.code() + " confirmed=" + stateConfirmed);
+                            } else {
+                                Log.w(TAG, "updateBookShelfState POST " + apiState + " HTTP " + postResp.code());
                             }
                         } catch (Exception ignored) {
                         } finally {
@@ -4279,7 +4309,8 @@ public class YandexBooksApiClient {
                                         stateConfirmed = true;
                                     }
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (minPostResp != null) {
                                     try { minPostResp.close(); } catch (Exception ignored) {}
@@ -4432,25 +4463,31 @@ public class YandexBooksApiClient {
     }
 
     private void deleteUserUploadedBook(final String bookUuid, final String cardIdHint, final int step, final ApiCallback<Boolean> callback) {
-        final String[] endpoints = new String[]{
-                BASE_URL + "/profile/uploads/" + bookUuid,
-                BASE_URL + "/uploads/" + bookUuid
-        };
-        if (step >= endpoints.length) {
+        java.util.List<String> list = new java.util.ArrayList<>();
+        list.add(BASE_URL + "/profile/uploads/" + bookUuid);
+        if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
+            list.add(BASE_URL + "/profile/uploads/" + cardIdHint);
+        }
+        list.add(BASE_URL + "/uploads/" + bookUuid);
+        list.add(BASE_URL + "/profile/books/" + bookUuid);
+        if (step >= list.size()) {
             removeBookFromLibrary(bookUuid, cardIdHint, false, callback);
             return;
         }
-        Request req = createAuthRequestBuilder(endpoints[step]).delete().build();
+        final String targetUrl = list.get(step);
+        Request req = createAuthRequestBuilder(targetUrl).delete().build();
         fastFallbackHttpClient.newCall(req).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
+                Log.w(TAG, "deleteUserUploadedBook FAIL " + targetUrl + ": " + e.getMessage());
                 deleteUserUploadedBook(bookUuid, cardIdHint, step + 1, callback);
             }
 
             @Override
             public void onResponse(Call call, Response response) {
                 try {
-                    if (response.isSuccessful() || response.code() == 404) {
+                    Log.i(TAG, "deleteUserUploadedBook DELETE " + targetUrl + " code=" + response.code());
+                    if (response.isSuccessful()) {
                         postSuccess(callback, true);
                     } else {
                         deleteUserUploadedBook(bookUuid, cardIdHint, step + 1, callback);

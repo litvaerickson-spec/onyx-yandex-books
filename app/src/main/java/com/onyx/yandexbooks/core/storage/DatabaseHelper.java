@@ -438,6 +438,55 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * Сверка локальных личных загрузок (is_user_book=1 / shelf_type='user_books') с актуальным
+     * ответом /profile/uploads: удаляет файлы, убранные пользователем на другом устройстве,
+     * и сохраняет актуальные записи.
+     */
+    public synchronized int reconcileUserUploadedBooks(List<Book> cloudUserBooks) {
+        int removedCount = 0;
+        java.util.Set<String> serverUuids = new java.util.HashSet<>();
+        if (cloudUserBooks != null) {
+            for (Book b : cloudUserBooks) {
+                if (b != null && b.getUuid() != null && !b.getUuid().isEmpty()) {
+                    serverUuids.add(b.getUuid());
+                }
+            }
+        }
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            Cursor c = null;
+            java.util.List<String> staleUuids = new java.util.ArrayList<>();
+            try {
+                c = db.rawQuery(
+                        "SELECT uuid FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND uuid != 'local_only_book'",
+                        null
+                );
+                while (c != null && c.moveToNext()) {
+                    String u = c.getString(0);
+                    if (u != null && !serverUuids.contains(u)) {
+                        staleUuids.add(u);
+                    }
+                }
+            } finally {
+                if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            }
+            for (String staleUuid : staleUuids) {
+                removedCount += db.delete("books", "uuid = ?", new String[]{staleUuid});
+            }
+            if (cloudUserBooks != null) {
+                for (Book book : cloudUserBooks) {
+                    saveOrUpdateBookInternal(db, book, null);
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return removedCount;
+    }
+
     private void saveOrUpdateBookInternal(SQLiteDatabase db, Book book, String overrideShelfType) {
         ensureHiddenBooksTable(db);
         if (overrideShelfType == null && isBookHiddenInternal(db, book.getUuid())) {
@@ -767,6 +816,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 } else if ("done".equals(book.getShelfType()) && localReadingIsNewer) {
                     targetShelf = "reading";
                 } else if ("done".equals(book.getShelfType()) && localToReadIsNewer) {
+                    targetShelf = "to_read";
+                } else if ("to_read".equals(book.getShelfType())) {
+                    // Явное состояние "to_read" с сервера не должно принудительно перезаписываться в "reading"
+                    // только из-за сохранённого прогресса (27% и т.д.), если локально книга не читалась позже.
                     targetShelf = "to_read";
                 } else if (effectivePercent > 0.0 && effectivePercent < 99.0 && !localToReadIsNewer) {
                     targetShelf = "reading";

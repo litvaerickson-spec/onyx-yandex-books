@@ -2360,8 +2360,8 @@ public class MainActivity extends Activity {
             @Override
             public void onSuccess(List<Book> books) {
                 if (!isActivityAlive()) return;
-                if (books != null && !books.isEmpty()) {
-                    dbHelper.saveAllBooks(books);
+                if (books != null) {
+                    dbHelper.reconcileUserUploadedBooks(books);
                 }
                 if (reqSeq != loadBooksSeqId.get() || !"user_books".equals(currentShelf)) {
                     updateTabBadges();
@@ -2759,6 +2759,24 @@ public class MainActivity extends Activity {
                     updateShelfFooter();
                 }
                 updateTabBadges();
+                // Тихо обновляем метаданные личных файлов (/profile/uploads), чтобы счётчик «Мои файлы (N)» в Меню был актуален
+                apiClient.fetchUserUploadedBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
+                    @Override
+                    public void onSuccess(List<Book> userBooks) {
+                        if (!isActivityAlive() || userBooks == null) return;
+                        int removed = dbHelper.reconcileUserUploadedBooks(userBooks);
+                        if (removed > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf) && !"user_books".equals(currentShelf)) {
+                            currentBooks = dbHelper.getBooksByShelf(currentShelf);
+                            adapter.notifyDataSetChanged();
+                            updateEmptyState();
+                            updateShelfFooter();
+                        }
+                        updateTabBadges();
+                    }
+
+                    @Override
+                    public void onError(String errorMessage) {}
+                });
                 if (onCloudSuccess != null) {
                     onCloudSuccess.run();
                 }

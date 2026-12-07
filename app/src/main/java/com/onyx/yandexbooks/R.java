@@ -25,11 +25,12 @@ public final class R {
     public static final int btn_eink_primary=0x7f020002;
     public static final int cover_border=0x7f020003;
     public static final int dialog_notice_bg=0x7f020004;
-    public static final int ic_launcher_background=0x7f020005;
-    public static final int ic_launcher_foreground=0x7f020006;
-    public static final int progress_eink_bar=0x7f020007;
-    public static final int tab_eink_active=0x7f020008;
-    public static final int tab_eink_inactive=0x7f020009;
+    public static final int ic_launcher=0x7f020005;
+    public static final int ic_launcher_background=0x7f020006;
+    public static final int ic_launcher_foreground=0x7f020007;
+    public static final int progress_eink_bar=0x7f020008;
+    public static final int tab_eink_active=0x7f020009;
+    public static final int tab_eink_inactive=0x7f02000a;
   }
   public static final class id {
     public static final int auth_scroll_view=0x7f030000;
@@ -163,8 +164,7 @@ public final class R {
     public static final int tab_reading_btn=0x7f030080;
     public static final int tab_search_btn=0x7f030081;
     public static final int tab_to_read_btn=0x7f030082;
-    public static final int tab_user_books_btn=0x7f030083;
-    public static final int webview_progress=0x7f030084;
+    public static final int webview_progress=0x7f030083;
   }
   public static final class layout {
     public static final int activity_auth=0x7f040000;

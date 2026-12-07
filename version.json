@@ -1,14 +1,14 @@
 {
-  "versionName": "2.0.12",
-  "versionCode": 75,
-  "tagName": "v2.0.12",
+  "versionName": "2.0.13",
+  "versionCode": 76,
+  "tagName": "v2.0.13",
   "prerelease": true,
-  "title": "v2.0.12 (Pre-release): Ускорение разбора EPUB в 5–10× на Android 4.4 Dalvik и исправление «Моих файлов»",
-  "apkUrl": "https://github.com/litvaerickson-spec/onyx-yandex-books/releases/download/v2.0.12/yandex-books-lite-v2.0.12.apk",
-  "apkFileName": "yandex-books-lite-v2.0.12.apk",
+  "title": "v2.0.13 (Pre-release): Сохранение переноса в «В планах» между устройствами и живой счётчик «Моих файлов»",
+  "apkUrl": "https://github.com/litvaerickson-spec/onyx-yandex-books/releases/download/v2.0.13/yandex-books-lite-v2.0.13.apk",
+  "apkFileName": "yandex-books-lite-v2.0.13.apk",
   "apkSize": 6054073,
-  "sha256": "9e2a30e03ff7ce868613d62e0ffad79233954a1f1f18ac147b9ba7b5c20ce440",
+  "sha256": "c42ecca807e64467358a53acf5fb42250cb0a046ffc2825413752c42f638ef43",
   "supportUrl": "https://pay.cloudtips.ru/p/e9104d63",
   "reportUrl": "https://functions.yandexcloud.net/d4edrj1nusj5icj144c6",
-  "changelog": "Пре-релиз v2.0.12 (проверено 82 автотестами и на эмуляторах Android 4.2.2–9.0; при откате на 1.6.0 книги во внутреннем кэше удаляются ОС). Что исправлено по логу #RPT-C864:\n• Ускорение разбора EPUB на Android 4.4.4 Dalvik в 5–10×: из горячего цикла разбора HTML полностью убраны сотни тысяч regex-вызовов (23× split в isPopupFootnoteContainer, 4–6× regex extractAttr на каждый тег, бэктрекинг INLINE_FN_LINK_PATTERN на главах с &#160; и 18 лишних replace в decodeAndCleanTextChunk). Полный разбор 33-главной книги (1.5 МБ) ускорен с 34–245 с до 1.27 с на Dalvik API 19, добавлена немедленная кооперативная отмена парсинга.\n• Исправлено открытие личных книг из «Мои файлы» с первого раза: общие на процесс пулы и синхронизаторы CacheManager (устранена гонка «EPUB file missing or empty» между экранами и при recreate), атомарная замена файла book.epub, таймаут 25 с для content/v4 личных файлов, перенос в «Читаю» только после фактической готовности глав, защита от двойного нажатия на E-Ink и живой статус этапа в окне подготовки («Скачивание файла книги…» → «Разбор глав и оглавления…»)."
+  "changelog": "Пре-релиз v2.0.13 (проверено 83 автотестами, на эмуляторах Android 4.2.2–9.0 и физических устройствах Onyx Boox Darwin 5 + Xiaomi Pad; при откате на 1.6.0 книги во внутреннем кэше удаляются ОС). Что исправлено:\n• Межустройственная синхронизация переноса в «В планах» для уже начатых книг (с ненулевым прогрессом): DatabaseHelper.saveOrUpdateBookInternal больше не возвращает книгу обратно на полку «Читаю», если облако прислало явный статус to_read; YandexBooksApiClient.extractProgress учитывает максимальную временную метку из lcObj/card для запланированных книг (pending/want_to_read/to_read), а updateBookShelfState фиксирует подтверждение статуса от сервера.\n• Живой счётчик «Меню → Мои файлы (N)» и удаление из облака: MainActivity.loadBooksWithCallback и loadUserUploadedBooks используют DatabaseHelper.reconcileUserUploadedBooks для фонового обновления и очистки записей, удалённых с другого устройства, а deleteUserUploadedBook удаляет загрузку по фактическому upload cardIdHint (/profile/uploads/{cardIdHint}), не обрывая перебор при 404 по bookUuid."
 }

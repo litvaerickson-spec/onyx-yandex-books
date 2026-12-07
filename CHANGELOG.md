@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.13] - 2026-12-07
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 76`):** Исправление возврата книг обратно на полку «Читаю» после переноса в «В планах» (при ненулевом прогрессе) и автоматическое обновление счётчика «Меню → Мои файлы (N)» при старте и синхронизации.
+
+### Fixed
+- **Сохранение переноса в «В планах» для начатых книг (`DatabaseHelper`, `YandexBooksApiClient`)**:
+  - В `DatabaseHelper.saveOrUpdateBookInternal` добавлена явная ветка `else if ("to_read".equals(book.getShelfType()))`: облачный статус `to_read` больше не перетирается эвристикой `effectivePercent > 0.0` обратно на полку `reading` после синхронизации на том же или втором устройстве.
+  - В `YandexBooksApiClient.extractProgress` при `isPlannedShelfState(state)` (`pending`, `want_to_read`, `to_read`) выбирается максимальная временная метка из `positionObjects`, `lcObj` и `card`, вместо остановки на старой позиции чтения.
+  - В `YandexBooksApiClient.updateBookShelfState` добавлена проверка подтверждения статуса сервером (`isCardStateMatchingResponse`) и подробное диагностическое логирование HTTP PUT.
+- **Живой счётчик «Меню → Мои файлы (N)» и реальное удаление из `/profile/uploads` (`MainActivity`, `DatabaseHelper`, `YandexBooksApiClient`)**:
+  - После успешного обновления полок в `MainActivity.loadBooksWithCallback` и при открытии `loadUserUploadedBooks` выполняется `dbHelper.reconcileUserUploadedBooks`, который сохраняет свежие загрузки и удаляет локальные записи, убранные с сервера `/profile/uploads` на другом устройстве (только при подтверждённом ответе хотя бы одного эндпоинта `anyEndpointWorked`).
+  - В `YandexBooksApiClient.deleteUserUploadedBook` исправлен преждевременный выход при HTTP 404 на `/profile/uploads/{bookUuid}`: перебор продолжается до `/profile/uploads/{cardIdHint}` (`upload_uuid`), `/uploads/{bookUuid}`, `/profile/books/{bookUuid}` и fallback `library_cards`.
+
 ## [v2.0.12] - 2026-12-04
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 75`):** Устранение первопричины зависания при открытии книг из «Мои файлы» и долгого разбора EPUB на Android 4.4.4 Dalvik по диагностическому логу `#RPT-C864` (ускорение парсера в 5–10×, общая на процесс синхронизация `CacheManager`, атомарная запись `book.epub` и живой индикатор этапов подготовки).
