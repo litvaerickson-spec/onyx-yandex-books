@@ -6166,14 +6166,27 @@ def test_v213_shelf_move_sync_and_user_books_badge():
 
     # 4. Фоновый автозапрос /profile/uploads и сверка удалений (DatabaseHelper + MainActivity + ApiClient)
     assert "boolean anyEndpointWorked = uploadsEndpointWorked;" in api_src
-    assert 'list.add(BASE_URL + "/profile/uploads/" + cardIdHint);' in api_src
+    assert 'BASE_URL + "/profile/uploads/" + cardIdHint' in api_src
     assert "public synchronized int reconcileUserUploadedBooks(" in db_src
     main_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     cb_start = main_src.find("private void loadBooksWithCallback(")
     cb_slice = main_src[cb_start:cb_start + 3500]
     assert "apiClient.fetchUserUploadedBooks(" in cb_slice and "dbHelper.reconcileUserUploadedBooks(userBooks);" in cb_slice
 
-    print("✅ Тест 83 (сохранение переноса в «В планах» и живой счётчик «Мои файлы» v2.0.13 Pre-release) успешно пройден!")
+    # 5. Офлайн-очередь переносов полок (pending_shelf_moves) и автоповтор PUT (DatabaseHelper + SyncManager + MainActivity)
+    sync_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncManager.java")
+    assert "pending_shelf_moves" in db_src and "enqueuePendingShelfMove(" in db_src and "getPendingShelfMoves(" in db_src
+    assert "dbHelper.getPendingShelfMoves()" in sync_src and "clearPendingShelfMoveIfMatches(" in sync_src
+    assert "enqueuePendingShelfMove(" in main_src and "clearPendingShelfMoveIfMatches(" in main_src
+    assert "boolean retryableIo = false;" in api_src
+
+    # 6. Очистка hidden_books при повторной загрузке, пропуск "book": null в /profile/uploads и удаление по uploadUuid
+    assert 'db.delete("hidden_books", "uuid = ?", new String[]{book.getUuid()});' in db_src
+    assert "deleteCompanionLibraryCardBestEffort(" in api_src
+    assert 'item.has("book") && item.isNull("book")' in api_src
+    assert "findUploadUuidForBookSync(" in api_src
+
+    print("✅ Тест 83 (сохранение переноса в «В планах», офлайн-очередь полок и живой счётчик «Мои файлы» v2.0.13 Pre-release) успешно пройден!")
 
 
 if __name__ == "__main__":

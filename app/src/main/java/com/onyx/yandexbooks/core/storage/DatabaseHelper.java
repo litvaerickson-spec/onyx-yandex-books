@@ -186,6 +186,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         ensureBookmarksTable(db);
         ensureQuotesTable(db);
         ensureHiddenBooksTable(db);
+        ensurePendingShelfMovesTable(db);
 
         // Гарантируем наличие всех колонок для баз, обновленных с предыдущих версий
         ensureSchemaMigration(db);
@@ -204,6 +205,98 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "created_at INTEGER" +
                     ")");
         } catch (Exception ignored) {}
+    }
+
+    private volatile boolean pendingShelfMovesSchemaChecked = false;
+
+    private void ensurePendingShelfMovesTable(SQLiteDatabase db) {
+        if (pendingShelfMovesSchemaChecked) return;
+        try {
+            db.execSQL("CREATE TABLE IF NOT EXISTS pending_shelf_moves (" +
+                    "uuid TEXT PRIMARY KEY," +
+                    "card_id TEXT," +
+                    "target_shelf TEXT," +
+                    "updated_at INTEGER DEFAULT 0" +
+                    ")");
+            pendingShelfMovesSchemaChecked = true;
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void enqueuePendingShelfMove(String uuid, String cardId, String targetShelf) {
+        if (uuid == null || uuid.isEmpty() || targetShelf == null || targetShelf.isEmpty()) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            ensurePendingShelfMovesTable(db);
+            ContentValues cv = new ContentValues();
+            cv.put("uuid", uuid);
+            cv.put("card_id", cardId != null ? cardId : "");
+            cv.put("target_shelf", targetShelf);
+            cv.put("updated_at", System.currentTimeMillis());
+            db.insertWithOnConflict("pending_shelf_moves", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void clearPendingShelfMove(String uuid) {
+        if (uuid == null || uuid.isEmpty()) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            ensurePendingShelfMovesTable(db);
+            db.delete("pending_shelf_moves", "uuid = ?", new String[]{uuid});
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void clearPendingShelfMoveIfMatches(String uuid, String targetShelf) {
+        if (uuid == null || uuid.isEmpty() || targetShelf == null || targetShelf.isEmpty()) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            ensurePendingShelfMovesTable(db);
+            db.delete("pending_shelf_moves", "uuid = ? AND target_shelf = ?", new String[]{uuid, targetShelf});
+        } catch (Exception ignored) {}
+    }
+
+    private String getPendingShelfMoveInternal(SQLiteDatabase db, String uuid) {
+        if (db == null || uuid == null || uuid.isEmpty()) return null;
+        ensurePendingShelfMovesTable(db);
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT target_shelf FROM pending_shelf_moves WHERE uuid = ?", new String[]{uuid});
+            if (c != null && c.moveToFirst()) {
+                return c.getString(0);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    public synchronized List<Book> getPendingShelfMoves() {
+        List<Book> result = new ArrayList<>();
+        Cursor c = null;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            ensurePendingShelfMovesTable(db);
+            c = db.rawQuery(
+                    "SELECT p.uuid, COALESCE(NULLIF(p.card_id, ''), b.card_id), p.target_shelf " +
+                            "FROM pending_shelf_moves p LEFT JOIN books b ON p.uuid = b.uuid " +
+                            "ORDER BY p.updated_at ASC",
+                    null
+            );
+            if (c != null) {
+                while (c.moveToNext()) {
+                    Book b = new Book();
+                    b.setUuid(c.getString(0));
+                    String cid = c.getString(1);
+                    if (cid != null && !cid.isEmpty()) b.setLibraryCardId(cid);
+                    b.setShelfType(c.getString(2));
+                    result.add(b);
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        return result;
     }
 
     private void ensureHiddenBooksTable(SQLiteDatabase db) {
@@ -456,6 +549,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
+            ensureHiddenBooksTable(db);
+            ensurePendingShelfMovesTable(db);
             Cursor c = null;
             java.util.List<String> staleUuids = new java.util.ArrayList<>();
             try {
@@ -474,9 +569,14 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
             for (String staleUuid : staleUuids) {
                 removedCount += db.delete("books", "uuid = ?", new String[]{staleUuid});
+                db.delete("pending_shelf_moves", "uuid = ?", new String[]{staleUuid});
             }
             if (cloudUserBooks != null) {
                 for (Book book : cloudUserBooks) {
+                    if (book != null && book.getUuid() != null && !book.getUuid().isEmpty()) {
+                        // Если пользователь повторно загрузил ранее скрытый EPUB, восстанавливаем видимость
+                        db.delete("hidden_books", "uuid = ?", new String[]{book.getUuid()});
+                    }
                     saveOrUpdateBookInternal(db, book, null);
                 }
             }
@@ -793,9 +893,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
             // Определение актуальной полки (Читаю / В планах / Прочитано / Мои файлы):
             // Личные файлы (is_user_book = 1) всегда видны на вкладке «Файлы», а если читаются — одновременно и в «Читаю».
+            String pendingShelfMove = getPendingShelfMoveInternal(db, book.getUuid());
             String targetShelf;
             if (overrideShelfType != null) {
                 targetShelf = overrideShelfType;
+            } else if (pendingShelfMove != null && ("reading".equals(pendingShelfMove) || "to_read".equals(pendingShelfMove) || "done".equals(pendingShelfMove))) {
+                targetShelf = pendingShelfMove;
             } else if (book.getShelfType() != null && ("reading".equals(book.getShelfType()) || "to_read".equals(book.getShelfType()) || "done".equals(book.getShelfType()))) {
                 boolean localReadingIsNewer = "reading".equals(localShelfType) && (hasLocalProgress || bestLocalTs > 0) && (cloudTimestamp <= 0 || bestLocalTs >= cloudTimestamp);
                 boolean localToReadIsNewer = "to_read".equals(localShelfType) && bestLocalTs > 0 && (cloudTimestamp <= 0 || bestLocalTs > cloudTimestamp);
@@ -1158,6 +1261,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             db.update("books", cv, "uuid = ?", new String[]{uuid});
             db.delete("progress", "book_uuid = ?", new String[]{uuid});
             db.delete("sync_queue", "book_uuid = ?", new String[]{uuid});
+            ensurePendingShelfMovesTable(db);
+            db.delete("pending_shelf_moves", "uuid = ?", new String[]{uuid});
             db.delete("bookmarks", "book_uuid = ? AND title LIKE 'Облако%'", new String[]{uuid});
             recordBookResetOverrideInternal(db, uuid, "to_read", now);
             db.setTransactionSuccessful();
@@ -1183,6 +1288,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             db.delete("bookmarks", "book_uuid = ?", new String[]{uuid});
             db.delete("quotes", "book_uuid = ?", new String[]{uuid});
             db.delete("sync_queue", "book_uuid = ?", new String[]{uuid});
+            ensurePendingShelfMovesTable(db);
+            db.delete("pending_shelf_moves", "uuid = ?", new String[]{uuid});
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -1984,7 +2091,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public synchronized void clearUserAccountDataOnLogout(Context context) {
         try {
             SQLiteDatabase db = getWritableDatabase();
-            for (String tbl : new String[]{"books", "chapters", "progress", "bookmarks", "quotes", "sync_queue", "hidden_books", "book_reset_overrides"}) {
+            for (String tbl : new String[]{"books", "chapters", "progress", "bookmarks", "quotes", "sync_queue", "hidden_books", "book_reset_overrides", "pending_shelf_moves"}) {
                 try {
                     db.delete(tbl, null, null);
                 } catch (Throwable ignored) {}

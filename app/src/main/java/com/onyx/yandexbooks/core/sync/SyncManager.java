@@ -313,17 +313,58 @@ public class SyncManager {
         }
         List<ReadingProgress> queue = dbHelper.getUnsyncedProgressList();
         List<com.onyx.yandexbooks.core.api.models.Book> pendingResets = dbHelper.getBooksNeedingCloudReset();
-        if (queue.isEmpty() && pendingResets.isEmpty()) {
+        List<com.onyx.yandexbooks.core.api.models.Book> pendingShelfMoves = dbHelper.getPendingShelfMoves();
+        if (queue.isEmpty() && pendingResets.isEmpty() && pendingShelfMoves.isEmpty()) {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
         }
 
         final long authEpoch = currentAuthEpoch();
-        final int total = queue.size() + pendingResets.size();
+        final int total = queue.size() + pendingResets.size() + pendingShelfMoves.size();
         final java.util.concurrent.atomic.AtomicInteger syncedCount = new java.util.concurrent.atomic.AtomicInteger(0);
         final java.util.concurrent.atomic.AtomicInteger processedCount = new java.util.concurrent.atomic.AtomicInteger(0);
 
-        Log.i(TAG, "Flushing " + queue.size() + " progress events and " + pendingResets.size() + " cloud resets to Yandex cloud...");
+        Log.i(TAG, "Flushing " + queue.size() + " progress events, " + pendingResets.size()
+                + " cloud resets, and " + pendingShelfMoves.size() + " shelf moves to Yandex cloud...");
+
+        for (final com.onyx.yandexbooks.core.api.models.Book moveBook : pendingShelfMoves) {
+            if (!isAuthEpochActive(authEpoch)) {
+                if (onComplete != null) onComplete.onSyncFinished(syncedCount.get());
+                return;
+            }
+            onCloudSyncStarted();
+            apiClient.updateBookShelfState(moveBook.getUuid(), moveBook.getLibraryCardId(), moveBook.getShelfType(), new YandexBooksApiClient.ApiCallback<Boolean>() {
+                @Override
+                public void onSuccess(Boolean result) {
+                    try {
+                        if (isAuthEpochActive(authEpoch)) {
+                            dbHelper.clearPendingShelfMoveIfMatches(moveBook.getUuid(), moveBook.getShelfType());
+                            syncedCount.incrementAndGet();
+                        }
+                        if (processedCount.incrementAndGet() >= total) {
+                            if (onComplete != null && isAuthEpochActive(authEpoch)) {
+                                onComplete.onSyncFinished(syncedCount.get());
+                            }
+                        }
+                    } finally {
+                        onCloudSyncFinished();
+                    }
+                }
+
+                @Override
+                public void onError(String errorMessage) {
+                    try {
+                        if (processedCount.incrementAndGet() >= total) {
+                            if (onComplete != null && isAuthEpochActive(authEpoch)) {
+                                onComplete.onSyncFinished(syncedCount.get());
+                            }
+                        }
+                    } finally {
+                        onCloudSyncFinished();
+                    }
+                }
+            });
+        }
         for (final ReadingProgress p : queue) {
             if (!isAuthEpochActive(authEpoch)) {
                 if (onComplete != null) onComplete.onSyncFinished(syncedCount.get());

@@ -2115,7 +2115,21 @@ public class YandexBooksApiClient {
         for (int i = 0; i < arr.length(); i++) {
             JSONObject item = arr.optJSONObject(i);
             if (item == null) continue;
+            // Запись истории загрузок (/profile/uploads) без связанной книги («"book": null» после удаления)
+            // не является книгой — пропускаем, чтобы не создавать фантомные карточки «Без названия».
+            if ((item.has("book") && item.isNull("book"))
+                    || (item.has("text_book") && item.isNull("text_book"))) {
+                continue;
+            }
+            String uploadState = item.optString("state", item.optString("status", ""));
+            if ("failed".equalsIgnoreCase(uploadState)
+                    || "error".equalsIgnoreCase(uploadState)
+                    || "deleted".equalsIgnoreCase(uploadState)) {
+                continue;
+            }
             JSONObject bObj = item.optJSONObject("book");
+            String uploadUuid = (bObj != null) ? item.optString("uuid", "") : "";
+            if ("null".equalsIgnoreCase(uploadUuid)) uploadUuid = "";
             String fileUrl = item.optString("file_url", item.optString("download_url", item.optString("document_url", "")));
             if (fileUrl.isEmpty() && bObj != null) {
                 fileUrl = bObj.optString("file_url", bObj.optString("download_url", bObj.optString("document_url", "")));
@@ -2139,6 +2153,9 @@ public class YandexBooksApiClient {
 
             Book book = parseBookFromCard(item);
             if (book == null) continue;
+            if (!uploadUuid.isEmpty() && (book.getLibraryCardId() == null || book.getLibraryCardId().isEmpty())) {
+                book.setLibraryCardId(uploadUuid);
+            }
             book.setUserBook(true);
             if (!"reading".equals(book.getShelfType()) && !"done".equals(book.getShelfType())) {
                 book.setShelfType("user_books");
@@ -4164,25 +4181,36 @@ public class YandexBooksApiClient {
                     if (resolvedCardId != null && !resolvedCardId.isEmpty() && !resolvedCardId.equals(bookUuid)) {
                         String cardEndpoint = BASE_URL + "/profile/library_cards/" + resolvedCardId;
 
-                        Response putResp = null;
-                        try {
-                            Request putReq = createAuthRequestBuilder(cardEndpoint)
-                                    .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
-                                    .build();
-                            putResp = httpClient.newCall(putReq).execute();
-                            if (putResp.isSuccessful()) {
-                                anyHttpSuccess = true;
-                                String rb = putResp.body() != null ? putResp.body().string() : "";
-                                stateConfirmed = rb.trim().isEmpty() || isCardStateMatchingResponse(rb, apiState);
-                                Log.i(TAG, "updateBookShelfState PUT " + apiState + " code=" + putResp.code() + " confirmed=" + stateConfirmed);
-                            } else {
-                                Log.w(TAG, "updateBookShelfState PUT " + apiState + " HTTP " + putResp.code());
+                        for (int attempt = 0; attempt < 2; attempt++) {
+                            Response putResp = null;
+                            boolean retryableIo = false;
+                            try {
+                                Request putReq = createAuthRequestBuilder(cardEndpoint)
+                                        .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
+                                        .build();
+                                putResp = httpClient.newCall(putReq).execute();
+                                if (putResp.isSuccessful()) {
+                                    anyHttpSuccess = true;
+                                    String rb = putResp.body() != null ? putResp.body().string() : "";
+                                    stateConfirmed = rb.trim().isEmpty() || isCardStateMatchingResponse(rb, apiState);
+                                    Log.i(TAG, "updateBookShelfState PUT " + apiState + " code=" + putResp.code() + " confirmed=" + stateConfirmed);
+                                } else {
+                                    Log.w(TAG, "updateBookShelfState PUT " + apiState + " HTTP " + putResp.code());
+                                }
+                            } catch (IOException e) {
+                                Log.w(TAG, "updateBookShelfState PUT io (attempt " + (attempt + 1) + "): " + e.getMessage());
+                                retryableIo = true;
+                            } catch (Exception e) {
+                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
+                            } finally {
+                                if (putResp != null) {
+                                    try { putResp.close(); } catch (Exception ignored) {}
+                                }
                             }
-                        } catch (Exception ignored) {
-                        } finally {
-                            if (putResp != null) {
-                                try { putResp.close(); } catch (Exception ignored) {}
+                            if (!retryableIo || anyHttpSuccess || attempt == 1) {
+                                break;
                             }
+                            try { Thread.sleep(1500L); } catch (InterruptedException ignored) { break; }
                         }
 
                         if (!stateConfirmed) {
@@ -4436,7 +4464,16 @@ public class YandexBooksApiClient {
 
     public void removeBookFromLibrary(final String bookUuid, final String cardIdHint, final boolean isUserBook, final ApiCallback<Boolean> callback) {
         if (isUserBook) {
-            deleteUserUploadedBook(bookUuid, cardIdHint, 0, callback);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String resolvedUploadUuid = null;
+                    try {
+                        resolvedUploadUuid = findUploadUuidForBookSync(bookUuid);
+                    } catch (Exception ignored) {}
+                    deleteUserUploadedBook(bookUuid, cardIdHint, resolvedUploadUuid, 0, callback);
+                }
+            }).start();
             return;
         }
         if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
@@ -4462,14 +4499,51 @@ public class YandexBooksApiClient {
         }).start();
     }
 
-    private void deleteUserUploadedBook(final String bookUuid, final String cardIdHint, final int step, final ApiCallback<Boolean> callback) {
-        java.util.List<String> list = new java.util.ArrayList<>();
-        list.add(BASE_URL + "/profile/uploads/" + bookUuid);
-        if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
-            list.add(BASE_URL + "/profile/uploads/" + cardIdHint);
+    private String findUploadUuidForBookSync(String bookUuid) {
+        if (bookUuid == null || bookUuid.isEmpty()) return null;
+        for (int page = 1; page <= 10; page++) {
+            Response resp = null;
+            try {
+                Request req = createAuthRequestBuilder(BASE_URL + "/profile/uploads?per_page=50&page=" + page)
+                        .get()
+                        .build();
+                resp = httpClient.newCall(req).execute();
+                if (!resp.isSuccessful() || resp.body() == null) break;
+                JSONObject json = new JSONObject(resp.body().string());
+                JSONArray uploads = json.optJSONArray("uploads");
+                if (uploads == null || uploads.length() == 0) break;
+                for (int i = 0; i < uploads.length(); i++) {
+                    JSONObject item = uploads.optJSONObject(i);
+                    if (item == null || (item.has("book") && item.isNull("book"))) continue;
+                    JSONObject bObj = item.optJSONObject("book");
+                    if (bObj != null && bookUuid.equals(bObj.optString("uuid", ""))) {
+                        String upId = item.optString("uuid", "");
+                        if (!upId.isEmpty() && !"null".equalsIgnoreCase(upId)) {
+                            return upId;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                break;
+            } finally {
+                if (resp != null) try { resp.close(); } catch (Throwable ignored) {}
+            }
         }
-        list.add(BASE_URL + "/uploads/" + bookUuid);
-        list.add(BASE_URL + "/profile/books/" + bookUuid);
+        return null;
+    }
+
+    private void deleteUserUploadedBook(final String bookUuid, final String cardIdHint, final String uploadIdHint, final int step, final ApiCallback<Boolean> callback) {
+        java.util.LinkedHashSet<String> urls = new java.util.LinkedHashSet<>();
+        if (uploadIdHint != null && !uploadIdHint.isEmpty()) {
+            urls.add(BASE_URL + "/profile/uploads/" + uploadIdHint);
+        }
+        urls.add(BASE_URL + "/profile/uploads/" + bookUuid);
+        if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
+            urls.add(BASE_URL + "/profile/uploads/" + cardIdHint);
+        }
+        urls.add(BASE_URL + "/uploads/" + bookUuid);
+        urls.add(BASE_URL + "/profile/books/" + bookUuid);
+        java.util.List<String> list = new java.util.ArrayList<>(urls);
         if (step >= list.size()) {
             removeBookFromLibrary(bookUuid, cardIdHint, false, callback);
             return;
@@ -4480,23 +4554,56 @@ public class YandexBooksApiClient {
             @Override
             public void onFailure(Call call, IOException e) {
                 Log.w(TAG, "deleteUserUploadedBook FAIL " + targetUrl + ": " + e.getMessage());
-                deleteUserUploadedBook(bookUuid, cardIdHint, step + 1, callback);
+                deleteUserUploadedBook(bookUuid, cardIdHint, uploadIdHint, step + 1, callback);
             }
 
             @Override
             public void onResponse(Call call, Response response) {
-                try {
-                    Log.i(TAG, "deleteUserUploadedBook DELETE " + targetUrl + " code=" + response.code());
-                    if (response.isSuccessful()) {
-                        postSuccess(callback, true);
-                    } else {
-                        deleteUserUploadedBook(bookUuid, cardIdHint, step + 1, callback);
+                boolean deleted = response.isSuccessful();
+                int code = response.code();
+                response.close();
+                Log.i(TAG, "deleteUserUploadedBook DELETE " + targetUrl + " code=" + code);
+                if (deleted) {
+                    if (!targetUrl.contains("/profile/books/")) {
+                        deleteCompanionLibraryCardBestEffort(bookUuid, cardIdHint);
                     }
-                } finally {
-                    response.close();
+                    postSuccess(callback, true);
+                } else {
+                    deleteUserUploadedBook(bookUuid, cardIdHint, uploadIdHint, step + 1, callback);
                 }
             }
         });
+    }
+
+    /**
+     * После удаления файла из /profile/uploads дочищаем связанную карточку библиотеки
+     * (/profile/library_cards/{id}), чтобы книга исчезла и из раздела «Добавленные» в Яндекс.Книгах.
+     */
+    private void deleteCompanionLibraryCardBestEffort(String bookUuid, String cardIdHint) {
+        java.util.LinkedHashSet<String> cardIds = new java.util.LinkedHashSet<>();
+        if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
+            cardIds.add(cardIdHint);
+        }
+        String resolved = findLibraryCardUuidForBookSync(bookUuid);
+        if (resolved != null && !resolved.isEmpty()) {
+            cardIds.add(resolved);
+        }
+        for (String cardId : cardIds) {
+            Response cardResp = null;
+            try {
+                Request cardReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + cardId)
+                        .delete()
+                        .build();
+                cardResp = httpClient.newCall(cardReq).execute();
+                Log.i(TAG, "deleteCompanionLibraryCardBestEffort DELETE " + cardId + " code=" + cardResp.code());
+            } catch (Exception e) {
+                Log.w(TAG, "deleteCompanionLibraryCardBestEffort skip " + cardId + ": " + e.getMessage());
+            } finally {
+                if (cardResp != null) {
+                    try { cardResp.close(); } catch (Throwable ignored) {}
+                }
+            }
+        }
     }
 
     private void executeDeleteLibraryCard(final String cardId, final String cardUuid, final String bookUuid, final ApiCallback<Boolean> callback) {

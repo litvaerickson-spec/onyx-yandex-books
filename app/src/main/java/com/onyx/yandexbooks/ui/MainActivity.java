@@ -3237,6 +3237,7 @@ public class MainActivity extends Activity {
             dbHelper.updateBookShelf(book.getUuid(), targetShelf);
         }
         SyncManager.markBookSavedRecently(book.getUuid());
+        dbHelper.enqueuePendingShelfMove(book.getUuid(), book.getLibraryCardId(), targetShelf);
         updateTabBadges();
 
         // Если мы находимся на полке, с которой книга перемещена, убираем ее из текущего списка
@@ -3259,6 +3260,7 @@ public class MainActivity extends Activity {
         apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), targetShelf, new YandexBooksApiClient.ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean result) {
+                dbHelper.clearPendingShelfMoveIfMatches(book.getUuid(), targetShelf);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {

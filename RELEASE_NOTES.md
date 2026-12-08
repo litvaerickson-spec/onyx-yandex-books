@@ -7,10 +7,10 @@
 
 1. **Сохранение переноса книг с ненулевым прогрессом (выше 0%) в «В планах»:**
    - В `DatabaseHelper.saveOrUpdateBookInternal` явный облачный статус `"to_read"` (`state="pending"`) теперь приоритетнее локального прогресса чтения (ненулевого процента `effectivePercent`), поэтому при синхронизации книга больше не возвращается самопроизвольно в «Читаю».
-   - В `YandexBooksApiClient.extractProgress` для запланированных полок учитывается максимальная серверная отметка времени среди `positionObjects`, `lcObj` и `card`, а `updateBookShelfState` проверяет фактическое подтверждение статуса.
+   - Добавлена офлайн-очередь переносов между полками (`pending_shelf_moves` + `SyncManager.flushOfflineQueue`) и автоматический повтор сетевого `PUT` через 1.5 с при кратковременном пробуждении Wi-Fi на ридере.
 2. **Актуальный счётчик «Меню → Мои файлы (N)» без лишних переходов и удаление из облака:**
-   - После обновления полок (`loadBooksWithCallback`) в фоне автоматически запрашивается список личных файлов (`fetchUserUploadedBooks`) и выполняется сверка (`reconcileUserUploadedBooks`), поэтому бейдж `Мои файлы (N)` и удаление личных загрузок с другого устройства синхронизируются автоматически.
-   - `deleteUserUploadedBook` при 404 на `/profile/uploads/{bookUuid}` переходит к фактическому ID загрузки `/profile/uploads/{cardIdHint}` и `/profile/books/{bookUuid}`, удаляя личный файл на сервере Яндекс Книг.
+   - После обновления полок (`loadBooksWithCallback`) в фоне автоматически запрашивается список личных файлов (`fetchUserUploadedBooks`) и выполняется сверка (`reconcileUserUploadedBooks`), поэтому бейдж `Мои файлы (N)`, повторно загруженные ранее скрытые книги (`hidden_books`) и удаления с другого устройства синхронизируются автоматически; записи истории загрузок с `"book": null` отфильтровываются без создания карточек «Без названия».
+   - `removeBookFromLibrary` через `findUploadUuidForBookSync` находит реальный `upload_uuid` в `/profile/uploads` и удаляет как файл `/profile/uploads/{uploadUuid}`, так и связанную карточку `/profile/library_cards/{id}`, чтобы книга пропадала и из «Добавленных» в официальном клиенте.
 
 ## Проверка качества
 
@@ -25,5 +25,5 @@
 
 ## Контроль сборки
 
-- **Файл:** `yandex-books-lite-v2.0.13.apk` (`versionCode 76`, `6 054 073` байт)
-- **SHA-256:** `c42ecca807e64467358a53acf5fb42250cb0a046ffc2825413752c42f638ef43`
+- **Файл:** `yandex-books-lite-v2.0.13.apk` (`versionCode 76`, `6 058 169` байт)
+- **SHA-256:** `2cfd07dcce606d670f46f9697df609ff3569476ee8f6ae3473cc84f8d8c59607`
