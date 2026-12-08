@@ -2743,11 +2743,19 @@ public class MainActivity extends Activity {
         }
 
         // 2. Фоновая загрузка актуальной библиотеки из облака Яндекса
+        final java.util.concurrent.atomic.AtomicBoolean isCompleteSnapshot = new java.util.concurrent.atomic.AtomicBoolean(false);
         apiClient.getAllUserBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
             @Override
             public void onSuccess(List<Book> allBooks) {
                 if (!isActivityAlive()) return;
-                if (allBooks != null && !allBooks.isEmpty()) {
+                if (isCompleteSnapshot.get()) {
+                    java.util.List<String[]> pruned = dbHelper.reconcileCloudCatalogBooks(
+                            allBooks != null ? allBooks : java.util.Collections.<Book>emptyList());
+                    for (String[] item : pruned) {
+                        cacheManager.deleteBookCache(item[0], item[1]);
+                    }
+                    syncManager.flushOfflineQueue();
+                } else if (allBooks != null && !allBooks.isEmpty()) {
                     dbHelper.saveAllBooks(allBooks);
                     syncManager.flushOfflineQueue();
                 }
@@ -2808,7 +2816,7 @@ public class MainActivity extends Activity {
                     EinkNotice.show(MainActivity.this, "Ошибка сети", "Не удалось загрузить книги: " + errorMessage);
                 }
             }
-        });
+        }, isCompleteSnapshot);
     }
 
     @Override

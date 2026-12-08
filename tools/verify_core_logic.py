@@ -6186,6 +6186,11 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     assert 'item.has("book") && item.isNull("book")' in api_src
     assert "findUploadUuidForBookSync(" in api_src
 
+    # 7. Сверка каталожных книг (reconcileCloudCatalogBooks при полном снимке) и сохранение Прочит. -> Читаю при 100%
+    assert "public synchronized java.util.List<String[]> reconcileCloudCatalogBooks(" in db_src
+    assert "boolean cloudExplicitNonDoneNewer =" in db_src
+    assert "isCompleteSnapshot.get()" in cb_slice and "dbHelper.reconcileCloudCatalogBooks(" in cb_slice
+
     print("✅ Тест 83 (сохранение переноса в «В планах», офлайн-очередь полок и живой счётчик «Мои файлы» v2.0.13 Pre-release) успешно пройден!")
 
 

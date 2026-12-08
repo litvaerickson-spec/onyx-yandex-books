@@ -310,11 +310,19 @@ public class YandexBooksApiClient {
      * Загрузка всех книг пользователя с полной постраничной пагинацией (независимо от лимита per_page сервера).
      */
     public void getAllUserBooks(final ApiCallback<List<Book>> callback) {
+        getAllUserBooks(callback, null);
+    }
+
+    public void getAllUserBooks(final ApiCallback<List<Book>> callback,
+                                final java.util.concurrent.atomic.AtomicBoolean isCompleteSnapshot) {
         final List<Book> allBooks = new ArrayList<>();
         final java.util.Set<String> seenUuids = new java.util.HashSet<>();
         final java.util.Set<String> seenRawCardKeys = new java.util.HashSet<>();
         final long epoch = currentAuthEpoch();
-        loadLibraryPage(1, allBooks, seenUuids, seenRawCardKeys, epoch, callback);
+        if (isCompleteSnapshot != null) {
+            isCompleteSnapshot.set(false);
+        }
+        loadLibraryPage(1, allBooks, seenUuids, seenRawCardKeys, epoch, isCompleteSnapshot, callback);
     }
 
     private static final int LIBRARY_PAGE_SIZE = 25;
@@ -491,6 +499,7 @@ public class YandexBooksApiClient {
             final java.util.Set<String> seenUuids,
             final java.util.Set<String> seenRawCardKeys,
             final long requestEpoch,
+            final java.util.concurrent.atomic.AtomicBoolean isCompleteSnapshot,
             final ApiCallback<List<Book>> callback) {
         if (!isEpochActive(requestEpoch)) {
             return;
@@ -502,6 +511,7 @@ public class YandexBooksApiClient {
             @Override
             public void onFailure(Call call, final IOException e) {
                 if (!isEpochActive(requestEpoch)) return;
+                if (isCompleteSnapshot != null) isCompleteSnapshot.set(false);
                 if (!accumulated.isEmpty()) {
                     postSuccessIfEpoch(callback, accumulated, requestEpoch);
                 } else {
@@ -515,6 +525,7 @@ public class YandexBooksApiClient {
                     if (!isEpochActive(requestEpoch)) return;
                     if (!response.isSuccessful()) {
                         int code = response.code();
+                        if (isCompleteSnapshot != null) isCompleteSnapshot.set(false);
                         if (!accumulated.isEmpty()) {
                             postSuccessIfEpoch(callback, accumulated, requestEpoch);
                         } else {
@@ -542,8 +553,11 @@ public class YandexBooksApiClient {
                     boolean hasMoreByMeta = (totalExpected > 0 && accumulated.size() < totalExpected && countOnPage > 0);
                     boolean hasMoreByNewItems = (countOnPage > 0 && (newlyAdded > 0 || freshRawCards > 0));
                     if ((hasMoreByMeta || hasMoreByNewItems) && page < LIBRARY_MAX_PAGES) {
-                        loadLibraryPage(page + 1, accumulated, seenUuids, seenRawCardKeys, requestEpoch, callback);
+                        loadLibraryPage(page + 1, accumulated, seenUuids, seenRawCardKeys, requestEpoch, isCompleteSnapshot, callback);
                     } else {
+                        if (isCompleteSnapshot != null) {
+                            isCompleteSnapshot.set(true);
+                        }
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     }
                 } catch (Throwable t) {
@@ -552,6 +566,7 @@ public class YandexBooksApiClient {
                     if (t instanceof OutOfMemoryError) {
                         try { System.gc(); } catch (Throwable ignored) {}
                     }
+                    if (isCompleteSnapshot != null) isCompleteSnapshot.set(false);
                     if (!accumulated.isEmpty()) {
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     } else {

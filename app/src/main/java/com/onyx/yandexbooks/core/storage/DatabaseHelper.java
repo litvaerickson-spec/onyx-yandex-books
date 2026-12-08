@@ -551,6 +551,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         try {
             ensureHiddenBooksTable(db);
             ensurePendingShelfMovesTable(db);
+            ensureBookResetOverridesTable(db);
+            ensureQuotesTable(db);
             Cursor c = null;
             java.util.List<String> staleUuids = new java.util.ArrayList<>();
             try {
@@ -569,7 +571,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
             for (String staleUuid : staleUuids) {
                 removedCount += db.delete("books", "uuid = ?", new String[]{staleUuid});
+                db.delete("chapters", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("progress", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("bookmarks", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("quotes", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("sync_queue", "book_uuid = ?", new String[]{staleUuid});
                 db.delete("pending_shelf_moves", "uuid = ?", new String[]{staleUuid});
+                db.delete("book_reset_overrides", "uuid = ?", new String[]{staleUuid});
             }
             if (cloudUserBooks != null) {
                 for (Book book : cloudUserBooks) {
@@ -585,6 +593,95 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return removedCount;
+    }
+
+    /**
+     * Полная сверка каталожных книг с завершённым снимком /profile/library_cards:
+     * сохраняет актуальные книги и удаляет каталожные книги, убранные пользователем на другом устройстве,
+     * не затрагивая личные загрузки (user_books), local_only_book и несинхронизированные локальные очереди.
+     */
+    public synchronized java.util.List<String[]> reconcileCloudCatalogBooks(List<Book> cloudBooks) {
+        java.util.List<String[]> removed = new java.util.ArrayList<>();
+        java.util.Set<String> serverUuids = new java.util.HashSet<>();
+        if (cloudBooks != null) {
+            for (Book b : cloudBooks) {
+                if (b != null && b.getUuid() != null && !b.getUuid().isEmpty()) {
+                    serverUuids.add(b.getUuid());
+                }
+            }
+        }
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ensurePendingShelfMovesTable(db);
+            ensureBookResetOverridesTable(db);
+            ensureHiddenBooksTable(db);
+            ensureQuotesTable(db);
+
+            if (cloudBooks != null) {
+                for (Book book : cloudBooks) {
+                    saveOrUpdateBookInternal(db, book, null);
+                }
+            }
+
+            java.util.Set<String> protectedUuids = new java.util.HashSet<>();
+            for (String q : new String[]{
+                    "SELECT DISTINCT book_uuid FROM sync_queue",
+                    "SELECT DISTINCT uuid FROM pending_shelf_moves",
+                    "SELECT DISTINCT book_uuid FROM progress WHERE is_synced = 0",
+                    "SELECT DISTINCT uuid FROM book_reset_overrides WHERE needs_cloud_reset = 1"
+            }) {
+                Cursor qc = null;
+                try {
+                    qc = db.rawQuery(q, null);
+                    while (qc != null && qc.moveToNext()) {
+                        String pu = qc.getString(0);
+                        if (pu != null && !pu.isEmpty()) {
+                            protectedUuids.add(pu);
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (qc != null) try { qc.close(); } catch (Throwable ignored) {}
+                }
+            }
+
+            java.util.List<String[]> staleCatalog = new java.util.ArrayList<>();
+            Cursor c = null;
+            try {
+                c = db.rawQuery(
+                        "SELECT uuid, title FROM books WHERE is_user_book = 0 AND shelf_type != 'user_books' AND uuid != 'local_only_book'",
+                        null
+                );
+                while (c != null && c.moveToNext()) {
+                    String u = c.getString(0);
+                    String t = c.getString(1);
+                    if (u != null && !serverUuids.contains(u) && !protectedUuids.contains(u)) {
+                        staleCatalog.add(new String[]{u, t != null ? t : ""});
+                    }
+                }
+            } finally {
+                if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            }
+
+            for (String[] item : staleCatalog) {
+                String staleUuid = item[0];
+                int del = db.delete("books", "uuid = ?", new String[]{staleUuid});
+                db.delete("chapters", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("progress", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("bookmarks", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("quotes", "book_uuid = ?", new String[]{staleUuid});
+                db.delete("hidden_books", "uuid = ?", new String[]{staleUuid});
+                db.delete("book_reset_overrides", "uuid = ?", new String[]{staleUuid});
+                if (del > 0) {
+                    removed.add(item);
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return removed;
     }
 
     private void saveOrUpdateBookInternal(SQLiteDatabase db, Book book, String overrideShelfType) {
@@ -904,7 +1001,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 boolean localToReadIsNewer = "to_read".equals(localShelfType) && bestLocalTs > 0 && (cloudTimestamp <= 0 || bestLocalTs > cloudTimestamp);
                 boolean localDoneIsNewer = "done".equals(localShelfType) && bestLocalTs > 0 && (cloudTimestamp <= 0 || bestLocalTs > cloudTimestamp);
                 boolean cloudDoneAllowed = "done".equals(book.getShelfType()) && !cloudDoneBlockedByReset && !localToReadIsNewer && !localReadingIsNewer;
-                if (cloudDoneAllowed || localDoneIsNewer || (effectivePercent >= 99.0 && effectiveChapter > 0 && !cloudDoneBlockedByReset)) {
+                boolean cloudExplicitNonDoneNewer = ("reading".equals(book.getShelfType()) || "to_read".equals(book.getShelfType()))
+                        && localFullySynced
+                        && (bestLocalTs <= 0 || cloudTimestamp > bestLocalTs)
+                        && (bestProgressTs <= 0 || cloudTimestamp <= 0 || cloudTimestamp >= bestProgressTs);
+                if (cloudDoneAllowed || localDoneIsNewer
+                        || (effectivePercent >= 99.0 && effectiveChapter > 0 && !cloudDoneBlockedByReset && !cloudExplicitNonDoneNewer)) {
                     targetShelf = "done";
                 } else if (cloudDoneBlockedByReset) {
                     if ("reading".equals(localShelfType) || (effectivePercent > 0.0 && effectivePercent < 99.0)) {
