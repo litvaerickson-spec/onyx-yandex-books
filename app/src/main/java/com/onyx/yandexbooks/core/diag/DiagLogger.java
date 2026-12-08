@@ -91,21 +91,25 @@ public final class DiagLogger {
                 DiagSanitizer.sanitize(message != null ? message.replace('\n', ' ').replace('\r', ' ').trim() : ""),
                 MAX_MESSAGE_LEN);
         String body = level + "/" + safeTag + ": " + cleanMsg;
-        String ts = formatTime(System.currentTimeMillis());
+        final long nowMs = System.currentTimeMillis();
+        String ts = formatTime(nowMs);
         String line = "[" + ts + "] " + body;
         final String snapshotToSave;
         final File targetFile;
         synchronized (LOCK) {
-            // Защита от замусоривания кольцевого буфера повторяющимися однотипными ошибками (например, офлайн-DNS)
-            int skipCheck = Math.max(0, RING.size() - 6);
-            int idxCheck = 0;
-            for (String existing : RING) {
-                if (idxCheck++ >= skipCheck) {
-                    int closeBr = existing.indexOf("] ");
-                    String existingBody = (closeBr >= 0 && closeBr + 2 < existing.length())
-                            ? existing.substring(closeBr + 2) : existing;
-                    if (body.equals(existingBody)) {
-                        return;
+            // Защита от замусоривания кольцевого буфера повторяющимися однотипными ошибками (только для E/-сообщений в пределах 3 последних записей),
+            // но события жизненного цикла I/W (например повторная попытка после «Отмена» или цикл синхронизации) не подавляются.
+            if ("E".equals(level)) {
+                int skipCheck = Math.max(0, RING.size() - 3);
+                int idxCheck = 0;
+                for (String existing : RING) {
+                    if (idxCheck++ >= skipCheck) {
+                        int closeBr = existing.indexOf("] ");
+                        String existingBody = (closeBr >= 0 && closeBr + 2 < existing.length())
+                                ? existing.substring(closeBr + 2) : existing;
+                        if (body.equals(existingBody)) {
+                            return;
+                        }
                     }
                 }
             }

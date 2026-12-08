@@ -242,11 +242,17 @@ def _match_api17_res_id(attrs, res_id_contains):
     if res_id_contains == "tab_reading_btn":
         return text.startswith("Читаю")
     if res_id_contains == "tab_to_read_btn":
-        return text.startswith("В планах")
+        return text.startswith("Все (")
     if res_id_contains == "tab_done_btn":
-        return text.startswith("Прочит.")
-    if res_id_contains == "tab_user_books_btn":
-        return text.startswith("Файлы")
+        return text == "Мои книги"
+    if res_id_contains == "filter_all_btn":
+        return text.startswith("Все (")
+    if res_id_contains == "filter_toread_btn":
+        return text.startswith("Ненач.")
+    if res_id_contains == "filter_reading_btn":
+        return text.startswith("Читаю (")
+    if res_id_contains == "filter_done_btn":
+        return text.startswith("Законч.")
     if res_id_contains == "btn_catalog_category":
         return text.startswith("Категория:")
     if res_id_contains == "search_query_input":
@@ -804,6 +810,9 @@ def step_2_seed_db_and_books(args):
             "UPDATE books SET linked_audio_uuid = 'audio-main-uuid', audio_percent = 0.0, audio_updated_at = 0 WHERE uuid = ?",
             (MAIN_BOOK_UUID,),
         )
+        conn.execute(
+            "UPDATE books SET series_uuid = 'ser-test-1', series_title = 'Тестовая Серия', series_order = 1, series_order_label = '1', series_total = 3 WHERE uuid = 'read-2'"
+        )
         conn.commit()
     finally:
         conn.close()
@@ -823,14 +832,23 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     dismiss_notices()
     wait_for_node(text_contains="Полный Тест Функционала", timeout=12)
 
-    # 1. All 6 tabs + search EditText DPAD protection
-    tap_node(wait_for_node(res_id_contains="tab_to_read_btn", timeout=6)[1], "Tab В планах")
+    # 1. Official 5 tabs + «Все» filters + «Мои книги» hub + Search DPAD protection
+    tap_node(wait_for_node(res_id_contains="tab_to_read_btn", timeout=6)[1], "Tab Все")
+    wait_for_node(res_id_contains="filter_toread_btn", timeout=6)
+    tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Ненач.")
     wait_for_node(text_contains="Книга В Планах", timeout=8)
-
-    tap_node(wait_for_node(res_id_contains="tab_done_btn", timeout=6)[1], "Tab Прочит.")
+    tap_node(find_node(dump_ui(), res_id_contains="filter_done_btn"), "Filter Законч.")
     wait_for_node(text_contains="Книга Завершена", timeout=8)
 
-    # «Мои файлы» перенесены с верхней панели в Меню (v2.0.11)
+    tap_node(wait_for_node(res_id_contains="tab_done_btn", timeout=6)[1], "Tab Мои книги")
+    wait_for_node(res_id_contains="my_books_btn_done", timeout=6)
+    wait_for_node(res_id_contains="my_books_btn_series", timeout=6)
+    tap_node(find_node(dump_ui(), res_id_contains="my_books_btn_done"), "Hub -> Законченные")
+    wait_for_node(text_contains="Книга Завершена", timeout=8)
+    tap_node(wait_for_node(res_id_contains="btn_sub_back", timeout=6)[1], "Back to Мои книги hub")
+    wait_for_node(res_id_contains="my_books_btn_user_files", timeout=6)
+
+    # «Мои файлы» через Меню или хаб Мои книги
     tap_node(wait_for_node(res_id_contains="btn_main_menu", timeout=6)[1], "Open Main Menu -> Мои файлы")
     tap_node(wait_for_node(text_contains="Мои файлы", clickable_only=True, timeout=8)[1], "Menu item Мои файлы")
     wait_for_node(text_contains="Мой Загруженный Файл", timeout=8)
@@ -911,7 +929,9 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     time.sleep(0.6)
 
     # Open To-Read book with 40% progress -> Reset Progress -> check 0%
-    tap_node(find_node(dump_ui(), res_id_contains="tab_to_read_btn"), "Switch to В планах")
+    tap_node(find_node(dump_ui(), res_id_contains="tab_to_read_btn"), "Switch to Все")
+    wait_for_node(res_id_contains="filter_toread_btn", timeout=6)
+    tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Ненач.")
     wait_for_node(text_contains="Книга В Планах", timeout=6)
     tap_node(find_all_nodes(dump_ui(), text_equals="О книге")[0], "Details on Книга В Планах")
     wait_for_node(text_equals="Сбросить", clickable_only=True, timeout=6)
@@ -935,9 +955,9 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     if close_det:
         tap_node(close_det, "Close Details after move")
         time.sleep(0.6)
-    tap_node(wait_for_node(res_id_contains="tab_done_btn", timeout=6)[1], "Tab Прочит. (verify moved book)")
+    tap_node(wait_for_node(res_id_contains="filter_done_btn", timeout=6)[1], "Filter Законч. (verify moved book)")
     wait_for_node(text_contains="Книга В Планах", timeout=6)
-    # Restore back to Читаю -> В планах so shelf counts match
+    # Restore back to Читаю so shelf counts match
     tap_node(wait_for_node(res_id_contains="tab_reading_btn", timeout=6)[1], "Return to Читаю")
     wait_for_node(text_contains="Полный Тест Функционала", timeout=6)
 

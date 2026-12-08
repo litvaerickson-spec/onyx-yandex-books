@@ -108,4 +108,36 @@ public class Book implements Serializable {
 
     public boolean isUserBook() { return isUserBook; }
     public void setUserBook(boolean userBook) { isUserBook = userBook; }
+
+    private String seriesUuid;
+    private String seriesTitle;
+    private int seriesOrder;
+    private String seriesOrderLabel;
+    private int seriesTotal;
+    private String authorUuids;
+    private String entryType; // "book" (по умолчанию), "series", "person"
+
+    public String getSeriesUuid() { return seriesUuid; }
+    public void setSeriesUuid(String seriesUuid) { this.seriesUuid = seriesUuid; }
+
+    public String getSeriesTitle() { return seriesTitle; }
+    public void setSeriesTitle(String seriesTitle) { this.seriesTitle = seriesTitle; }
+
+    public int getSeriesOrder() { return seriesOrder; }
+    public void setSeriesOrder(int seriesOrder) { this.seriesOrder = seriesOrder; }
+
+    public String getSeriesOrderLabel() { return seriesOrderLabel; }
+    public void setSeriesOrderLabel(String seriesOrderLabel) { this.seriesOrderLabel = seriesOrderLabel; }
+
+    public int getSeriesTotal() { return seriesTotal; }
+    public void setSeriesTotal(int seriesTotal) { this.seriesTotal = seriesTotal; }
+
+    public String getAuthorUuids() { return authorUuids; }
+    public void setAuthorUuids(String authorUuids) { this.authorUuids = authorUuids; }
+
+    public String getEntryType() { return entryType; }
+    public void setEntryType(String entryType) { this.entryType = entryType; }
+
+    public boolean isSeriesEntry() { return "series".equals(entryType); }
+    public boolean isPersonEntry() { return "person".equals(entryType); }
 }

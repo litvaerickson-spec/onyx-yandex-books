@@ -488,10 +488,14 @@ public class DeviceRuntimeHarness {
         check(!dump.contains("y0_AgAAAA"), "Ring log dump must remain sanitized");
         DiagLogger.clear();
         for (int i = 0; i < 10; i++) {
-            DiagLogger.w("SyncManager", "Send progress failed, queued: Unable to resolve host");
+            DiagLogger.e("SyncManager", "Send progress failed: Unable to resolve host");
         }
         check(DiagLogger.getEntryCount() == 1,
-                "Repeated identical DiagLogger warnings must be deduplicated, got " + DiagLogger.getEntryCount());
+                "Repeated identical DiagLogger errors must be deduplicated, got " + DiagLogger.getEntryCount());
+        DiagLogger.w("SyncManager", "Lifecycle transition check 1");
+        DiagLogger.w("SyncManager", "Lifecycle transition check 1");
+        check(DiagLogger.getEntryCount() == 3,
+                "DiagLogger W transitions must not be suppressed, got " + DiagLogger.getEntryCount());
         DiagLogger.clear();
 
         String rid = BugReportPayload.generateReportId();

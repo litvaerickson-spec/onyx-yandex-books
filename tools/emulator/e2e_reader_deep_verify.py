@@ -345,8 +345,8 @@ def parse_page_counter(text):
 def assert_tabs_unclipped(root, screen_w, label):
     tab_ids = [
         ("tab_reading_btn", "Читаю ("),
-        ("tab_to_read_btn", "В планах ("),
-        ("tab_done_btn", "Прочит. ("),
+        ("tab_to_read_btn", "Все ("),
+        ("tab_done_btn", "Мои книги"),
         ("tab_catalog_btn", "Каталог"),
         ("tab_search_btn", "Поиск"),
     ]

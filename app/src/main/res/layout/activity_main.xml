@@ -126,8 +126,8 @@
             android:layout_height="34dp"
             android:minHeight="0dp"
             android:minWidth="0dp"
-            android:layout_weight="1.15"
-            android:text="В планах (0)"
+            android:layout_weight="0.95"
+            android:text="Все (0)"
             android:textSize="10.5sp"
             android:singleLine="true"
             android:ellipsize="end"
@@ -145,8 +145,8 @@
             android:layout_height="34dp"
             android:minHeight="0dp"
             android:minWidth="0dp"
-            android:layout_weight="1.15"
-            android:text="Прочит. (0)"
+            android:layout_weight="1.2"
+            android:text="Мои книги"
             android:textSize="10.5sp"
             android:singleLine="true"
             android:ellipsize="end"
@@ -164,7 +164,7 @@
             android:layout_height="34dp"
             android:minHeight="0dp"
             android:minWidth="0dp"
-            android:layout_weight="0.9"
+            android:layout_weight="0.95"
             android:text="Каталог"
             android:textSize="10.5sp"
             android:singleLine="true"
@@ -183,7 +183,7 @@
             android:layout_height="34dp"
             android:minHeight="0dp"
             android:minWidth="0dp"
-            android:layout_weight="0.75"
+            android:layout_weight="0.85"
             android:text="Поиск"
             android:textSize="10.5sp"
             android:singleLine="true"
@@ -200,6 +200,168 @@
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/eink_black" />
+
+    <!-- Фильтры внутри вкладки «Все» (Все / Неначатые / Читаю / Законченные) -->
+    <LinearLayout
+        android:id="@+id/all_filter_bar_container"
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="6dp"
+        android:paddingRight="6dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:background="@color/eink_white"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/filter_all_btn"
+            android:layout_width="0dp"
+            android:layout_height="26dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:layout_weight="0.9"
+            android:text="Все (0)"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="@color/eink_white"
+            android:background="@drawable/tab_eink_active"
+            android:includeFontPadding="false"
+            android:padding="0dp"
+            android:layout_marginRight="2dp" />
+
+        <Button
+            android:id="@+id/filter_toread_btn"
+            android:layout_width="0dp"
+            android:layout_height="26dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:layout_weight="1.1"
+            android:text="Ненач. (0)"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="@color/eink_black"
+            android:background="@drawable/tab_eink_inactive"
+            android:includeFontPadding="false"
+            android:padding="0dp"
+            android:layout_marginRight="2dp" />
+
+        <Button
+            android:id="@+id/filter_reading_btn"
+            android:layout_width="0dp"
+            android:layout_height="26dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:layout_weight="1.0"
+            android:text="Читаю (0)"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="@color/eink_black"
+            android:background="@drawable/tab_eink_inactive"
+            android:includeFontPadding="false"
+            android:padding="0dp"
+            android:layout_marginRight="2dp" />
+
+        <Button
+            android:id="@+id/filter_done_btn"
+            android:layout_width="0dp"
+            android:layout_height="26dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:layout_weight="1.0"
+            android:text="Законч. (0)"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="@color/eink_black"
+            android:background="@drawable/tab_eink_inactive"
+            android:includeFontPadding="false"
+            android:padding="0dp" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/all_filter_bar_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_black"
+        android:visibility="gone" />
+
+    <!-- Полоса подраздела из «Моих книг» (На устройстве / Законченные / Мои файлы / Полка) -->
+    <LinearLayout
+        android:id="@+id/sub_header_bar_container"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:background="@color/eink_white"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btn_sub_back"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:minHeight="0dp"
+            android:text="← Мои книги"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:textColor="@color/eink_black"
+            android:background="@drawable/btn_eink"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="0dp"
+            android:paddingBottom="0dp"
+            android:includeFontPadding="false" />
+
+        <TextView
+            android:id="@+id/sub_header_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Раздел"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
+            android:textColor="@color/eink_black"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:paddingLeft="8dp"
+            android:paddingRight="6dp" />
+
+        <Button
+            android:id="@+id/btn_sub_action"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:minHeight="0dp"
+            android:text="Действие"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:textColor="@color/eink_black"
+            android:background="@drawable/btn_eink"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="0dp"
+            android:paddingBottom="0dp"
+            android:includeFontPadding="false"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/sub_header_bar_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_black"
+        android:visibility="gone" />
 
     <!-- Панель выбора категории каталога (видна во вкладке Каталог) -->
     <LinearLayout
@@ -340,6 +502,188 @@
             android:footerDividersEnabled="false"
             android:headerDividersEnabled="false"
             android:overScrollMode="never" />
+
+        <!-- Экран разделов «Мои книги» (единый центр разделов Яндекс Книг) -->
+        <com.onyx.yandexbooks.core.eink.EinkScrollView
+            android:id="@+id/my_books_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/eink_white"
+            android:overScrollMode="never"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/my_books_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingBottom="8dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="МОИ КНИГИ"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/my_books_btn_sync"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:minHeight="0dp"
+                        android:text="Синхронизация"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black"
+                        android:background="@drawable/btn_eink"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/eink_black"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_reading"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Ещё читаю (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="6dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_all"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Все книги (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="6dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_done"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Законченные (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="6dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_downloaded"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="На устройстве — офлайн (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="10dp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/eink_black"
+                    android:layout_marginBottom="10dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_series"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Серии книг (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink_primary"
+                    android:layout_marginBottom="6dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_own_shelves"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Мои полки (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="6dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_followed_shelves"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Слежу за полками (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="6dp" />
+
+                <Button
+                    android:id="@+id/my_books_btn_user_files"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Мои файлы — личные EPUB / FB2 (0)"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="left|center_vertical"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/eink_black"
+                    android:background="@drawable/btn_eink"
+                    android:layout_marginBottom="6dp" />
+
+                <TextView
+                    android:id="@+id/my_books_text_only_note"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Отображаются только текстовые книги (без аудиокниг, комиксов и подкастов)."
+                    android:textSize="11sp"
+                    android:textColor="@color/eink_black"
+                    android:paddingTop="6dp" />
+            </LinearLayout>
+        </com.onyx.yandexbooks.core.eink.EinkScrollView>
 
         <!-- Пустое состояние (когда на полке нет книг) -->
         <LinearLayout

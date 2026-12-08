@@ -2524,12 +2524,21 @@ public class EpubFormatting {
      * keys: "regular", "bold", "italic", "bold_italic" -> пути к локальным файлам.
      */
     public static Map<String, String> extractEpubFonts(ZipFile zip, File destFontsDir) {
+        return extractEpubFonts(zip, destFontsDir, null);
+    }
+
+    public static Map<String, String> extractEpubFonts(
+            ZipFile zip,
+            File destFontsDir,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         Map<String, String> result = new HashMap<>();
         if (zip == null || destFontsDir == null) return result;
+        if (cancelFlag != null && cancelFlag.get()) return result;
         try {
             List<ZipEntry> fontEntries = new ArrayList<>();
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
+                if (cancelFlag != null && cancelFlag.get()) return result;
                 ZipEntry ze = entries.nextElement();
                 String name = ze.getName().toLowerCase(Locale.US);
                 if (!ze.isDirectory() && (name.endsWith(".ttf") || name.endsWith(".otf"))
@@ -2550,6 +2559,7 @@ public class EpubFormatting {
 
             int saved = 0;
             for (ZipEntry ze : fontEntries) {
+                if (cancelFlag != null && cancelFlag.get()) return result;
                 if (saved >= 8) break;
                 String lower = ze.getName().toLowerCase(Locale.US);
                 String baseName = ze.getName().contains("/")

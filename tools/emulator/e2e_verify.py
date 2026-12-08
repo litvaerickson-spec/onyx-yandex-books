@@ -294,9 +294,9 @@ def _run_tests(args):
     shelf_joined = " | ".join(all_visible_texts(shelf_root))
     if "Файлы (" in shelf_joined:
         raise AssertionError(f"Deprecated top tab 'Файлы (...)' must be removed from top bar: {shelf_joined}")
-    if "Прочит." not in shelf_joined:
-        raise AssertionError(f"Tab 'Прочит. (...)' missing on main shelf UI: {shelf_joined}")
-    print("[check] Main shelf displays 5 wide tabs including 'Прочит. (0)' (without top 'Файлы' tab): OK")
+    if "Мои книги" not in shelf_joined or "Все (" not in shelf_joined:
+        raise AssertionError(f"Expected official tabs 'Все (...)' and 'Мои книги' missing on main shelf UI: {shelf_joined}")
+    print("[check] Main shelf displays 5 wide tabs including 'Все (0)' and 'Мои книги' (without top 'Файлы' tab): OK")
 
     # 3b. Seed synthetic Malrok-style EPUB (<div class="chapter"> + <p text-indent:0>) and verify ReaderActivity + format controls + rapid font resize
     _test_reader_formatting_and_resize(args, uid=m_uid.group(1) if m_uid else None)

@@ -4448,6 +4448,7 @@ public class ReaderActivity extends Activity {
             loadBookFootnotesAsync();
             if (!isLocalOnlyBook) {
                 loadBookQuotesCloudSyncAsync();
+                prefetchBookSeriesCacheAsync();
             }
         }
         // Проверяем, есть ли уже главы в локальной БД
@@ -5764,6 +5765,22 @@ public class ReaderActivity extends Activity {
 
     private void loadBookFootnotesAsync() {
         if (bookUuid == null || bookUuid.isEmpty() || cacheManager == null) return;
+        cacheManager.setExtrasReadyListener(bookUuid, new CacheManager.ExtrasReadyListener() {
+            @Override
+            public void onExtrasReady(final java.util.Map<String, String> footnotes, final java.util.Map<String, String> epubFonts) {
+                if (isFinishing() || readerCanvas == null) return;
+                if (footnotes != null && !footnotes.isEmpty()) {
+                    readerCanvas.setFootnotes(footnotes);
+                }
+                if (typographyConfig != null && typographyConfig.isUseEpubFonts()
+                        && epubFonts != null && !epubFonts.isEmpty()) {
+                    readerCanvas.setEpubFontPaths(epubFonts);
+                    if (currentChapterIndex >= 0 && chapters != null && currentChapterIndex < chapters.size()) {
+                        loadChapter(currentChapterIndex, currentPageIndex);
+                    }
+                }
+            }
+        });
         submitExecutorTask(prepaginationExecutor, new Runnable() {
             @Override
             public void run() {
@@ -6769,13 +6786,141 @@ public class ReaderActivity extends Activity {
                     });
                 }
                 updateMenuControls();
-                EinkNotice.show(this, "Книга завершена", "Достигнут конец книги: отмечено 100% и перенесено на полку «Прочитано».");
+                Book nextInSeries = findNextBookInSeriesFromCache(bookUuid);
+                if (nextInSeries != null) {
+                    final Book targetNext = nextInSeries;
+                    String serLabel = (targetNext.getSeriesTitle() != null && !targetNext.getSeriesTitle().isEmpty())
+                            ? ("«" + targetNext.getSeriesTitle() + "»") : "серии";
+                    EinkNotice.showConfirm(
+                            this,
+                            "Книга завершена",
+                            "Достигнут конец книги: отмечено 100% и перенесено в «Законченные».\n\nСледующая книга " + serLabel + ":\n" + targetNext.getTitle(),
+                            "Читать следующую →",
+                            "Закрыть",
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    openNextBookInSeries(targetNext);
+                                }
+                            },
+                            null
+                    );
+                } else {
+                    EinkNotice.show(this, "Книга завершена", "Достигнут конец книги: отмечено 100% и перенесено на полку «Законченные».");
+                }
             } else {
                 EinkNotice.show(this, "Чтение", "Конец книги.");
             }
         } catch (Throwable t) {
             Log.e(TAG, "Error in markBookCompletedAtEnd", t);
             EinkNotice.show(this, "Чтение", "Конец книги.");
+        }
+    }
+
+    private void prefetchBookSeriesCacheAsync() {
+        if (dbHelper == null || apiClient == null || bookUuid == null || bookUuid.isEmpty() || !isNetworkAvailable()) {
+            return;
+        }
+        final Book cur = dbHelper.getBookByUuid(bookUuid);
+        if (cur == null || cur.isUserBook()) return;
+        String sUuid = cur.getSeriesUuid();
+        if (sUuid != null && !sUuid.isEmpty()) {
+            YandexBooksApiClient.SeriesDetails cached = dbHelper.getSeriesCache(sUuid);
+            if (cached == null || cached.parts == null || cached.parts.isEmpty()) {
+                apiClient.getSeriesFull(sUuid, new YandexBooksApiClient.ApiCallback<YandexBooksApiClient.SeriesDetails>() {
+                    @Override
+                    public void onSuccess(YandexBooksApiClient.SeriesDetails details) {
+                        if (details != null && dbHelper != null) {
+                            dbHelper.saveSeriesCache(details);
+                        }
+                    }
+                    @Override
+                    public void onError(String errorMessage) {}
+                });
+            }
+            return;
+        }
+        apiClient.getBookSeriesInfo(bookUuid, new YandexBooksApiClient.ApiCallback<Book>() {
+            @Override
+            public void onSuccess(Book enriched) {
+                if (enriched == null || dbHelper == null || enriched.getSeriesUuid() == null || enriched.getSeriesUuid().isEmpty()) {
+                    return;
+                }
+                dbHelper.updateBookSeriesAndAuthorMeta(
+                        bookUuid, enriched.getSeriesUuid(), enriched.getSeriesTitle(),
+                        enriched.getSeriesOrder(), enriched.getSeriesOrderLabel(),
+                        enriched.getSeriesTotal(), enriched.getAuthorUuids());
+                apiClient.getSeriesFull(enriched.getSeriesUuid(), new YandexBooksApiClient.ApiCallback<YandexBooksApiClient.SeriesDetails>() {
+                    @Override
+                    public void onSuccess(YandexBooksApiClient.SeriesDetails details) {
+                        if (details != null && dbHelper != null) {
+                            dbHelper.saveSeriesCache(details);
+                        }
+                    }
+                    @Override
+                    public void onError(String errorMessage) {}
+                });
+            }
+            @Override
+            public void onError(String errorMessage) {}
+        });
+    }
+
+    private Book findNextBookInSeriesFromCache(String currentBookUuid) {
+        if (dbHelper == null || currentBookUuid == null || currentBookUuid.isEmpty()) return null;
+        Book cur = dbHelper.getBookByUuid(currentBookUuid);
+        if (cur == null || cur.getSeriesUuid() == null || cur.getSeriesUuid().isEmpty()) return null;
+        YandexBooksApiClient.SeriesDetails details = dbHelper.getSeriesCache(cur.getSeriesUuid());
+        if (details == null || details.parts == null || details.parts.isEmpty()) return null;
+        for (int i = 0; i < details.parts.size(); i++) {
+            Book p = details.parts.get(i);
+            if (p != null && currentBookUuid.equals(p.getUuid())) {
+                if (i + 1 < details.parts.size()) {
+                    Book nxt = details.parts.get(i + 1);
+                    if (nxt != null) {
+                        nxt.setSeriesTitle(details.title);
+                        return nxt;
+                    }
+                }
+                break;
+            }
+        }
+        return null;
+    }
+
+    private void openNextBookInSeries(final Book nextBook) {
+        if (nextBook == null || nextBook.getUuid() == null || nextBook.getUuid().isEmpty()) return;
+        try {
+            if (dbHelper != null) {
+                Book existing = dbHelper.getBookByUuid(nextBook.getUuid());
+                if (existing == null) {
+                    dbHelper.saveBooks(java.util.Collections.singletonList(nextBook), "reading");
+                } else {
+                    dbHelper.updateBookShelf(nextBook.getUuid(), "reading");
+                }
+                dbHelper.enqueuePendingShelfMove(nextBook.getUuid(), nextBook.getLibraryCardId(), "reading");
+            }
+            if (apiClient != null) {
+                apiClient.updateBookShelfState(nextBook.getUuid(), nextBook.getLibraryCardId(), "reading",
+                        new YandexBooksApiClient.ApiCallback<Boolean>() {
+                            @Override
+                            public void onSuccess(Boolean res) {
+                                if (Boolean.TRUE.equals(res) && dbHelper != null) {
+                                    dbHelper.clearPendingShelfMoveIfMatches(nextBook.getUuid(), "reading");
+                                }
+                            }
+                            @Override
+                            public void onError(String errorMessage) {}
+                        });
+            }
+            Intent intent = new Intent(ReaderActivity.this, ReaderActivity.class);
+            intent.putExtra("book_uuid", nextBook.getUuid());
+            intent.putExtra("book_title", nextBook.getTitle() != null ? nextBook.getTitle() : "");
+            intent.putExtra(EXTRA_LOCAL_ONLY_BOOK, false);
+            startActivity(intent);
+            finish();
+        } catch (Throwable t) {
+            Log.e(TAG, "Error opening next book in series", t);
         }
     }
 
@@ -7016,6 +7161,9 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (cacheManager != null && bookUuid != null) {
+            cacheManager.setExtrasReadyListener(bookUuid, null);
+        }
         if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
@@ -7029,6 +7177,9 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (cacheManager != null && bookUuid != null) {
+            cacheManager.setExtrasReadyListener(bookUuid, null);
+        }
         if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);

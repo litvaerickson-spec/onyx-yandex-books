@@ -133,6 +133,14 @@ public class EpubParser {
     }
 
     public static ParseResult parseEpubFull(File epubFile, File destFontsDir, java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+        return parseEpubFull(epubFile, destFontsDir, cancelFlag, true);
+    }
+
+    public static ParseResult parseEpubFull(
+            File epubFile,
+            File destFontsDir,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag,
+            boolean includeHeavyExtras) {
         ParseResult result = new ParseResult();
         if (cancelFlag != null && cancelFlag.get()) {
             return null;
@@ -354,12 +362,14 @@ public class EpubParser {
             if (cancelFlag != null && cancelFlag.get()) {
                 return null;
             }
-            // 5. Извлечение интерактивных сносок для всплывающего просмотра без потери страницы
-            extractFootnotes(zip, chapters, chapterHrefs, rawHtmlCache, result.footnotes, cancelFlag);
+            if (includeHeavyExtras) {
+                // 5. Извлечение интерактивных сносок для всплывающего просмотра без потери страницы
+                extractFootnotes(zip, chapters, chapterHrefs, rawHtmlCache, result.footnotes, cancelFlag);
 
-            // 5.1 Извлечение встроенных в EPUB шрифтов (опционально включаются в настройках)
-            if (destFontsDir != null) {
-                result.epubFonts = EpubFormatting.extractEpubFonts(zip, destFontsDir);
+                // 5.1 Извлечение встроенных в EPUB шрифтов (опционально включаются в настройках)
+                if (destFontsDir != null && (cancelFlag == null || !cancelFlag.get())) {
+                    result.epubFonts = EpubFormatting.extractEpubFonts(zip, destFontsDir, cancelFlag);
+                }
             }
 
             // 6. Если оглавление TOC было пустым, генерируем базовое оглавление из глав
@@ -1879,6 +1889,107 @@ public class EpubParser {
     private static final Pattern FOOTNOTE_TAG_STRIP_PATTERN = Pattern.compile("<[^>]+>");
     private static final Pattern FOOTNOTE_BACKLINK_PATTERN = Pattern.compile("(?is)<a\\b[^>]*>(?:\\s*[↑^←↩]\\s*)</a>");
     private static final Pattern FOOTNOTE_WS_PATTERN = Pattern.compile("\\s+");
+    private static final Pattern FOOTNOTE_BLOCK_START_PATTERN = Pattern.compile("<(aside|div|p|li|dd|section)\\b", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Однопроходный индекс якорей (id="..." / name="...") по HTML-файлу для O(1) разрешения сносок.
+     */
+    private static Map<String, Integer> buildAnchorOffsetMap(String html) {
+        Map<String, Integer> anchors = new HashMap<>();
+        if (html == null || html.isEmpty()) return anchors;
+        int len = html.length();
+        int pos = 0;
+        while (pos < len) {
+            int lt = html.indexOf('<', pos);
+            if (lt < 0 || lt + 2 >= len) break;
+            char next = html.charAt(lt + 1);
+            if (next == '!' || next == '?' || next == '/') {
+                int end = html.indexOf('>', lt + 2);
+                if (end < 0) break;
+                pos = end + 1;
+                continue;
+            }
+            int gt = html.indexOf('>', lt + 1);
+            if (gt < 0) break;
+            int cursor = lt + 1;
+            while (cursor < gt && !Character.isWhitespace(html.charAt(cursor))) {
+                cursor++;
+            }
+            while (cursor < gt) {
+                while (cursor < gt && Character.isWhitespace(html.charAt(cursor))) cursor++;
+                if (cursor >= gt || html.charAt(cursor) == '/') break;
+                int nameStart = cursor;
+                while (cursor < gt && html.charAt(cursor) != '=' && !Character.isWhitespace(html.charAt(cursor)) && html.charAt(cursor) != '/') {
+                    cursor++;
+                }
+                int nameEnd = cursor;
+                while (cursor < gt && Character.isWhitespace(html.charAt(cursor))) cursor++;
+                String val = null;
+                if (cursor < gt && html.charAt(cursor) == '=') {
+                    cursor++;
+                    while (cursor < gt && Character.isWhitespace(html.charAt(cursor))) cursor++;
+                    if (cursor < gt) {
+                        char q = html.charAt(cursor);
+                        if (q == '"' || q == '\'') {
+                            int qEnd = html.indexOf(q, cursor + 1);
+                            if (qEnd >= 0 && qEnd < gt) {
+                                val = html.substring(cursor + 1, qEnd);
+                                cursor = qEnd + 1;
+                            } else {
+                                cursor = gt;
+                            }
+                        } else {
+                            int vStart = cursor;
+                            while (cursor < gt && !Character.isWhitespace(html.charAt(cursor)) && html.charAt(cursor) != '/') cursor++;
+                            val = html.substring(vStart, cursor);
+                        }
+                    }
+                }
+                if (val != null && !val.isEmpty()) {
+                    int attrLen = nameEnd - nameStart;
+                    if ((attrLen == 2 && html.regionMatches(true, nameStart, "id", 0, 2))
+                            || (attrLen == 4 && html.regionMatches(true, nameStart, "name", 0, 4))) {
+                        String trimmed = val.trim();
+                        if (!trimmed.isEmpty() && !anchors.containsKey(trimmed)) {
+                            anchors.put(trimmed, lt);
+                        }
+                    }
+                }
+            }
+            pos = gt + 1;
+        }
+        return anchors;
+    }
+
+    /**
+     * Быстрое фоновое доизвлечение сносок и встроенных шрифтов из EPUB без повторного разбора глав/CSS.
+     */
+    public static void extractExtrasFromEpubFile(
+            File epubFile,
+            List<ChapterData> chapters,
+            File destFontsDir,
+            Map<String, String> outFootnotes,
+            Map<String, String> outFonts,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+        if (epubFile == null || !epubFile.exists() || epubFile.length() == 0) return;
+        if (!hasZipSignature(epubFile)) return;
+        ZipFile zip = null;
+        try {
+            zip = new ZipFile(epubFile);
+            if (outFootnotes != null && chapters != null && !chapters.isEmpty()) {
+                extractFootnotes(zip, chapters, null, null, outFootnotes, cancelFlag);
+            }
+            if (outFonts != null && destFontsDir != null && (cancelFlag == null || !cancelFlag.get())) {
+                Map<String, String> fonts = EpubFormatting.extractEpubFonts(zip, destFontsDir, cancelFlag);
+                if (fonts != null) outFonts.putAll(fonts);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (zip != null) {
+                try { zip.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
 
     /**
      * Извлекает определения сносок для каждой главы из EPUB-архива (поддерживает <aside epub:type="footnote">,
@@ -1917,6 +2028,7 @@ public class EpubParser {
                 }
             }
 
+            Map<String, Map<String, Integer>> fileAnchorIndexCache = new HashMap<>();
             Map<String, String> resolvedNoteCache = new HashMap<>();
             long deadlineMs = System.currentTimeMillis() + 8000L;
             int extractedUnique = 0;
@@ -1996,7 +2108,12 @@ public class EpubParser {
                             resolvedNoteCache.put(cacheKey, "");
                             continue;
                         }
-                        noteText = extractElementTextById(targetHtml, anchorId, targetNormHref, bare);
+                        Map<String, Integer> targetAnchors = fileAnchorIndexCache.get(targetNormHref);
+                        if (targetAnchors == null) {
+                            targetAnchors = buildAnchorOffsetMap(targetHtml);
+                            fileAnchorIndexCache.put(targetNormHref, targetAnchors);
+                        }
+                        noteText = extractElementTextById(targetHtml, anchorId, targetNormHref, bare, targetAnchors);
                         resolvedNoteCache.put(cacheKey, noteText != null ? noteText : "");
                         if (noteText != null && !noteText.isEmpty()) {
                             extractedUnique++;
@@ -2040,9 +2157,23 @@ public class EpubParser {
     }
 
     private static String extractElementTextById(String html, String targetId, String targetHref, String bareMarker) {
+        return extractElementTextById(html, targetId, targetHref, bareMarker, null);
+    }
+
+    private static String extractElementTextById(String html, String targetId, String targetHref, String bareMarker, Map<String, Integer> precomputedAnchors) {
         if (html == null || targetId == null || targetId.isEmpty()) return null;
         try {
-            int tagStart = findAnchorOffset(html, targetId);
+            int tagStart = -1;
+            if (precomputedAnchors != null) {
+                Integer cachedOffset = precomputedAnchors.get(targetId);
+                if (cachedOffset != null) {
+                    tagStart = cachedOffset;
+                } else {
+                    return null;
+                }
+            } else {
+                tagStart = findAnchorOffset(html, targetId);
+            }
             if (tagStart < 0 || tagStart + 2 >= html.length()) {
                 return null;
             }
@@ -2065,7 +2196,7 @@ public class EpubParser {
                 int searchFrom = Math.max(0, tagStart - 300);
                 int bestBlockStart = -1;
                 String prefixSlice = html.substring(searchFrom, tagStart);
-                Matcher bm = Pattern.compile("<(aside|div|p|li|dd|section)\\b", Pattern.CASE_INSENSITIVE).matcher(prefixSlice);
+                Matcher bm = FOOTNOTE_BLOCK_START_PATTERN.matcher(prefixSlice);
                 while (bm.find()) {
                     bestBlockStart = searchFrom + bm.start();
                 }

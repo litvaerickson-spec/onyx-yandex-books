@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.14] - 2026-12-09
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 77`):** Приведение структуры разделов к официальному приложению «Яндекс Книги», полноценная поддержка серий книг, исправление ложного `isUserBook` / скрытых книг / потери прогресса при `pending` и ускоренное двухфазное открытие EPUB с поколенческой отменой по логам `#RPT-66CD`, `#RPT-0626`, `#RPT-C864`.
+
+### Added
+- **Единая структура «Яндекс Книг» и центр разделов «Мои книги» (`activity_main.xml`, `MainActivity`, `DatabaseHelper` v12)**:
+  - Верхние 5 вкладок приведены к официальной логике: **`Читаю`**, **`Все`** (все текстовые книги + быстрая строка фильтров `Все / Ненач. / Читаю / Законч.`), **`Мои книги`**, **`Каталог`** и **`Поиск`**.
+  - Экран **`Мои книги`** объединяет разделы: `Ещё читаю`, `Все книги`, `Законченные`, `На устройстве (офлайн)`, `Серии книг`, `Мои полки` (создание/удаление своих полок и добавление/удаление книг), `Слежу за полками` и `Мои файлы`.
+  - В `YandexBooksApiClient` добавлены живые методы работы с полками и авторами (`/profile/bookshelves`, `/users/{login}/bookshelves/following`, `POST/DELETE /bookshelves`, `/bookshelves/{uuid}/posts`, `/bookshelves/{uuid}/followers`, `/authors/{uuid}/books?role=author`).
+- **Полноценная поддержка серий книг (`Book`, `DatabaseHelper`, `YandexBooksApiClient`, `MainActivity`, `ReaderActivity`)**:
+  - Из карточек библиотеки, `/books/{uuid}`, `/series/{uuid}`, `/series/{uuid}/parts` и `/users/{login}/series/following` извлекаются и кэшируются в `series_cache` серия, порядок томов и авторы.
+  - В диалоге «О книге» добавлены кнопки **`Все книги →`** и **`Вся серия →`** + кнопка **`На полку...`**; экран серии отображает все тома строго по порядку с живыми статусами (`Закончена 100%`, `Читаю %`, `В библиотеке`, `Не читалась`, `В памяти`), подпиской на серию и пакетным скачиванием.
+  - В `ReaderActivity` при достижении 100% книги из серии предлагается в 1 нажатие открыть следующий том серии.
+
+### Fixed
+- **Устранение ложного флага личных файлов, скрытых книг и обрывов синхронизации (`#RPT-66CD`, `#RPT-C864`)**:
+  - В `YandexBooksApiClient.parseBookFromCard` и `parseUserUploadedBooksJson` удалена проверка `bObj.is_uploaded` / `bObj.uploaded` (сервер Яндекса ставит её даже обычным издательским книгам ЭКСМО), а в миграции SQLite `v11 → v12` и `DatabaseHelper.reconcileUserUploadedBooks` добавлено автоисцеление ошибочных записей без удаления каталожных книг.
+  - `fetchUserUploadedBooks` всегда объединяет `/profile/uploads` и `/profile/books`; `hidden_books` автоматически снимает скрытие при более свежей облачной метке (`cloudTimestamp > removed_at`) и очищается для удалённых с сервера книг; в `extractProgress` добавлен учёт `added_at`, максимума timestamp и положительного `reading_progress` для `state = "pending"`; снят потолок 250 книг (`pass <= LIBRARY_MAX_PAGES`) в `findLibraryCardObjectForBookSync`; `ensureBookOnReadingShelf` использует `pending_shelf_moves`; в `DiagLogger` добавлена статистика синхронизации и снято подавление не-ошибочных переходов.
+- **Ускорение открытия книг (без 8-сек блокировки сносками) и безопасная отмена (`#RPT-0626`)**:
+  - `EpubParser.extractFootnotes` получил однопроходный O(N)-индекс якорей `buildAnchorOffsetMap` и статический `FOOTNOTE_BLOCK_START_PATTERN`.
+  - В `CacheManager` добавлена двухфазная подготовка (Фаза 1 `includeHeavyExtras = false` — мгновенный вход после разбора глав; Фаза 2 `scheduleBackgroundExtrasExtraction` — фоновое извлечение сносок и шрифтов с уведомлением открытого `ReaderActivity`), по-книжная блокировка `getBookLock`, счётчик поколений `prepGenerations`, проброс `cancelFlag` в `saveParsedBookChapters` / `extractEpubFonts` и снятие блокирующей проверки `!isFormattedCacheCurrent` в `ensureBookReady`.
+
 ## [v2.0.13] - 2026-12-07
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 76`):** Исправление возврата книг обратно на полку «Читаю» после переноса в «В планах» (при ненулевом прогрессе) и автоматическое обновление счётчика «Меню → Мои файлы (N)» при старте и синхронизации.
