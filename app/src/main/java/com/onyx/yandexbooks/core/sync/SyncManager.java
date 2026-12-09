@@ -70,6 +70,12 @@ public class SyncManager {
         }
     }
 
+    public static void resetForLogout() {
+        RECENT_LOCAL_SAVES_ELAPSED.clear();
+        ACTIVE_CLOUD_SYNCS.set(0);
+        IDLE_WAITERS.clear();
+    }
+
     public static void markBookSavedRecently(String bookUuid) {
         if (bookUuid == null || bookUuid.isEmpty()) return;
         try {
@@ -190,59 +196,67 @@ public class SyncManager {
 
             final long authEpoch = currentAuthEpoch();
             onCloudSyncStarted();
-            apiClient.sendReadingProgress(snapshot, new YandexBooksApiClient.ApiCallback<Boolean>() {
-                @Override
-                public void onSuccess(Boolean result) {
-                    try {
-                        if (!isAuthEpochActive(authEpoch)) {
-                            Log.d(TAG, "Discarding stale progress sync success from previous auth epoch");
-                            return;
+            boolean dispatched = false;
+            try {
+                apiClient.sendReadingProgress(snapshot, new YandexBooksApiClient.ApiCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        try {
+                            if (!isAuthEpochActive(authEpoch)) {
+                                Log.d(TAG, "Discarding stale progress sync success from previous auth epoch");
+                                return;
+                            }
+                            if (snapshot.getLibraryCardId() != null && !snapshot.getLibraryCardId().isEmpty()) {
+                                dbHelper.updateBookCardId(snapshot.getBookUuid(), snapshot.getLibraryCardId());
+                            }
+                            if (snapshot.getDocumentUuid() != null && !snapshot.getDocumentUuid().isEmpty()) {
+                                dbHelper.updateBookDocumentUuid(snapshot.getBookUuid(), snapshot.getDocumentUuid());
+                            }
+                            dbHelper.markProgressSynced(snapshot.getBookUuid(), snapshot.getTimestamp());
+                            ReadingProgress latest = dbHelper.getProgress(snapshot.getBookUuid());
+                            if (latest == null || latest.getTimestamp() <= snapshot.getTimestamp()) {
+                                dbHelper.removeFromSyncQueue(snapshot.getBookUuid());
+                            }
+                            Log.d(TAG, "Progress successfully synced to Yandex cloud.");
+                            if (callback != null) {
+                                callback.onProgressUpdated(snapshot);
+                            }
+                            if (resultCallback != null) {
+                                resultCallback.onSuccess(true);
+                            }
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                        if (snapshot.getLibraryCardId() != null && !snapshot.getLibraryCardId().isEmpty()) {
-                            dbHelper.updateBookCardId(snapshot.getBookUuid(), snapshot.getLibraryCardId());
-                        }
-                        if (snapshot.getDocumentUuid() != null && !snapshot.getDocumentUuid().isEmpty()) {
-                            dbHelper.updateBookDocumentUuid(snapshot.getBookUuid(), snapshot.getDocumentUuid());
-                        }
-                        dbHelper.markProgressSynced(snapshot.getBookUuid(), snapshot.getTimestamp());
-                        ReadingProgress latest = dbHelper.getProgress(snapshot.getBookUuid());
-                        if (latest == null || latest.getTimestamp() <= snapshot.getTimestamp()) {
-                            dbHelper.removeFromSyncQueue(snapshot.getBookUuid());
-                        }
-                        Log.d(TAG, "Progress successfully synced to Yandex cloud.");
-                        if (callback != null) {
-                            callback.onProgressUpdated(snapshot);
-                        }
-                        if (resultCallback != null) {
-                            resultCallback.onSuccess(true);
-                        }
-                    } finally {
-                        onCloudSyncFinished();
                     }
-                }
 
-                @Override
-                public void onError(String errorMessage) {
-                    try {
-                        if (!isAuthEpochActive(authEpoch)) {
-                            return;
+                    @Override
+                    public void onError(String errorMessage) {
+                        try {
+                            if (!isAuthEpochActive(authEpoch)) {
+                                return;
+                            }
+                            ReadingProgress latest = dbHelper.getProgress(snapshot.getBookUuid());
+                            if (latest == null || latest.getTimestamp() <= snapshot.getTimestamp()) {
+                                Log.w(TAG, "Failed to send progress: " + errorMessage + ". Enqueuing.");
+                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Send progress failed, queued: " + errorMessage);
+                                dbHelper.enqueueOfflineProgress(snapshot);
+                            } else {
+                                Log.d(TAG, "Skipping enqueue for superseded progress error (" + snapshot.getTimestamp() + " < " + latest.getTimestamp() + ")");
+                            }
+                            if (resultCallback != null) {
+                                resultCallback.onError(errorMessage);
+                            }
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                        ReadingProgress latest = dbHelper.getProgress(snapshot.getBookUuid());
-                        if (latest == null || latest.getTimestamp() <= snapshot.getTimestamp()) {
-                            Log.w(TAG, "Failed to send progress: " + errorMessage + ". Enqueuing.");
-                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Send progress failed, queued: " + errorMessage);
-                            dbHelper.enqueueOfflineProgress(snapshot);
-                        } else {
-                            Log.d(TAG, "Skipping enqueue for superseded progress error (" + snapshot.getTimestamp() + " < " + latest.getTimestamp() + ")");
-                        }
-                        if (resultCallback != null) {
-                            resultCallback.onError(errorMessage);
-                        }
-                    } finally {
-                        onCloudSyncFinished();
                     }
+                });
+                dispatched = true;
+            } finally {
+                if (!dispatched) {
+                    onCloudSyncFinished();
                 }
-            });
+            }
         } catch (Throwable t) {
             Log.e(TAG, "Error in saveAndSyncProgress", t);
             com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "saveAndSyncProgress error", t);
@@ -318,9 +332,34 @@ public class SyncManager {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
         }
-        List<ReadingProgress> queue = dbHelper.getUnsyncedProgressList();
+        java.util.Set<String> v3OutboxBooks = new java.util.HashSet<>();
+        try {
+            List<DatabaseHelper.ReadingOutboxRow> v3Rows = dbHelper.getReadingOutboxBatch(500);
+            if (v3Rows != null) {
+                for (DatabaseHelper.ReadingOutboxRow r : v3Rows) {
+                    if (r.bookUuid != null) v3OutboxBooks.add(r.bookUuid);
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        List<ReadingProgress> rawQueue = dbHelper.getUnsyncedProgressList();
+        List<ReadingProgress> queue = new java.util.ArrayList<>();
+        for (ReadingProgress rp : rawQueue) {
+            if (rp != null && rp.getBookUuid() != null && !v3OutboxBooks.contains(rp.getBookUuid())) {
+                queue.add(rp);
+            }
+        }
         List<com.onyx.yandexbooks.core.api.models.Book> pendingResets = dbHelper.getBooksNeedingCloudReset();
-        List<com.onyx.yandexbooks.core.api.models.Book> pendingShelfMoves = dbHelper.getPendingShelfMoves();
+        List<com.onyx.yandexbooks.core.api.models.Book> rawShelfMoves = dbHelper.getPendingShelfMoves();
+        List<com.onyx.yandexbooks.core.api.models.Book> pendingShelfMoves = new java.util.ArrayList<>();
+        for (com.onyx.yandexbooks.core.api.models.Book mv : rawShelfMoves) {
+            if (mv != null && mv.getUuid() != null) {
+                com.onyx.yandexbooks.core.api.models.Book curB = dbHelper.getBookByUuid(mv.getUuid());
+                if (curB == null || !"pending".equals(curB.getLocalStatus())) {
+                    pendingShelfMoves.add(mv);
+                }
+            }
+        }
         if (queue.isEmpty() && pendingResets.isEmpty() && pendingShelfMoves.isEmpty()) {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
@@ -330,13 +369,22 @@ public class SyncManager {
         final int total = queue.size() + pendingResets.size() + pendingShelfMoves.size();
         final java.util.concurrent.atomic.AtomicInteger syncedCount = new java.util.concurrent.atomic.AtomicInteger(0);
         final java.util.concurrent.atomic.AtomicInteger processedCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicBoolean completedCallbackFired = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable notifyDoneOnce = new Runnable() {
+            @Override
+            public void run() {
+                if (onComplete != null && completedCallbackFired.compareAndSet(false, true)) {
+                    onComplete.onSyncFinished(syncedCount.get());
+                }
+            }
+        };
 
         Log.i(TAG, "Flushing " + queue.size() + " progress events, " + pendingResets.size()
                 + " cloud resets, and " + pendingShelfMoves.size() + " shelf moves to Yandex cloud...");
 
         for (final com.onyx.yandexbooks.core.api.models.Book moveBook : pendingShelfMoves) {
             if (!isAuthEpochActive(authEpoch)) {
-                if (onComplete != null) onComplete.onSyncFinished(syncedCount.get());
+                notifyDoneOnce.run();
                 return;
             }
             onCloudSyncStarted();
@@ -348,10 +396,8 @@ public class SyncManager {
                             dbHelper.clearPendingShelfMoveIfMatches(moveBook.getUuid(), moveBook.getShelfType());
                             syncedCount.incrementAndGet();
                         }
-                        if (processedCount.incrementAndGet() >= total) {
-                            if (onComplete != null && isAuthEpochActive(authEpoch)) {
-                                onComplete.onSyncFinished(syncedCount.get());
-                            }
+                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                            notifyDoneOnce.run();
                         }
                     } finally {
                         onCloudSyncFinished();
@@ -361,10 +407,8 @@ public class SyncManager {
                 @Override
                 public void onError(String errorMessage) {
                     try {
-                        if (processedCount.incrementAndGet() >= total) {
-                            if (onComplete != null && isAuthEpochActive(authEpoch)) {
-                                onComplete.onSyncFinished(syncedCount.get());
-                            }
+                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                            notifyDoneOnce.run();
                         }
                     } finally {
                         onCloudSyncFinished();
@@ -374,7 +418,7 @@ public class SyncManager {
         }
         for (final ReadingProgress p : queue) {
             if (!isAuthEpochActive(authEpoch)) {
-                if (onComplete != null) onComplete.onSyncFinished(syncedCount.get());
+                notifyDoneOnce.run();
                 return;
             }
             if (p.getLibraryCardId() == null || p.getLibraryCardId().isEmpty()
@@ -433,8 +477,8 @@ public class SyncManager {
                 private void checkDone() {
                     if (processedCount.incrementAndGet() >= total) {
                         Log.i(TAG, "Flush completed. Successfully synced " + syncedCount.get() + " of " + total + " items.");
-                        if (onComplete != null && isAuthEpochActive(authEpoch)) {
-                            onComplete.onSyncFinished(syncedCount.get());
+                        if (isAuthEpochActive(authEpoch)) {
+                            notifyDoneOnce.run();
                         }
                     }
                 }
@@ -443,7 +487,7 @@ public class SyncManager {
 
         for (final com.onyx.yandexbooks.core.api.models.Book resetBook : pendingResets) {
             if (!isAuthEpochActive(authEpoch)) {
-                if (onComplete != null) onComplete.onSyncFinished(syncedCount.get());
+                notifyDoneOnce.run();
                 return;
             }
             ReadingProgress zeroProg = new ReadingProgress(resetBook.getUuid(), 0.0, 0, 0, 0, System.currentTimeMillis());
@@ -460,10 +504,8 @@ public class SyncManager {
                             dbHelper.markCloudResetSynced(resetBook.getUuid());
                             syncedCount.incrementAndGet();
                         }
-                        if (processedCount.incrementAndGet() >= total) {
-                            if (onComplete != null && isAuthEpochActive(authEpoch)) {
-                                onComplete.onSyncFinished(syncedCount.get());
-                            }
+                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                            notifyDoneOnce.run();
                         }
                     } finally {
                         onCloudSyncFinished();
@@ -473,10 +515,8 @@ public class SyncManager {
                 @Override
                 public void onError(String errorMessage) {
                     try {
-                        if (processedCount.incrementAndGet() >= total) {
-                            if (onComplete != null && isAuthEpochActive(authEpoch)) {
-                                onComplete.onSyncFinished(syncedCount.get());
-                            }
+                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                            notifyDoneOnce.run();
                         }
                     } finally {
                         onCloudSyncFinished();

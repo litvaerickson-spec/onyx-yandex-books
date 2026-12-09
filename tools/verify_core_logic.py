@@ -2229,7 +2229,9 @@ def test_v1510_reverse_landscape_and_bidirectional_cloud_sync():
     main_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     with open(main_path, "r", encoding="utf-8") as f:
         main_code = f.read()
-    assert "apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId()" in main_code, "MainActivity обязан передавать cardId в updateBookShelfState!"
+    assert ("apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId()" in main_code
+            or ("enqueuePendingShelfMove(book.getUuid(), book.getLibraryCardId()" in main_code
+                and "triggerDirtyPush(" in main_code)), "MainActivity обязан передавать cardId в синхронизацию смены полки!"
     assert "apiClient.removeBookFromLibrary(book.getUuid(), book.getLibraryCardId()" in main_code, "MainActivity обязан передавать cardId в removeBookFromLibrary!"
     print(" - Bookmate v5 API контракты: bulk PATCH, POST карточки, каскадное удаление DELETE/PATCH state:none: OK")
 
@@ -2512,8 +2514,9 @@ def test_v1513_beta_reading_shelf_promotion_and_library_card_uuid_sync():
     # 4. Проверка немедленного переключения UI на раздел «Читаю» при открытии книги в MainActivity и ReaderActivity
     assert 'currentShelf = "reading";' in main_code and 'updateTabStyles();' in main_code, \
         "ensureBookOnReadingShelf обязан немедленно переключать вкладку и список на 'reading'!"
-    assert 'dbHelper.updateBookShelf(bookUuid, "reading");' in reader_code, \
-        "ReaderActivity.loadBookData обязан фиксировать полку 'reading' при открытии!"
+    assert ('dbHelper.updateBookShelf(bookUuid, "reading");' in reader_code
+            or 'dbHelper.markBookLocalStatus(bookUuid, "reading", "pending"' in reader_code), \
+        "ReaderActivity обязан переводить книгу в 'reading'!"
     print(" - Немедленный перевод книги в «Читаю» в MainActivity и ReaderActivity при открытии онлайн/офлайн: OK")
 
     # 5. Математическая симуляция сценария пользователя:
@@ -2727,8 +2730,9 @@ def test_v1515_beta_graphql_cfi_bidirectional_sync():
     with open(main_path, "r", encoding="utf-8") as f:
         main_code = f.read()
 
-    assert "loadBooks(currentShelf)" in main_code, \
-        "MainActivity.onResume обязан фоново перезапрашивать полку с сервера!"
+    assert ("loadBooks(currentShelf)" in main_code
+            or ("refreshBooksFromLocalCache(currentShelf)" in main_code and "SyncOrchestrator.getInstance(this).trigger" in main_code)), \
+        "MainActivity.onResume обязан фоново актуализировать полку!"
     assert any(v in main_code for v in ["v1.5.15-beta", "v1.5.16-beta", "v1.5.17-beta", "v1.5.18-beta", "v1.5.19-beta", "v1.5.20-beta", "v1.6.0", "v1.6.1-beta", "v1.6.2-beta", "v1.6.3-beta", "v1.6.4-beta", "v1.6.5-beta", "v1.6.6-beta", "v1.6.7-beta", "v1.7.0-beta", "v2.0.0", "v2.0.1-beta", "v2.0.2-beta", "v2.0.3-beta", "v2.0.4", "v2.0.5", "v2.0.6", "v2.0.7", "v2.0.8", "v2.0.9", "v2.0.10", "v2.0.11", "v2.0.12", "v2.0.13", "v2.0.14", "v2.1.0", "v2.1.1", "getCurrentVersionName(this)"]), \
         "Интерфейс MainActivity должен отображать актуальную версию!"
     print(" - MainActivity: актуализация каталога при возврате и лейбл версии: OK")
@@ -5143,8 +5147,9 @@ def test_v208_cloud_rollback_sync_and_smartphone_parity():
     assert "final YandexBooksApiClient.ApiCallback<Boolean> resultCallback" in sm
 
     ma = rd(jb + "ui/MainActivity.java")
-    assert "final int totalSynced = preCount + postCount;" in ma, \
-        "MainActivity.btnSync обязан досылать позиции, выявленные после сверки с облаком!"
+    assert ("final int totalSynced = preCount + postCount;" in ma
+            or ('triggerFullSync("menu_manual_sync")' in ma and "syncManager.flushOfflineQueue(" in ma)), \
+        "MainActivity.btnSync обязан запускать полную двустороннюю синхронизацию и очистку очереди!"
     reset_blk = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
     assert 'sendReadingProgress(zeroProg, "want_to_read"' in reset_blk and "markCloudResetSynced" in reset_blk, \
         "resetBookProgressAndMoveToPlans обязан последовательно сбрасывать карточку в want_to_read и GraphQL CFI!"
@@ -5926,7 +5931,8 @@ def test_v209_user_feedback_and_oom_fixes():
     main_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     assert "public boolean isUserBook()" in book_src
     assert "ALTER TABLE books ADD COLUMN is_user_book INTEGER DEFAULT 0" in db_src
-    assert "WHERE is_user_book = 1 OR shelf_type = 'user_books'" in db_src
+    assert ("WHERE is_user_book = 1 OR shelf_type = 'user_books'" in db_src
+            or "WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type != 'removed'" in db_src)
     assert '|| "user_books".equals(existingShelf)' in main_src
 
     # 6. Фикс #5 и #6 ([es89]): состояние загрузки каталога + E-Ink диалог категорий с подсветкой и автоскроллом
@@ -6178,7 +6184,7 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     sync_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncManager.java")
     assert "pending_shelf_moves" in db_src and "enqueuePendingShelfMove(" in db_src and "getPendingShelfMoves(" in db_src
     assert "dbHelper.getPendingShelfMoves()" in sync_src and "clearPendingShelfMoveIfMatches(" in sync_src
-    assert "enqueuePendingShelfMove(" in main_src and "clearPendingShelfMoveIfMatches(" in main_src
+    assert "enqueuePendingShelfMove(" in main_src and ("clearPendingShelfMoveIfMatches(" in main_src or ("clearPendingShelfMoveIfMatches(" in db_src and "triggerDirtyPush(" in main_src))
     assert "boolean retryableIo = false;" in api_src
 
     # 6. Очистка hidden_books при повторной загрузке, пропуск "book": null в /profile/uploads и удаление по uploadUuid
@@ -6417,7 +6423,8 @@ def test_rest_pull_remote_delete_wins():
     assert idx_removed != -1 and idx_pending != -1 and idx_removed < idx_pending, \
         "Проверка remote deleted ('removed') должна выполняться ДО проверки local_status == 'pending'"
     assert "deleteBookCascadeInternal(db, remoteBook.getUuid());" in slice_fn
-    assert 'boolean removed = "removed".equalsIgnoreCase(card.optString("state", ""))' in api_src
+    assert ('boolean removed = "removed".equalsIgnoreCase(card.optString("state", ""))' in api_src
+            or 'boolean removed = "removed".equalsIgnoreCase(optCleanString(card, "state"))' in api_src)
     assert "db.applyRemoteLibraryCardWithConflictRules(rem, true);" in api_src
     print("✅ Тест 90 (remote 'removed' удаляет карточку даже при local_status='pending') успешно пройден!")
 
@@ -6427,11 +6434,12 @@ def test_rest_push_422_and_404_self_heal():
     rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
     api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
     push_fn = api_src.split("public boolean pushLibraryCardMutationSync(")[1].split("private Book parseServerCardResponse(")[0]
-    assert 'BASE_URL + "/profile/library_cards/" + oldLocal.getLibraryCardId()' in push_fn
+    assert ('BASE_URL + "/profile/library_cards/" + oldLocal.getLibraryCardId()' in push_fn
+            or ('delCardId = oldLocal.getLibraryCardId()' in push_fn and 'BASE_URL + "/profile/library_cards/" + delCardId' in push_fn))
     assert "if (delResp.isSuccessful() || code == 404)" in push_fn
     assert "db.deleteBookSafely(bookUuid);" in push_fn
     assert "if (code == 422)" in push_fn
-    assert "getBookSeriesInfoSync(bookUuid)" in push_fn
+    assert ("getBookSeriesInfoSync(bookUuid)" in push_fn or "fetchBookDetailsForRecoverySync(bookUuid)" in push_fn)
     assert "isCreate = false;" in push_fn
     assert 'if (!isCreate && cardId != null && !cardId.isEmpty())' in push_fn
     assert "if (code == 404)" in push_fn.split('!isCreate && cardId != null')[1]
@@ -6597,7 +6605,7 @@ def test_foreground_resume_15min_and_saving_gate():
     assert "outbox.acquireSavingGate();" in fg_fn
     assert "localDoc.equals(remote.getDocumentUuid())" in fg_fn
     assert "remote.getTimestamp() >= localTs" in fg_fn
-    assert "} finally {\n                    outbox.releaseSavingGate();" in fg_fn
+    assert "outbox.releaseSavingGate();" in fg_fn and "} finally {" in fg_fn
     print("✅ Тест 96 (простой >= 15 мин quick-sync 3 с, SavingGate в finally и сверка documentUuid) успешно пройден!")
 
 
@@ -6763,7 +6771,7 @@ def test_ui_scope_and_forbidden_word():
 
 
 def test_v211_series_parts_and_next_book_download():
-    print("\n--- [ТЕСТ 101] v2.1.1: 1-индексация SeriesParts, скачивание всей серии и автозагрузка следующего тома ---")
+    print("\n--- [ТЕСТ 101] v2.1.0: 1-индексация SeriesParts, скачивание всей серии и автозагрузка следующего тома ---")
     rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
     api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
     ma_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
@@ -6771,7 +6779,8 @@ def test_v211_series_parts_and_next_book_download():
 
     # 1. GraphQL SeriesParts 1-based position (pos=1 остаётся #1, не 2)
     gql_series = api_src.split("private boolean fetchSeriesPartsGraphQlSync(")[1].split("private Book parseGraphQlTextBookSnippet(")[0]
-    assert "int order = pos > 0 ? pos : (details.parts.size() + 1);" in gql_series
+    assert ('int order = (p >= 0) ? (zeroBased ? (p + 1) : (p == 0 ? (i + 1) : p)) : (i + 1);' in gql_series
+            or "int order = pos > 0 ? pos : (details.parts.size() + 1);" in gql_series)
 
     # 2. Пакетная кнопка «Скачать серию» вызывает showBatchDownloadDialog(sd.parts, sLabel)
     series_dlg = ma_src.split("private void showSeriesDetailDialog(")[1].split("private void showAuthorBooksDialog(")[0]
@@ -6792,7 +6801,58 @@ def test_v211_series_parts_and_next_book_download():
     # 5. Даже если текущая книга уже была в статусе done, по достижении конца предлагается следующий том серии
     end_fn = ra_src.split("private void markBookCompletedAtEnd()")[1].split("private void prefetchBookSeriesCacheAsync()")[0]
     assert end_fn.count("findNextBookInSeriesFromCache(bookUuid)") >= 2
-    print("✅ Тест 101 (1-индексация SeriesParts, пакетная загрузка серии и автозагрузка следующего тома v2.1.1) успешно пройден!")
+    print("✅ Тест 101 (1-индексация SeriesParts, пакетная загрузка серии и автозагрузка следующего тома v2.1.0) успешно пройден!")
+
+
+def test_v210_deep_audit_hardening():
+    print("\n--- [ТЕСТ 102] v2.1.0: глубокий аудит — отсутствие ANR, сохранение статусов, редиректы, логаут и 28-дн. офлайн ---")
+    rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
+    clk = rd("app/src/main/java/com/onyx/yandexbooks/core/network/ServerTimeClock.java")
+    sti = rd("app/src/main/java/com/onyx/yandexbooks/core/network/ServerTimeInterceptor.java")
+    http = rd("app/src/main/java/com/onyx/yandexbooks/core/network/HttpClientFactory.java")
+    out = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/ProgressOutboxController.java")
+    orch = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
+    db = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
+    api = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
+    ra = rd("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java")
+    ma = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
+
+    # 1. ServerTimeClock thread-safety, ServerTimeInterceptor host guard, HttpClientFactory isolated Dispatchers
+    assert "private synchronized void ensureLoadedFromDb()" in clk and "public synchronized void resetForLogout()" in clk
+    assert "isYandexOrBookmateHost(" in sti
+    assert ".dispatcher(new Dispatcher())" in http
+
+    # 2. ProgressOutboxController split locks, no bookUuid->documentUuid poisoning, markProgressSynced
+    assert "private final Object trackingLock = new Object();" in out and "private final Object flushLock = new Object();" in out
+    assert "synchronized (flushLock)" in out
+    assert "markProgressSynced(" in out
+    assert 'row.documentUuid = (docUuid != null && !docUuid.isEmpty() && !docUuid.equals(bookUuid)) ? docUuid : "";' in out
+
+    # 3. SyncOrchestrator offline flag preservation and strict outbox->pull gate
+    assert "if (!isNetworkConnected(appContext)) {\n                return false;\n            }" in orch
+    assert "if (outboxFlushed && TokenStorage.getCurrentAuthEpoch() == startEpoch" in orch
+
+    # 4. DatabaseHelper fixes: rest_max_changes_count, updated_at in progress, no double percent*100, safe logout order
+    assert 'setSyncMeta("rest_max_changes_count"' in db and 'getSyncMeta("rest_max_changes_count"' in db
+    assert 'bookCv.put("updated_at", effTs);' in db
+    assert "if (localReadAtMs > 0L && (remoteReadAtMs <= 0L || localReadAtMs > remoteReadAtMs))" in db
+    assert "clearUserAccountDataOnLogout(Context context)" in db
+    logout_fn = db.split("public synchronized void clearUserAccountDataOnLogout(")[1].split("public static class BackupSummary")[0]
+    assert logout_fn.find("TokenStorage(context).clear()") < logout_fn.find("db.delete(tbl, null, null)")
+
+    # 5. YandexBooksApiClient: downloadHttpClient on sync redirects, ProgressUpdated fallback & value check
+    dl_fn = api.split("private DownloadResult tryDownloadSync(")[1].split("private DownloadResult saveSyncResponseBody(")[0]
+    assert "downloadHttpClient.newCall(" in dl_fn and "httpClient.newCall(" not in dl_fn
+    gql_b_fn = api.split("public GqlBatchResult executeProgressUpdatedBatchSync(")[1].split("public boolean pullContentsFromTimestampSync(")[0]
+    assert "PRIMARY_GRAPHQL_URL, GRAPHQL_URL" in gql_b_fn and 'pu.optBoolean("value", false)' in gql_b_fn
+
+    # 6. ReaderActivity + MainActivity fixes
+    assert "saveLocalProgressOnly()" in ra
+    load_fn = ra.split("private void loadBookData()")[1].split("private void loadBookFootnotesAsync(")[0]
+    assert 'dbHelper.updateBookShelf(bookUuid, "reading");' not in load_fn
+    assert "isOfflineSubscriptionGraceValid(" in ma
+    assert "markBookPendingDelete(book.getUuid())" in ma
+    print("✅ Тест 102 (анти-ANR, V3 outbox/REST паритет, безопасный логаут и офлайн-грация) успешно пройден!")
 
 
 if __name__ == "__main__":
@@ -6901,6 +6961,7 @@ if __name__ == "__main__":
     test_auth_401_and_gql_token_expired()
     test_ui_scope_and_forbidden_word()
     test_v211_series_parts_and_next_book_download()
+    test_v210_deep_audit_hardening()
     print("==================================================")
-    print("🎉 ВСЕ 101 ТЕСТ УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 102 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

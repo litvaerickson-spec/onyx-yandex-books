@@ -44,6 +44,7 @@ public class ProgressOutboxController {
 
     // --- 1. Шлюз безопасности при foreground-синхронизации ---
     private final AtomicBoolean savingGateLocked = new AtomicBoolean(false);
+    private volatile boolean pendingSaveWhileGated = false;
 
     public boolean isSavingGateLocked() {
         return savingGateLocked.get();
@@ -57,66 +58,89 @@ public class ProgressOutboxController {
         savingGateLocked.set(false);
     }
 
+    public void markPendingSaveWhileGated() {
+        pendingSaveWhileGated = true;
+    }
+
+    public boolean consumePendingSaveWhileGated() {
+        boolean v = pendingSaveWhileGated;
+        pendingSaveWhileGated = false;
+        return v;
+    }
+
     // --- 2. Точный секундомер активного чтения (SystemClock.elapsedRealtime) ---
+    private final Object trackingLock = new Object();
+    private final Object flushLock = new Object();
     private int pauseCounter = 1;
     private long resumeAnchorElapsedMs = 0L;
     private long accumulatedOutboxMs = 0L;
     private long accumulatedBookMs = 0L;
 
-    public synchronized void resumeTracking() {
+    public void resumeTracking() {
         resumeTrackingAt(SystemClock.elapsedRealtime());
     }
 
-    public synchronized void resumeTrackingAt(long elapsedNowMs) {
-        if (pauseCounter == 1) {
-            resumeAnchorElapsedMs = elapsedNowMs;
-        }
-        if (pauseCounter > 0) {
-            pauseCounter--;
+    public void resumeTrackingAt(long elapsedNowMs) {
+        synchronized (trackingLock) {
+            pauseCounter = 0;
+            if (resumeAnchorElapsedMs <= 0L) {
+                resumeAnchorElapsedMs = elapsedNowMs;
+            }
         }
     }
 
-    public synchronized void pauseTracking() {
+    public void pauseTracking() {
         pauseTrackingAt(SystemClock.elapsedRealtime());
     }
 
-    public synchronized void pauseTrackingAt(long elapsedNowMs) {
-        pauseCounter++;
-        if (pauseCounter == 1 && resumeAnchorElapsedMs > 0L) {
-            long delta = Math.max(0L, elapsedNowMs - resumeAnchorElapsedMs);
-            accumulatedOutboxMs += delta;
-            accumulatedBookMs += delta;
+    public void pauseTrackingAt(long elapsedNowMs) {
+        synchronized (trackingLock) {
+            if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
+                long delta = Math.max(0L, elapsedNowMs - resumeAnchorElapsedMs);
+                accumulatedOutboxMs += delta;
+                accumulatedBookMs += delta;
+            }
+            pauseCounter = 1;
+            resumeAnchorElapsedMs = 0L;
         }
     }
 
-    public synchronized void resetBookSessionCounters() {
-        accumulatedBookMs = 0L;
-        accumulatedOutboxMs = 0L;
-        resumeAnchorElapsedMs = SystemClock.elapsedRealtime();
+    public void resetBookSessionCounters() {
+        synchronized (trackingLock) {
+            accumulatedBookMs = 0L;
+            accumulatedOutboxMs = 0L;
+            pauseCounter = 1;
+            resumeAnchorElapsedMs = 0L;
+        }
+        pendingSaveWhileGated = false;
     }
 
-    public synchronized long getAndResetTimespentMs() {
+    public long getAndResetTimespentMs() {
         return getAndResetTimespentMsAt(SystemClock.elapsedRealtime());
     }
 
-    public synchronized long getAndResetTimespentMsAt(long elapsedNowMs) {
-        long total = accumulatedOutboxMs;
-        if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
-            long liveDelta = Math.max(0L, elapsedNowMs - resumeAnchorElapsedMs);
-            total += liveDelta;
-            accumulatedBookMs += liveDelta;
-            resumeAnchorElapsedMs = elapsedNowMs;
+    public long getAndResetTimespentMsAt(long elapsedNowMs) {
+        synchronized (trackingLock) {
+            long total = accumulatedOutboxMs;
+            if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
+                long liveDelta = Math.max(0L, elapsedNowMs - resumeAnchorElapsedMs);
+                total += liveDelta;
+                accumulatedBookMs += liveDelta;
+                resumeAnchorElapsedMs = elapsedNowMs;
+            }
+            accumulatedOutboxMs = 0L;
+            return total;
         }
-        accumulatedOutboxMs = 0L;
-        return total;
     }
 
-    public synchronized long getCumulativeBookActiveMs() {
-        long live = 0L;
-        if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
-            live = Math.max(0L, SystemClock.elapsedRealtime() - resumeAnchorElapsedMs);
+    public long getCumulativeBookActiveMs() {
+        synchronized (trackingLock) {
+            long live = 0L;
+            if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
+                live = Math.max(0L, SystemClock.elapsedRealtime() - resumeAnchorElapsedMs);
+            }
+            return accumulatedBookMs + live;
         }
-        return accumulatedBookMs + live;
     }
 
     // --- 3. Ротация sessionId (UUIDv4, сброс при смене книги или >300с простоя) ---
@@ -124,21 +148,39 @@ public class ProgressOutboxController {
     private String currentSessionId = "";
     private long lastSessionEventElapsedMs = 0L;
 
-    public synchronized String getOrRotateSessionId(String bookUuid) {
+    public String getOrRotateSessionId(String bookUuid) {
         return getOrRotateSessionIdAt(bookUuid, SystemClock.elapsedRealtime());
     }
 
-    public synchronized String getOrRotateSessionIdAt(String bookUuid, long elapsedNowMs) {
-        String safeBook = (bookUuid != null) ? bookUuid : "";
-        boolean bookChanged = !safeBook.equals(sessionBookUuid);
-        boolean timedOut = (lastSessionEventElapsedMs > 0L)
-                && ((elapsedNowMs - lastSessionEventElapsedMs) > READING_SESSION_THRESHOLD_MS);
-        if (currentSessionId.isEmpty() || bookChanged || timedOut) {
-            currentSessionId = UUID.randomUUID().toString();
-            sessionBookUuid = safeBook;
+    public String getOrRotateSessionIdAt(String bookUuid, long elapsedNowMs) {
+        synchronized (trackingLock) {
+            String safeBook = (bookUuid != null) ? bookUuid : "";
+            boolean bookChanged = !safeBook.equals(sessionBookUuid);
+            boolean timedOut = (lastSessionEventElapsedMs > 0L)
+                    && ((elapsedNowMs - lastSessionEventElapsedMs) > READING_SESSION_THRESHOLD_MS);
+            if (currentSessionId.isEmpty() || bookChanged || timedOut) {
+                currentSessionId = UUID.randomUUID().toString();
+                sessionBookUuid = safeBook;
+            }
+            lastSessionEventElapsedMs = elapsedNowMs;
+            return currentSessionId;
         }
-        lastSessionEventElapsedMs = elapsedNowMs;
-        return currentSessionId;
+    }
+
+    public void resetForLogout() {
+        savingGateLocked.set(false);
+        pendingSaveWhileGated = false;
+        synchronized (trackingLock) {
+            pauseCounter = 1;
+            resumeAnchorElapsedMs = 0L;
+            accumulatedOutboxMs = 0L;
+            accumulatedBookMs = 0L;
+            sessionBookUuid = "";
+            currentSessionId = "";
+            lastSessionEventElapsedMs = 0L;
+            throttleMultiplier = 0;
+            throttleUntilElapsedMs = 0L;
+        }
     }
 
     // --- 4. Локальная запись события чтения ---
@@ -147,7 +189,8 @@ public class ProgressOutboxController {
                                       int chapterIndex, int paragraphIndex, int pageIndex) {
         if (db == null || bookUuid == null || bookUuid.isEmpty()) return false;
         if (isSavingGateLocked()) {
-            DiagLogger.i(TAG, "SavingGate locked: skipping stale local progress save for " + bookUuid);
+            markPendingSaveWhileGated();
+            DiagLogger.i(TAG, "SavingGate locked: deferring local progress save for " + bookUuid);
             return false;
         }
         long elapsedNow = SystemClock.elapsedRealtime();
@@ -162,7 +205,7 @@ public class ProgressOutboxController {
 
         DatabaseHelper.ReadingOutboxRow row = new DatabaseHelper.ReadingOutboxRow();
         row.bookUuid = bookUuid;
-        row.documentUuid = (docUuid != null && !docUuid.isEmpty()) ? docUuid : bookUuid;
+        row.documentUuid = (docUuid != null && !docUuid.isEmpty() && !docUuid.equals(bookUuid)) ? docUuid : "";
         row.cfiStart = (cleanStart != null && !cleanStart.isEmpty()) ? cleanStart : "epubcfi(/6/2!/2/4/2/1:0)";
         row.cfiEnd = (cleanEnd != null && !cleanEnd.isEmpty()) ? cleanEnd : row.cfiStart;
         row.readAtMs = calibratedNowMs;
@@ -192,69 +235,129 @@ public class ProgressOutboxController {
     private int throttleMultiplier = 0;
     private long throttleUntilElapsedMs = 0L;
 
-    public synchronized int getThrottleMultiplier() {
-        return throttleMultiplier;
+    public int getThrottleMultiplier() {
+        synchronized (trackingLock) {
+            return throttleMultiplier;
+        }
     }
 
-    public synchronized long getThrottleUntilElapsedMs() {
-        return throttleUntilElapsedMs;
+    public long getThrottleUntilElapsedMs() {
+        synchronized (trackingLock) {
+            return throttleUntilElapsedMs;
+        }
     }
 
-    public synchronized void onBatchServerErrorAt(long elapsedNowMs) {
-        throttleMultiplier = (throttleMultiplier <= 0) ? 1 : Math.min(8, throttleMultiplier * 2);
-        throttleUntilElapsedMs = elapsedNowMs + (BASE_THROTTLE_INTERVAL_MS * throttleMultiplier);
+    public void onBatchServerErrorAt(long elapsedNowMs) {
+        synchronized (trackingLock) {
+            throttleMultiplier = (throttleMultiplier <= 0) ? 1 : Math.min(8, throttleMultiplier * 2);
+            throttleUntilElapsedMs = elapsedNowMs + (BASE_THROTTLE_INTERVAL_MS * throttleMultiplier);
+        }
     }
 
-    public synchronized long consumePostRecoveryCooldownMs() {
-        if (throttleMultiplier <= 0) return 0L;
-        long cooldownMs = throttleMultiplier * 1000L; // 8с -> 4с -> 2с -> 1с
-        throttleMultiplier = throttleMultiplier / 2;
-        if (throttleMultiplier == 0) {
+    public long consumePostRecoveryCooldownMs() {
+        synchronized (trackingLock) {
+            if (throttleMultiplier <= 0) return 0L;
+            long cooldownMs = throttleMultiplier * 1000L; // 8с -> 4с -> 2с -> 1с
+            throttleMultiplier = throttleMultiplier / 2;
+            if (throttleMultiplier == 0) {
+                throttleUntilElapsedMs = 0L;
+            }
+            return cooldownMs;
+        }
+    }
+
+    public void resetThrottle() {
+        synchronized (trackingLock) {
+            throttleMultiplier = 0;
             throttleUntilElapsedMs = 0L;
         }
-        return cooldownMs;
     }
 
-    public synchronized void resetThrottle() {
-        throttleMultiplier = 0;
-        throttleUntilElapsedMs = 0L;
-    }
-
-    public synchronized boolean flushOutboxSync(DatabaseHelper db, YandexBooksApiClient api) {
+    public boolean flushOutboxSync(DatabaseHelper db, YandexBooksApiClient api) {
         if (db == null || api == null) return false;
-        long nowElapsed = SystemClock.elapsedRealtime();
-        if (throttleMultiplier > 0 && nowElapsed < throttleUntilElapsedMs) {
-            return false;
-        }
-        while (true) {
-            List<DatabaseHelper.ReadingOutboxRow> batch = db.getReadingOutboxBatch(OUTBOX_BATCH_SIZE);
-            if (batch == null || batch.isEmpty()) {
-                return true;
-            }
-            YandexBooksApiClient.GqlBatchResult res = api.executeProgressUpdatedBatchSync(batch);
-            if (res.confirmed) {
-                List<Long> ids = new ArrayList<>(batch.size());
-                for (int i = 0; i < batch.size(); i++) {
-                    ids.add(batch.get(i).id);
+        synchronized (flushLock) {
+            long nowElapsed = SystemClock.elapsedRealtime();
+            synchronized (trackingLock) {
+                if (throttleMultiplier > 0 && nowElapsed < throttleUntilElapsedMs) {
+                    return false;
                 }
-                db.deleteReadingOutboxByIds(ids);
-                long cooldownMs = consumePostRecoveryCooldownMs();
-                if (cooldownMs > 0L) {
-                    try {
-                        Thread.sleep(cooldownMs);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return false;
+            }
+            while (true) {
+                List<DatabaseHelper.ReadingOutboxRow> batch = db.getReadingOutboxBatch(OUTBOX_BATCH_SIZE);
+                if (batch == null || batch.isEmpty()) {
+                    return true;
+                }
+                YandexBooksApiClient.GqlBatchResult res = api.executeProgressUpdatedBatchSync(batch);
+                if (res.confirmed) {
+                    markBatchSyncedAndDelete(db, batch);
+                    long cooldownMs = consumePostRecoveryCooldownMs();
+                    if (cooldownMs > 0L) {
+                        try {
+                            Thread.sleep(cooldownMs);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            return false;
+                        }
                     }
+                } else if (res.isClientRejected) {
+                    // 4xx (кроме 401/403/429): не блокируем всю очередь 5xx-троттлингом — изолируем проблемную запись
+                    if (batch.size() == 1) {
+                        List<Long> badId = new ArrayList<>(1);
+                        badId.add(batch.get(0).id);
+                        db.deleteReadingOutboxByIds(badId);
+                        DiagLogger.w(TAG, "Dropped rejected outbox item HTTP " + res.httpCode + " for " + batch.get(0).bookUuid);
+                    } else {
+                        for (int i = 0; i < batch.size(); i++) {
+                            DatabaseHelper.ReadingOutboxRow singleRow = batch.get(i);
+                            List<DatabaseHelper.ReadingOutboxRow> singleBatch = new ArrayList<>(1);
+                            singleBatch.add(singleRow);
+                            YandexBooksApiClient.GqlBatchResult singleRes = api.executeProgressUpdatedBatchSync(singleBatch);
+                            if (singleRes.confirmed) {
+                                markBatchSyncedAndDelete(db, singleBatch);
+                            } else if (singleRes.isClientRejected) {
+                                List<Long> badId = new ArrayList<>(1);
+                                badId.add(singleRow.id);
+                                db.deleteReadingOutboxByIds(badId);
+                                DiagLogger.w(TAG, "Dropped single rejected outbox item HTTP " + singleRes.httpCode + " for " + singleRow.bookUuid);
+                            } else if (singleRes.isServerOrGqlError) {
+                                onBatchServerErrorAt(SystemClock.elapsedRealtime());
+                                return false;
+                            } else {
+                                return false;
+                            }
+                        }
+                    }
+                } else if (res.isServerOrGqlError) {
+                    onBatchServerErrorAt(SystemClock.elapsedRealtime());
+                    int curMult;
+                    synchronized (trackingLock) { curMult = throttleMultiplier; }
+                    DiagLogger.w(TAG, "ProgressUpdated server/GQL error (" + res.httpCode + "), throttling x" + curMult);
+                    return false;
+                } else {
+                    // Обычный сетевой сбой или протухшая сессия — сохраняем очередь без включения 5xx-троттлинга
+                    return false;
                 }
-            } else if (res.isServerOrGqlError) {
-                onBatchServerErrorAt(SystemClock.elapsedRealtime());
-                DiagLogger.w(TAG, "ProgressUpdated server/GQL error (" + res.httpCode + "), throttling x" + throttleMultiplier);
-                return false;
-            } else {
-                // Обычный сетевой сбой или протухшая сессия — сохраняем очередь без включения 5xx-троттлинга
-                return false;
             }
         }
+    }
+
+    private void markBatchSyncedAndDelete(DatabaseHelper db, List<DatabaseHelper.ReadingOutboxRow> batch) {
+        java.util.Map<String, Long> maxTsByBook = new java.util.HashMap<>();
+        List<Long> ids = new ArrayList<>(batch.size());
+        for (int i = 0; i < batch.size(); i++) {
+            DatabaseHelper.ReadingOutboxRow r = batch.get(i);
+            ids.add(r.id);
+            if (r.bookUuid != null && !r.bookUuid.isEmpty()) {
+                Long prev = maxTsByBook.get(r.bookUuid);
+                if (prev == null || r.readAtMs > prev) {
+                    maxTsByBook.put(r.bookUuid, r.readAtMs);
+                }
+            }
+        }
+        for (java.util.Map.Entry<String, Long> e : maxTsByBook.entrySet()) {
+            db.markProgressSynced(e.getKey(), e.getValue());
+            db.removeFromSyncQueue(e.getKey());
+        }
+        db.deleteReadingOutboxByIds(ids);
     }
 }

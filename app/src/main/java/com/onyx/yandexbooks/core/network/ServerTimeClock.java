@@ -43,9 +43,8 @@ public class ServerTimeClock {
     private ServerTimeClock() {
     }
 
-    private void ensureLoadedFromDb() {
+    private synchronized void ensureLoadedFromDb() {
         if (loadedFromDb) return;
-        loadedFromDb = true;
         try {
             YandexBooksApp app = YandexBooksApp.getInstance();
             if (app == null) return;
@@ -56,7 +55,15 @@ public class ServerTimeClock {
             try { offsetMs = Long.parseLong(off); } catch (Throwable ignored) {}
             try { syncedAtSystemMs = Long.parseLong(ts); } catch (Throwable ignored) {}
             if (country != null) subscriptionCountry = country.trim();
+            loadedFromDb = true;
         } catch (Throwable ignored) {}
+    }
+
+    public synchronized void resetForLogout() {
+        this.offsetMs = 0L;
+        this.syncedAtSystemMs = 0L;
+        this.subscriptionCountry = "";
+        this.loadedFromDb = false;
     }
 
     public synchronized void updateFromHttpDate(String rfc1123DateHeader, long rttMs) {
@@ -100,7 +107,7 @@ public class ServerTimeClock {
         return calibratedFromSystemMs(System.currentTimeMillis());
     }
 
-    public long calibratedFromSystemMs(long systemNowMs) {
+    public synchronized long calibratedFromSystemMs(long systemNowMs) {
         long syncTs = this.syncedAtSystemMs;
         if (syncTs <= 0L) {
             return systemNowMs;
@@ -113,7 +120,7 @@ public class ServerTimeClock {
         return systemNowMs + this.offsetMs;
     }
 
-    public boolean isOffsetFresh(long systemNowMs) {
+    public synchronized boolean isOffsetFresh(long systemNowMs) {
         long syncTs = this.syncedAtSystemMs;
         if (syncTs <= 0L) return false;
         long ageMs = systemNowMs - syncTs;
@@ -207,10 +214,15 @@ public class ServerTimeClock {
                     String tzStr = timeAndTz.substring(tzIdx);
                     timePart = timeAndTz.substring(0, tzIdx);
                     int sign = tzStr.charAt(0) == '-' ? -1 : 1;
-                    String digits = tzStr.substring(1).replace(":", "");
-                    if (digits.length() >= 2) {
-                        int h = Integer.parseInt(digits.substring(0, 2));
-                        int m = digits.length() >= 4 ? Integer.parseInt(digits.substring(2, 4)) : 0;
+                    String rawTz = tzStr.substring(1);
+                    if (rawTz.contains(":")) {
+                        String[] tzParts = rawTz.split(":");
+                        int h = (tzParts.length >= 1 && !tzParts[0].isEmpty()) ? Integer.parseInt(tzParts[0]) : 0;
+                        int m = (tzParts.length >= 2 && !tzParts[1].isEmpty()) ? Integer.parseInt(tzParts[1]) : 0;
+                        tzOffsetMinutes = sign * (h * 60 + m);
+                    } else if (rawTz.length() >= 2) {
+                        int h = Integer.parseInt(rawTz.substring(0, 2));
+                        int m = rawTz.length() >= 4 ? Integer.parseInt(rawTz.substring(2, 4)) : 0;
                         tzOffsetMinutes = sign * (h * 60 + m);
                     }
                 }

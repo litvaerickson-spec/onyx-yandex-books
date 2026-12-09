@@ -33,6 +33,7 @@ import javax.net.ssl.X509TrustManager;
 
 import okhttp3.ConnectionPool;
 import okhttp3.ConnectionSpec;
+import okhttp3.Dispatcher;
 import okhttp3.OkHttpClient;
 import okhttp3.TlsVersion;
 
@@ -58,6 +59,7 @@ public class HttpClientFactory {
     public static synchronized OkHttpClient getFastClient() {
         if (fastClient == null) {
             fastClient = getClient().newBuilder()
+                    .dispatcher(new Dispatcher())
                     .connectTimeout(3, TimeUnit.SECONDS)
                     .readTimeout(3, TimeUnit.SECONDS)
                     .writeTimeout(3, TimeUnit.SECONDS)
@@ -70,6 +72,7 @@ public class HttpClientFactory {
     public static synchronized OkHttpClient getDownloadClient() {
         if (downloadClient == null) {
             downloadClient = getClient().newBuilder()
+                    .dispatcher(new Dispatcher())
                     .connectTimeout(30, TimeUnit.SECONDS)
                     .readTimeout(120, TimeUnit.SECONDS)
                     .writeTimeout(30, TimeUnit.SECONDS)
@@ -118,8 +121,9 @@ public class HttpClientFactory {
         if (sharedTrustManager != null) {
             return sharedTrustManager;
         }
+        final YandexBooksApp app = YandexBooksApp.getInstance();
         final X509TrustManager systemTm = loadSystemTrustManager();
-        final X509TrustManager bundledTm = loadBundledTrustManager(YandexBooksApp.getInstance());
+        final X509TrustManager bundledTm = loadBundledTrustManager(app);
 
         if (systemTm != null && bundledTm != null) {
             sharedTrustManager = new X509TrustManager() {
@@ -158,8 +162,10 @@ public class HttpClientFactory {
             return sharedTrustManager;
         }
         if (systemTm != null) {
-            sharedTrustManager = systemTm;
-            return sharedTrustManager;
+            if (app != null) {
+                sharedTrustManager = systemTm;
+            }
+            return systemTm;
         }
         if (bundledTm != null) {
             sharedTrustManager = bundledTm;

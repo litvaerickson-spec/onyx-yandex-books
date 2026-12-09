@@ -120,7 +120,10 @@ public class MainActivity extends Activity {
                 @Override
                 public void onSyncCompleted(String mode, boolean libraryChanged, boolean progressChanged) {
                     if (!isActivityAlive()) return;
-                    if (libraryChanged || progressChanged) {
+                    if (loadingTextView != null && loadingTextView.getVisibility() == View.VISIBLE) {
+                        loadingTextView.setVisibility(View.GONE);
+                    }
+                    if (libraryChanged || progressChanged || "FULL".equals(mode)) {
                         if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                 && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)
                                 && !"user_books".equals(currentShelf)) {
@@ -128,6 +131,11 @@ public class MainActivity extends Activity {
                             adapter.notifyDataSetChanged();
                             updateEmptyState();
                             updateShelfFooter();
+                        } else if ("my_books".equals(currentShelf)) {
+                            updateMyBooksHubCounts();
+                        }
+                        if ("all".equals(currentShelf)) {
+                            updateAllFilterButtons();
                         }
                     }
                     updateTabBadges();
@@ -202,7 +210,8 @@ public class MainActivity extends Activity {
                         if (!sUpdateCheckedSuccessfully) {
                             checkAppUpdate(false);
                         }
-                        if (syncManager != null && tokenStorage != null && tokenStorage.isAuthorized()) {
+                        if (syncManager != null && dbHelper != null && tokenStorage != null && tokenStorage.isAuthorized()
+                                && (!dbHelper.getBooksNeedingCloudReset().isEmpty() || !dbHelper.getUnsyncedProgressList().isEmpty())) {
                             syncManager.flushOfflineQueue();
                         }
                     }
@@ -438,10 +447,24 @@ public class MainActivity extends Activity {
             }
         } else {
             isAuthLaunching = false;
-            loadBooks(currentShelf);
+            refreshBooksFromLocalCache(currentShelf);
             if (isNetworkAvailable()) {
                 com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerFullSync("warm_start");
                 syncManager.flushOfflineQueue();
+                apiClient.fetchUserUploadedBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
+                    @Override
+                    public void onSuccess(List<Book> userBooks) {
+                        if (!isActivityAlive() || userBooks == null) return;
+                        dbHelper.reconcileUserUploadedBooks(userBooks);
+                        updateTabBadges();
+                        if ("my_books".equals(currentShelf)) {
+                            updateMyBooksHubCounts();
+                        }
+                    }
+
+                    @Override
+                    public void onError(String errorMessage) {}
+                });
             }
             checkAppUpdate(false);
             scheduleCrashRecoveryDialogIfNeeded();
@@ -497,7 +520,9 @@ public class MainActivity extends Activity {
                         String q = searchQueryInput != null ? searchQueryInput.getText().toString().trim() : "";
                         if (!q.isEmpty()) executeSearch(q);
                     } else {
-                        loadBooks(currentShelf);
+                        com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(MainActivity.this)
+                                .triggerFullSync("reload_button");
+                        refreshBooksFromLocalCache(currentShelf);
                     }
                 }
             });
@@ -653,69 +678,18 @@ public class MainActivity extends Activity {
                                 runOnUiThread(new Runnable() {
                                     @Override
                                     public void run() {
-                                        if (isFinishing()) return;
-                                        final String syncShelf = ("catalog".equals(currentShelf) || "search".equals(currentShelf)
-                                                || "my_books".equals(currentShelf) || "custom_shelf".equals(currentShelf)
-                                                || "user_books".equals(currentShelf))
-                                                ? "reading" : currentShelf;
-                                        if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)) {
-                                            loadBooksWithCallback(syncShelf, new Runnable() {
-                                                @Override
-                                                public void run() {
-                                                    if (isFinishing()) return;
-                                                    // Дожидаемся отправки позиций, выявленных при сверке с облаком (в т.ч. отката с 100%)
-                                                    syncManager.runWhenIdle(new Runnable() {
-                                                        @Override
-                                                        public void run() {
-                                                            syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
-                                                                @Override
-                                                                public void onSyncFinished(final int postCount) {
-                                                                    runOnUiThread(new Runnable() {
-                                                                        @Override
-                                                                        public void run() {
-                                                                            if (isFinishing()) return;
-                                                                            final int totalSynced = preCount + postCount;
-                                                                            if (postCount > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
-                                                                                    && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
-                                                                                currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
-                                                                                adapter.notifyDataSetChanged();
-                                                                                updateTabBadges();
-                                                                                updateEmptyState();
-                                                                                updateShelfFooter();
-                                                                            } else if ("my_books".equals(currentShelf)) {
-                                                                                updateTabBadges();
-                                                                                updateMyBooksHubCounts();
-                                                                            }
-                                                                            if (totalSynced > 0) {
-                                                                                EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                                                        "Двусторонняя синхронизация выполнена.\nОтправлено обновлений в облако: " + totalSynced + ". Полки и прогресс обновлены с сервера.");
-                                                                            } else {
-                                                                                EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                                                        "Двусторонняя синхронизация выполнена.\nПолки и прогресс чтения обновлены с сервера Яндекс Книг.");
-                                                                            }
-                                                                        }
-                                                                    });
-                                                                }
-                                                            });
-                                                        }
-                                                    });
-                                                }
-                                            }, new Runnable() {
-                                                @Override
-                                                public void run() {
-                                                    if (isFinishing()) return;
-                                                    EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                            preCount > 0
-                                                                    ? ("Локальная очередь отправлена (" + preCount + "), но не удалось обновить список полок с сервера.")
-                                                                    : "Не удалось получить обновления с сервера Яндекс Книг. Проверьте подключение к интернету.");
-                                                }
-                                            });
-                                        } else {
-                                            EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                    preCount > 0
-                                                            ? ("Отправлено обновлений в облако: " + preCount + ".")
-                                                            : "Локальная очередь синхронизации пуста.");
+                                        if (!isActivityAlive()) return;
+                                        com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(MainActivity.this)
+                                                .triggerFullSync("menu_manual_sync");
+                                        refreshBooksFromLocalCache(currentShelf);
+                                        if ("my_books".equals(currentShelf)) {
+                                            refreshMyBooksCloudCountsAsync();
+                                            updateMyBooksHubCounts();
                                         }
+                                        EinkNotice.show(MainActivity.this, "Синхронизация",
+                                                preCount > 0
+                                                        ? ("Двусторонняя синхронизация запущена.\nОтправлено локальных обновлений: " + preCount + ".")
+                                                        : "Двусторонняя синхронизация с сервером Яндекс Книг запущена.\nПолки и прогресс обновляются.");
                                     }
                                 });
                             }
@@ -1399,7 +1373,7 @@ public class MainActivity extends Activity {
                         appSettings.setDitherCoversEnabled(next);
                         CoverLoader.getInstance(MainActivity.this).clearMemoryCache();
                         dialog.dismiss();
-                        loadBooks(currentShelf);
+                        refreshBooksFromLocalCache(currentShelf);
                     }
                 }, density);
         btnDither.setBackgroundResource(ditherOn ? R.drawable.btn_eink_primary : R.drawable.btn_eink);
@@ -1779,6 +1753,18 @@ public class MainActivity extends Activity {
                         }
                     });
 
+                    if (dbHelper != null) {
+                        dbHelper.setManuallyRemovedDownload(book.getUuid(), false);
+                        if (dbHelper.getBookByUuid(book.getUuid()) == null) {
+                            String bShelf = book.getShelfType();
+                            if (bShelf == null || bShelf.isEmpty() || "series".equals(bShelf)
+                                    || "catalog".equals(bShelf) || "search".equals(bShelf) || "author".equals(bShelf)) {
+                                bShelf = "to_read";
+                            }
+                            book.setShelfType(bShelf);
+                            dbHelper.upsertPendingBookToLibrary(book, bShelf);
+                        }
+                    }
                     YandexBooksApiClient.DownloadResult res = cacheManager.downloadBookSync(book.getUuid(), book.getTitle());
                     if (res != null && res.success) {
                         completedCount.incrementAndGet();
@@ -2165,7 +2151,7 @@ public class MainActivity extends Activity {
         } else if ("custom_shelf".equals(shelf) && activeCustomShelfUuid != null) {
             loadCustomBookshelfBooks(activeCustomShelfUuid, activeCustomShelfTitle, activeCustomShelfKind, activeCustomShelfEditable);
         } else {
-            loadBooks(shelf);
+            refreshBooksFromLocalCache(shelf);
         }
     }
 
@@ -2991,6 +2977,31 @@ public class MainActivity extends Activity {
         return result;
     }
 
+    private void refreshBooksFromLocalCache(final String shelf) {
+        loadBooksSeqId.incrementAndGet();
+        final String dbQueryKey = "all".equals(shelf) ? allShelfFilter : shelf;
+        if (!"my_books".equals(dbQueryKey) && !"custom_shelf".equals(dbQueryKey)) {
+            currentBooks = getBooksForCurrentView(dbQueryKey);
+            adapter.notifyDataSetChanged();
+            updateTabBadges();
+            updateTabStyles();
+            updateEmptyState();
+            updateShelfFooter();
+            if (currentBooks.isEmpty() && isNetworkAvailable()) {
+                loadingTextView.setText("Загрузка библиотеки...");
+                loadingTextView.setVisibility(View.VISIBLE);
+            } else {
+                loadingTextView.setVisibility(View.GONE);
+            }
+        } else {
+            updateTabBadges();
+            updateTabStyles();
+            if ("my_books".equals(dbQueryKey)) {
+                updateMyBooksHubCounts();
+            }
+        }
+    }
+
     private void loadBooksWithCallback(final String shelf, final Runnable onCloudSuccess, final Runnable onCloudError) {
         final long reqSeq = loadBooksSeqId.incrementAndGet();
         final String dbQueryKey = "all".equals(shelf) ? allShelfFilter : shelf;
@@ -3073,8 +3084,7 @@ public class MainActivity extends Activity {
                     onCloudError.run();
                 }
                 if (errorMessage != null && (errorMessage.contains("401") || errorMessage.contains("not_authenticated"))) {
-                    tokenStorage.clear();
-                    EinkNotice.show(MainActivity.this, "Сессия истекла", "Сессия авторизации истекла (401).\nПожалуйста, войдите снова.", "ОК", new Runnable() {
+                    EinkNotice.show(MainActivity.this, "Сессия истекла", "Сессия авторизации истекла (401).\nЛокальные книги сохранены. Пожалуйста, войдите снова.", "ОК", new Runnable() {
                         @Override
                         public void run() {
                             if (isActivityAlive() && !isAuthLaunching) {
@@ -3157,7 +3167,7 @@ public class MainActivity extends Activity {
                                                     } else if ("custom_shelf".equals(currentShelf) && activeCustomShelfUuid != null) {
                                                         loadCustomBookshelfBooks(activeCustomShelfUuid, activeCustomShelfTitle, activeCustomShelfKind, activeCustomShelfEditable);
                                                     } else {
-                                                        loadBooks(currentShelf);
+                                                        refreshBooksFromLocalCache(currentShelf);
                                                     }
                                                 }
                                             }
@@ -3407,10 +3417,29 @@ public class MainActivity extends Activity {
         }
         boolean isUnloadedUserBook = (book.isUserBook() || "user_books".equals(book.getShelfType()) || "user_books".equals(currentShelf))
                 && !cacheManager.isBookReadyForInstantOpen(book.getUuid());
+        if (!isNetworkAvailable() && !book.isUserBook() && !"user_books".equals(book.getShelfType())
+                && appSettings != null && !appSettings.isOfflineSubscriptionGraceValid(
+                        com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs(), false)) {
+            EinkNotice.show(this, "Подписка", "Офлайн-период (28 дней) истёк.\nПодключите Wi-Fi для проверки статуса подписки Яндекс Книг.");
+            return;
+        }
         if (isUnloadedUserBook && !appSettings.isOnyxReaderPreferred()) {
             // Не переносим личный файл на полку «Читаю», пока он реально не скачался и не разобрался
             openInLiteReader(book, true);
             return;
+        }
+        if (!appSettings.isOnyxReaderPreferred()) {
+            Book localMeta = dbHelper.getBookByUuid(book.getUuid());
+            String shelf = (localMeta != null && localMeta.getShelfType() != null)
+                    ? localMeta.getShelfType() : book.getShelfType();
+            if (localMeta == null || shelf == null || shelf.isEmpty() || "to_read".equals(shelf)
+                    || "catalog".equals(shelf) || "search".equals(shelf) || "series".equals(shelf) || "author".equals(shelf)) {
+                if (book.getPercent() > 0.0 && book.getPercent() < 99.0) {
+                    dbHelper.ensureCloudSyncBookmark(book.getUuid(), book.getCurrentChapterIndex(), 0, book.getPercent());
+                }
+                openInLiteReader(book, false);
+                return;
+            }
         }
         ensureBookOnReadingShelf(book, new Runnable() {
             @Override
@@ -3442,13 +3471,8 @@ public class MainActivity extends Activity {
             book.setLibraryCardId(existing.getLibraryCardId());
         }
         if (existing == null) {
-            dbHelper.saveBooks(java.util.Collections.singletonList(book), targetShelf);
-            apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), targetShelf, new YandexBooksApiClient.ApiCallback<Boolean>() {
-                @Override
-                public void onSuccess(Boolean result) {}
-                @Override
-                public void onError(String errorMessage) {}
-            });
+            dbHelper.upsertPendingBookToLibrary(book, targetShelf);
+            com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("download_add_to_library");
         }
         updateTabBadges();
         if (onReady != null) {
@@ -3495,19 +3519,11 @@ public class MainActivity extends Activity {
             updateEmptyState();
             updateShelfFooter();
 
+            dbHelper.markBookLocalStatus(book.getUuid(), "reading", "pending",
+                    com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
             dbHelper.enqueuePendingShelfMove(book.getUuid(), book.getLibraryCardId(), "reading");
             if (!book.isUserBook() || (book.getLibraryCardId() != null && !book.getLibraryCardId().isEmpty())) {
-                apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), "reading", new YandexBooksApiClient.ApiCallback<Boolean>() {
-                    @Override
-                    public void onSuccess(Boolean result) {
-                        if (Boolean.TRUE.equals(result)) {
-                            dbHelper.clearPendingShelfMoveIfMatches(book.getUuid(), "reading");
-                        }
-                    }
-
-                    @Override
-                    public void onError(String errorMessage) {}
-                });
+                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("open_book_reading");
             }
         } else {
             book.setShelfType(existingShelf);
@@ -3567,32 +3583,20 @@ public class MainActivity extends Activity {
             updateMyBooksHubCounts();
         }
 
-        apiClient.updateBookShelfState(book.getUuid(), book.getLibraryCardId(), targetShelf, new YandexBooksApiClient.ApiCallback<Boolean>() {
-            @Override
-            public void onSuccess(Boolean result) {
-                dbHelper.clearPendingShelfMoveIfMatches(book.getUuid(), targetShelf);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (onDone != null) onDone.run();
-                    }
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (onDone != null) onDone.run();
-                    }
-                });
-            }
-        });
+        if (onDone != null) {
+            onDone.run();
+        }
     }
 
     private void removeBookFromLibraryAndDevice(final Book book, final Runnable onDone) {
-        dbHelper.removeBook(book.getUuid());
+        boolean isUserBook = book.isUserBook()
+                || "user_books".equals(book.getShelfType())
+                || "user_books".equals(currentShelf);
+        if (isUserBook) {
+            dbHelper.removeBook(book.getUuid());
+        } else {
+            dbHelper.markBookPendingDelete(book.getUuid());
+        }
         cacheManager.deleteBookCache(book.getUuid(), book.getTitle());
         updateTabBadges();
 
@@ -3610,10 +3614,13 @@ public class MainActivity extends Activity {
             updateShelfFooter();
         }
 
-        boolean isUserBook = book.isUserBook()
-                || "user_books".equals(book.getShelfType())
-                || "user_books".equals(currentShelf);
-        apiClient.removeBookFromLibrary(book.getUuid(), book.getLibraryCardId(), isUserBook, new YandexBooksApiClient.ApiCallback<Boolean>() {
+        if (!isUserBook) {
+            com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("book_removed");
+            EinkNotice.show(MainActivity.this, "Полка", "Книга «" + book.getTitle() + "» убрана с полки.");
+            if (onDone != null) onDone.run();
+            return;
+        }
+        apiClient.removeBookFromLibrary(book.getUuid(), book.getLibraryCardId(), true, new YandexBooksApiClient.ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean result) {
                 runOnUiThread(new Runnable() {
@@ -4758,7 +4765,7 @@ public class MainActivity extends Activity {
                                     dialog.dismiss();
                                     if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                             && !"custom_shelf".equals(currentShelf) && !"my_books".equals(currentShelf)) {
-                                        loadBooks(currentShelf);
+                                        refreshBooksFromLocalCache(currentShelf);
                                     }
                                 }
                             });
@@ -4971,14 +4978,11 @@ public class MainActivity extends Activity {
                             runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {
-                                    loadBooksWithCallback("reading", new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            refreshMyBooksCloudCountsAsync();
-                                            updateMyBooksHubCounts();
-                                            EinkNotice.show(MainActivity.this, "Синхронизация", "Полки, подписки и прогресс обновлены с сервера Яндекс Книг.");
-                                        }
-                                    }, null);
+                                    if (!isActivityAlive()) return;
+                                    refreshMyBooksCloudCountsAsync();
+                                    updateMyBooksHubCounts();
+                                    updateTabBadges();
+                                    EinkNotice.show(MainActivity.this, "Синхронизация", "Полки, подписки и прогресс обновляются с сервера Яндекс Книг.");
                                 }
                             });
                         }
@@ -5129,9 +5133,9 @@ public class MainActivity extends Activity {
         int downCnt = getDownloadedBooksUnified().size();
         int seriesCnt = dbHelper.getBooksCountByShelf("series_count");
         int filesCnt = dbHelper.getBooksCountByShelf("user_books");
-        cachedOwnShelvesCount = Math.max(cachedOwnShelvesCount, dbHelper.getBookshelvesByKind("own").size());
-        cachedFollowedShelvesCount = Math.max(cachedFollowedShelvesCount, dbHelper.getBookshelvesByKind("followed").size());
-        cachedFollowedAuthorsCount = Math.max(cachedFollowedAuthorsCount, dbHelper.getBooksCountByShelf("followed_authors"));
+        cachedOwnShelvesCount = dbHelper.getBookshelvesByKind("own").size();
+        cachedFollowedShelvesCount = dbHelper.getBookshelvesByKind("followed").size();
+        cachedFollowedAuthorsCount = dbHelper.getBooksCountByShelf("followed_authors");
 
         if (myBooksBtnReading != null) myBooksBtnReading.setText("Ещё читаю (" + readingCnt + ")");
         if (myBooksBtnAll != null) myBooksBtnAll.setText("Все книги (" + allCnt + ")");

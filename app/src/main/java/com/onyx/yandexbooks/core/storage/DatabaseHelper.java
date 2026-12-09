@@ -56,6 +56,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     private static DatabaseHelper instance;
+    private volatile boolean v13TablesEnsured = false;
 
     public static synchronized DatabaseHelper getInstance(Context context) {
         if (instance == null) {
@@ -526,6 +527,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        v13TablesEnsured = false;
         createTables(db);
         ensureBookmarksTable(db);
         try {
@@ -579,6 +581,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     @Override
     public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        v13TablesEnsured = false;
         ensureSchemaMigration(db);
     }
 
@@ -839,13 +842,19 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         String localSeriesOrderLabel = null;
         int localSeriesTotal = 0;
         String localAuthorUuids = null;
+        String localCoverPath = null;
+        int localManuallyRemoved = 0;
+        String localStatus = null;
+        long localChangesCount = 0L;
+        long localUpdatedAt = 0L;
+        long localAddedAt = 0L;
         int bestLocalPage = 0;
 
         try {
             // 1. Проверяем локальную запись в таблице books
             Cursor c = null;
             try {
-                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book, series_uuid, series_title, series_order, series_order_label, series_total, author_uuids FROM books WHERE uuid = ?", new String[]{book.getUuid()});
+                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book, series_uuid, series_title, series_order, series_order_label, series_total, author_uuids, local_cover_path, manually_removed_download, local_status, changes_count, updated_at, added_at FROM books WHERE uuid = ?", new String[]{book.getUuid()});
                 if (c != null && c.moveToFirst()) {
                     hasLocalRecord = true;
                     double localPercent = c.getDouble(0);
@@ -882,6 +891,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if (sTotIdx >= 0) localSeriesTotal = c.getInt(sTotIdx);
                     int authUIdx = c.getColumnIndex("author_uuids");
                     if (authUIdx >= 0) localAuthorUuids = c.getString(authUIdx);
+                    int lcpIdx = c.getColumnIndex("local_cover_path");
+                    if (lcpIdx >= 0) localCoverPath = c.getString(lcpIdx);
+                    int mrdIdx = c.getColumnIndex("manually_removed_download");
+                    if (mrdIdx >= 0) localManuallyRemoved = c.getInt(mrdIdx);
+                    int lsIdx = c.getColumnIndex("local_status");
+                    if (lsIdx >= 0) localStatus = c.getString(lsIdx);
+                    int ccIdx = c.getColumnIndex("changes_count");
+                    if (ccIdx >= 0) localChangesCount = c.getLong(ccIdx);
+                    int updIdx = c.getColumnIndex("updated_at");
+                    if (updIdx >= 0) localUpdatedAt = c.getLong(updIdx);
+                    int addIdx = c.getColumnIndex("added_at");
+                    if (addIdx >= 0) localAddedAt = c.getLong(addIdx);
 
                     if (localDown == 1) {
                         effectiveDownloaded = true;
@@ -1289,19 +1310,39 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 cv.put("author_uuids", effAuthorUuids);
                 book.setAuthorUuids(effAuthorUuids);
             }
-            if (book.getChangesCount() > 0) {
-                cv.put("changes_count", book.getChangesCount());
+            if (localCoverPath != null && !localCoverPath.isEmpty()) {
+                cv.put("local_cover_path", localCoverPath);
             }
-            if (book.getLocalStatus() != null && !book.getLocalStatus().isEmpty()) {
+            int effManuallyRemoved = book.isManuallyRemovedDownload() ? 1 : localManuallyRemoved;
+            if (effManuallyRemoved == 1 && !effectiveDownloaded) {
+                cv.put("manually_removed_download", 1);
+            } else {
+                cv.put("manually_removed_download", 0);
+            }
+            long effChanges = Math.max(book.getChangesCount(), localChangesCount);
+            if (effChanges > 0) {
+                cv.put("changes_count", effChanges);
+            }
+            if ("pending".equals(localStatus) && !serverIsNewerAndFurther && overrideShelfType == null) {
+                cv.put("local_status", "pending");
+                if (localShelfType != null && !localShelfType.isEmpty()) {
+                    cv.put("shelf_type", localShelfType);
+                }
+            } else if (book.getLocalStatus() != null && !book.getLocalStatus().isEmpty()) {
                 cv.put("local_status", book.getLocalStatus());
+            } else if (localStatus != null && !localStatus.isEmpty()) {
+                cv.put("local_status", localStatus);
             }
             if (book.getUpdatedAtMs() > 0) {
-                cv.put("updated_at", book.getUpdatedAtMs());
+                cv.put("updated_at", Math.max(book.getUpdatedAtMs(), localUpdatedAt));
+            } else if (localUpdatedAt > 0) {
+                cv.put("updated_at", localUpdatedAt);
             } else if (effectiveTimestamp > 0) {
                 cv.put("updated_at", effectiveTimestamp);
             }
-            if (book.getAddedAtMs() > 0) {
-                cv.put("added_at", book.getAddedAtMs());
+            long effAddedAt = book.getAddedAtMs() > 0 ? book.getAddedAtMs() : localAddedAt;
+            if (effAddedAt > 0) {
+                cv.put("added_at", effAddedAt);
             }
 
             db.insertWithOnConflict("books", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
@@ -1544,6 +1585,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             cv.put("shelf_type", "to_read");
             db.update("books", cv, "uuid = ?", new String[]{uuid});
             db.delete("progress", "book_uuid = ?", new String[]{uuid});
+            db.delete("books_progress", "book_uuid = ?", new String[]{uuid});
+            db.delete("books_reading", "book_uuid = ?", new String[]{uuid});
             db.delete("sync_queue", "book_uuid = ?", new String[]{uuid});
             ensurePendingShelfMovesTable(db);
             db.delete("pending_shelf_moves", "uuid = ?", new String[]{uuid});
@@ -1569,6 +1612,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             db.delete("books", "uuid = ?", new String[]{uuid});
             db.delete("chapters", "book_uuid = ?", new String[]{uuid});
             db.delete("progress", "book_uuid = ?", new String[]{uuid});
+            db.delete("books_progress", "book_uuid = ?", new String[]{uuid});
+            db.delete("books_reading", "book_uuid = ?", new String[]{uuid});
             db.delete("bookmarks", "book_uuid = ?", new String[]{uuid});
             db.delete("quotes", "book_uuid = ?", new String[]{uuid});
             db.delete("sync_queue", "book_uuid = ?", new String[]{uuid});
@@ -1827,21 +1872,29 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         int count = 0;
         try {
             if ("all".equals(shelfType)) {
-                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE uuid != 'local_only_book'", null);
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE uuid != 'local_only_book' AND shelf_type != 'removed'", null);
             } else if ("downloaded".equals(shelfType)) {
-                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE is_downloaded = 1 AND uuid != 'local_only_book'", null);
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE is_downloaded = 1 AND uuid != 'local_only_book' AND shelf_type != 'removed'", null);
             } else if ("user_books".equals(shelfType)) {
-                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE is_user_book = 1 OR shelf_type = 'user_books'", null);
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type != 'removed'", null);
             } else if ("series_count".equals(shelfType)) {
                 ensureV12Tables(db);
                 c = db.rawQuery(
                         "SELECT COUNT(DISTINCT su) FROM (" +
-                                "SELECT series_uuid AS su FROM books WHERE series_uuid IS NOT NULL AND series_uuid != '' AND uuid != 'local_only_book' " +
+                                "SELECT series_uuid AS su FROM books WHERE series_uuid IS NOT NULL AND series_uuid != '' AND uuid != 'local_only_book' AND shelf_type != 'removed' " +
                                 "UNION SELECT series_uuid AS su FROM series_cache WHERE following = 1" +
                                 ")", null);
             } else if ("followed_authors".equals(shelfType)) {
-                ensureV13Tables(db);
-                c = db.rawQuery("SELECT COUNT(*) FROM followed_authors", null);
+                if (!v13TablesEnsured) {
+                    ensureV13Tables(getWritableDatabase());
+                }
+                try {
+                    c = db.rawQuery("SELECT COUNT(*) FROM followed_authors", null);
+                } catch (Throwable missingTbl) {
+                    v13TablesEnsured = false;
+                    ensureV13Tables(getWritableDatabase());
+                    c = db.rawQuery("SELECT COUNT(*) FROM followed_authors", null);
+                }
             } else if ("to_read".equals(shelfType) || "reading".equals(shelfType) || "done".equals(shelfType)) {
                 c = db.rawQuery("SELECT COUNT(*) FROM books WHERE shelf_type = ? AND uuid != 'local_only_book'", new String[]{shelfType});
             } else {
@@ -1892,7 +1945,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             } else if ("all_done".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE shelf_type = 'done' AND uuid != 'local_only_book' " + orderClause, null);
             } else if ("downloaded".equals(shelfType)) {
-                c = db.rawQuery("SELECT * FROM books WHERE is_downloaded = 1 AND uuid != 'local_only_book' " + orderClause, null);
+                c = db.rawQuery("SELECT * FROM books WHERE is_downloaded = 1 AND uuid != 'local_only_book' AND shelf_type != 'removed' " + orderClause, null);
             } else if ("user_books".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type != 'removed' " + orderClause, null);
             } else if ("series:".equals(shelfType)) {
@@ -2114,24 +2167,29 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (sc != null) try { sc.close(); } catch (Throwable ignored) {}
         }
 
-        // Также обновляем процент, главы, полку и таймштамп в таблице books
+        // Также обновляем процент, главы и таймштамп в таблице books (не перетираем статус полок to_read/done/removed/user_books)
         ContentValues bookCv = new ContentValues();
         bookCv.put("percent", progress.getPercent());
         bookCv.put("current_chapter", progress.getChapterIndex());
         bookCv.put("current_paragraph", progress.getParagraphIndex());
-        if (progress.getTimestamp() > 0L) {
-            bookCv.put("last_read_timestamp", progress.getTimestamp());
-        } else if (!progress.isSyncedWithServer()) {
-            bookCv.put("last_read_timestamp", System.currentTimeMillis());
+        long effTs = progress.getTimestamp() > 0L
+                ? progress.getTimestamp()
+                : (!progress.isSyncedWithServer() ? System.currentTimeMillis() : 0L);
+        if (effTs > 0L) {
+            bookCv.put("last_read_timestamp", effTs);
+            bookCv.put("updated_at", effTs);
         }
         if ("user_books".equals(existingShelf)) {
             bookCv.put("is_user_book", 1);
         }
-        if (progress.getPercent() >= 99.0 && (progress.getChapterIndex() > 0 || progress.getPercent() >= 99.9)) {
-            bookCv.put("shelf_type", "done");
-            clearBookResetOverrideInternal(db, progress.getBookUuid());
-        } else {
-            bookCv.put("shelf_type", "reading");
+        if (existingShelf == null || existingShelf.isEmpty()
+                || "catalog".equals(existingShelf) || "search".equals(existingShelf)) {
+            if (progress.getPercent() >= 99.0 && (progress.getChapterIndex() > 0 || progress.getPercent() >= 99.9)) {
+                bookCv.put("shelf_type", "done");
+                clearBookResetOverrideInternal(db, progress.getBookUuid());
+            } else {
+                bookCv.put("shelf_type", "reading");
+            }
         }
         if (progress.getLibraryCardId() != null && !progress.getLibraryCardId().isEmpty()) {
             bookCv.put("card_id", progress.getLibraryCardId());
@@ -2643,7 +2701,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     private void ensureV13Tables(SQLiteDatabase db) {
-        if (db == null) return;
+        if (v13TablesEnsured || db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS books_progress (" +
                     "book_uuid TEXT PRIMARY KEY," +
@@ -2680,6 +2738,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "muted INTEGER DEFAULT 0," +
                     "updated_at INTEGER DEFAULT 0" +
                     ")");
+            v13TablesEnsured = true;
         } catch (Throwable ignored) {}
     }
 
@@ -2687,8 +2746,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (key == null || key.isEmpty()) return defaultVal;
         Cursor c = null;
         try {
+            if (!v13TablesEnsured) {
+                ensureV13Tables(getWritableDatabase());
+            }
             SQLiteDatabase db = getReadableDatabase();
-            ensureV13Tables(db);
             c = db.rawQuery("SELECT meta_value FROM sync_meta WHERE meta_key = ?", new String[]{key});
             if (c != null && c.moveToFirst()) {
                 String v = c.getString(0);
@@ -2713,19 +2774,34 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Throwable ignored) {}
     }
 
+    public synchronized void updateMaxLibraryChangesCount(long changesCount) {
+        if (changesCount <= 0L) return;
+        long currentMeta = 0L;
+        try {
+            currentMeta = Long.parseLong(getSyncMeta("rest_max_changes_count", "0"));
+        } catch (Throwable ignored) {}
+        if (changesCount > currentMeta) {
+            setSyncMeta("rest_max_changes_count", String.valueOf(changesCount));
+        }
+    }
+
     public synchronized long getMaxLibraryChangesCount() {
+        long maxMeta = 0L;
+        try {
+            maxMeta = Long.parseLong(getSyncMeta("rest_max_changes_count", "0"));
+        } catch (Throwable ignored) {}
         Cursor c = null;
         try {
             SQLiteDatabase db = getReadableDatabase();
             c = db.rawQuery("SELECT MAX(changes_count) FROM books WHERE changes_count IS NOT NULL", null);
             if (c != null && c.moveToFirst() && !c.isNull(0)) {
-                return c.getLong(0);
+                return Math.max(maxMeta, c.getLong(0));
             }
         } catch (Throwable ignored) {
         } finally {
             if (c != null) try { c.close(); } catch (Throwable ignored) {}
         }
-        return 0L;
+        return maxMeta;
     }
 
     public synchronized List<Book> getPendingBooksForPush() {
@@ -2733,7 +2809,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         Cursor c = null;
         try {
             SQLiteDatabase db = getReadableDatabase();
-            c = db.rawQuery("SELECT * FROM books WHERE local_status = 'pending' AND uuid != 'local_only_book'", null);
+            c = db.rawQuery("SELECT * FROM books WHERE local_status = 'pending' AND uuid != 'local_only_book' AND uuid NOT LIKE '__local_%' AND (is_user_book = 0 OR (card_id IS NOT NULL AND card_id != ''))", null);
             if (c != null) {
                 while (c.moveToNext()) {
                     out.add(parseBookFromCursor(c));
@@ -2764,7 +2840,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public synchronized void markBookPendingDelete(String bookUuid) {
         if (bookUuid == null || bookUuid.isEmpty()) return;
         Book existing = getBookByUuid(bookUuid);
-        if (existing == null || existing.getChangesCount() <= 0L) {
+        String cid = (existing != null) ? existing.getLibraryCardId() : null;
+        boolean hasServerCard = (existing != null) && (existing.getChangesCount() > 0L
+                || (cid != null && !cid.isEmpty() && !cid.equals(bookUuid)));
+        if (!hasServerCard) {
             hideBook(bookUuid);
             return;
         }
@@ -2837,15 +2916,22 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
             if (local == null) {
                 remoteBook.setLocalStatus("updated");
-                saveOrUpdateBookInternal(db, remoteBook, remoteBook.getShelfType());
+                saveOrUpdateBookInternal(db, remoteBook, null);
                 db.setTransactionSuccessful();
                 return;
             }
             if ("pending".equals(local.getLocalStatus())) {
-                boolean remoteFurther = remoteBook.getPercent() > local.getPercent();
+                long remoteActMs = Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp());
+                long localUpdMs = local.getUpdatedAtMs();
+                boolean notDeletedLocally = !"removed".equals(local.getShelfType());
+                boolean timestampAllows = (localUpdMs <= 0L || remoteActMs <= 0L || remoteActMs >= localUpdMs);
+                boolean remoteFurther = notDeletedLocally && timestampAllows && (remoteBook.getPercent() > local.getPercent());
                 ContentValues cv = new ContentValues();
                 if (remoteBook.getLibraryCardId() != null && !remoteBook.getLibraryCardId().isEmpty()) {
                     cv.put("card_id", remoteBook.getLibraryCardId());
+                }
+                if (remoteBook.getChangesCount() > 0 && remoteBook.getChangesCount() > local.getChangesCount()) {
+                    cv.put("changes_count", remoteBook.getChangesCount());
                 }
                 if (remoteBook.getTitle() != null && !remoteBook.getTitle().isEmpty()) cv.put("title", remoteBook.getTitle());
                 if (remoteBook.getAuthor() != null && !remoteBook.getAuthor().isEmpty()) cv.put("author", remoteBook.getAuthor());
@@ -2862,7 +2948,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     cv.put("shelf_type", remoteBook.getShelfType());
                     cv.put("percent", remoteBook.getPercent());
                     if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) cv.put("cfi", remoteBook.getCfi());
-                    cv.put("changes_count", remoteBook.getChangesCount());
                     cv.put("updated_at", Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp()));
                     cv.put("local_status", "updated");
                 }
@@ -2872,7 +2957,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             } else {
                 if (local.getChangesCount() != remoteBook.getChangesCount() || remoteBook.getChangesCount() == 0L) {
                     remoteBook.setLocalStatus("updated");
-                    saveOrUpdateBookInternal(db, remoteBook, remoteBook.getShelfType());
+                    saveOrUpdateBookInternal(db, remoteBook, null);
                 }
             }
             db.setTransactionSuccessful();
@@ -2920,6 +3005,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
             cv.put("local_status", localChangedInFlight ? "pending" : "updated");
             db.update("books", cv, "uuid = ?", new String[]{oldSnapshot.getUuid()});
+            if (!localChangedInFlight && oldSnapshot.getShelfType() != null) {
+                clearPendingShelfMoveIfMatches(oldSnapshot.getUuid(), oldSnapshot.getShelfType());
+            }
             db.setTransactionSuccessful();
         } catch (Throwable ignored) {
         } finally {
@@ -2995,8 +3083,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         List<ReadingOutboxRow> out = new ArrayList<>();
         Cursor c = null;
         try {
+            if (!v13TablesEnsured) {
+                ensureV13Tables(getWritableDatabase());
+            }
             SQLiteDatabase db = getReadableDatabase();
-            ensureV13Tables(db);
             c = db.rawQuery("SELECT id, book_uuid, document_uuid, cfi_start, cfi_end, read_at_ms, timezone_id, timespent_ms, session_id, consumption_type FROM books_reading ORDER BY id ASC LIMIT ?", new String[]{String.valueOf(Math.max(1, limit))});
             while (c != null && c.moveToNext()) {
                 ReadingOutboxRow r = new ReadingOutboxRow();
@@ -3022,8 +3112,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public synchronized int getReadingOutboxCount() {
         Cursor c = null;
         try {
+            if (!v13TablesEnsured) {
+                ensureV13Tables(getWritableDatabase());
+            }
             SQLiteDatabase db = getReadableDatabase();
-            ensureV13Tables(db);
             c = db.rawQuery("SELECT COUNT(*) FROM books_reading", null);
             if (c != null && c.moveToFirst()) return c.getInt(0);
         } catch (Throwable ignored) {
@@ -3053,8 +3145,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (bookUuid == null || bookUuid.isEmpty()) return null;
         Cursor c = null;
         try {
+            if (!v13TablesEnsured) {
+                ensureV13Tables(getWritableDatabase());
+            }
             SQLiteDatabase db = getReadableDatabase();
-            ensureV13Tables(db);
             c = db.rawQuery("SELECT book_uuid, document_uuid, cfi_start, cfi_end, progress, read_at_ms, source FROM books_progress WHERE book_uuid = ?", new String[]{bookUuid});
             if (c != null && c.moveToFirst()) {
                 BookProgressV3 bp = new BookProgressV3();
@@ -3099,13 +3193,22 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 ReadingProgress legacyP = getProgress(bookUuid);
                 if (legacyP != null) localReadAtMs = legacyP.getTimestamp();
             }
-            if (localReadAtMs > remoteReadAtMs && remoteReadAtMs > 0L) {
+            if (localReadAtMs > 0L && (remoteReadAtMs <= 0L || localReadAtMs > remoteReadAtMs)) {
+                db.setTransactionSuccessful();
+                return false;
+            }
+            long hiddenAt = getHiddenRemovedAtInternal(db, bookUuid);
+            if (hiddenAt >= 0L && (remoteReadAtMs <= 0L || remoteReadAtMs <= hiddenAt)) {
+                db.setTransactionSuccessful();
+                return false;
+            }
+            long resetOverrideTs = getBookResetOverrideTimestampInternal(db, bookUuid);
+            if (resetOverrideTs > 0L && (finished || progressRatioOrPercent >= 95.0 || remoteReadAtMs <= 0L || remoteReadAtMs <= resetOverrideTs + 60_000L)) {
                 db.setTransactionSuccessful();
                 return false;
             }
 
-            double pct = (progressRatioOrPercent >= 0.0 && progressRatioOrPercent <= 1.0)
-                    ? (progressRatioOrPercent * 100.0) : progressRatioOrPercent;
+            double pct = Math.max(0.0, Math.min(100.0, progressRatioOrPercent));
 
             ContentValues bpCv = new ContentValues();
             bpCv.put("book_uuid", bookUuid);
@@ -3126,9 +3229,16 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             internalSaveProgress(rp);
 
             if (inLibrary) {
+                Book curBook = getBookByUuid(bookUuid);
+                boolean blockShelfChange = curBook != null
+                        && ("pending".equals(curBook.getLocalStatus()) || "removed".equals(curBook.getShelfType()));
                 ContentValues bCv = new ContentValues();
-                if (finished) bCv.put("shelf_type", "done");
-                else if (pct > 0.01) bCv.put("shelf_type", "reading");
+                if (!blockShelfChange) {
+                    if (finished) bCv.put("shelf_type", "done");
+                    else if (pct > 0.01 && !"done".equals(curBook != null ? curBook.getShelfType() : null)) {
+                        bCv.put("shelf_type", "reading");
+                    }
+                }
                 if (remoteReadAtMs > 0) bCv.put("updated_at", remoteReadAtMs);
                 if (bCv.size() > 0) db.update("books", bCv, "uuid = ?", new String[]{bookUuid});
             }
@@ -3172,8 +3282,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         List<AuthorInfo> out = new ArrayList<>();
         Cursor c = null;
         try {
+            if (!v13TablesEnsured) {
+                ensureV13Tables(getWritableDatabase());
+            }
             SQLiteDatabase db = getReadableDatabase();
-            ensureV13Tables(db);
             c = db.rawQuery("SELECT uuid, name, avatar_url, works_count, roles, muted, updated_at FROM followed_authors ORDER BY name COLLATE NOCASE ASC", null);
             while (c != null && c.moveToNext()) {
                 AuthorInfo a = new AuthorInfo();
@@ -3247,7 +3359,43 @@ public class DatabaseHelper extends SQLiteOpenHelper {
      * Полная очистка пользовательских данных и внешнего бэкапа при выходе из аккаунта,
      * чтобы при повторном входе или переустановке не восстанавливался прежний аккаунт.
      */
+    private static void deleteDirQuiet(java.io.File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            java.io.File[] children = file.listFiles();
+            if (children != null) {
+                for (java.io.File ch : children) {
+                    deleteDirQuiet(ch);
+                }
+            }
+        }
+        try { file.delete(); } catch (Throwable ignored) {}
+    }
+
     public synchronized void clearUserAccountDataOnLogout(Context context) {
+        // 1. Сначала инкрементируем authEpoch и очищаем токен, чтобы фоновые потоки немедленно прекратили запись в БД
+        if (context != null) {
+            try {
+                new com.onyx.yandexbooks.core.auth.TokenStorage(context).clear();
+            } catch (Throwable ignored) {}
+            try {
+                new AppSettings(context).setSubscriptionExpiresAtMs(0L);
+            } catch (Throwable ignored) {}
+            try {
+                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(context).resetForLogout();
+            } catch (Throwable ignored) {}
+        }
+        try {
+            com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().resetForLogout();
+        } catch (Throwable ignored) {}
+        try {
+            com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().resetForLogout();
+        } catch (Throwable ignored) {}
+        try {
+            com.onyx.yandexbooks.core.sync.SyncManager.resetForLogout();
+        } catch (Throwable ignored) {}
+
+        // 2. Очищаем таблицы SQLite
         try {
             SQLiteDatabase db = getWritableDatabase();
             for (String tbl : new String[]{"books", "chapters", "progress", "books_progress", "books_reading", "sync_meta", "followed_authors", "bookmarks", "quotes", "sync_queue", "hidden_books", "book_reset_overrides", "pending_shelf_moves", "user_bookshelves", "bookshelf_items", "series_cache"}) {
@@ -3264,8 +3412,17 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
 
         if (context == null) return;
+        // 3. Удаляем закэшированные книги во внутренней памяти
         try {
-            new com.onyx.yandexbooks.core.auth.TokenStorage(context).clear();
+            java.io.File cachedBooksDir = new java.io.File(context.getFilesDir(), "cached_books");
+            if (cachedBooksDir.exists()) {
+                java.io.File[] sub = cachedBooksDir.listFiles();
+                if (sub != null) {
+                    for (java.io.File f : sub) {
+                        deleteDirQuiet(f);
+                    }
+                }
+            }
         } catch (Throwable ignored) {}
 
         try {
@@ -3535,6 +3692,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                         if (aux.exists()) aux.delete();
                     }
                     copyFileSafe(backupDb, dstDb);
+                    v13TablesEnsured = false;
                     try {
                         ensureSchemaMigration(getWritableDatabase());
                     } catch (Throwable ignored) {}

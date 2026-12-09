@@ -91,13 +91,16 @@ public class SyncOrchestrator {
                     boolean connected = isNetworkConnected(ctx);
                     if (connected && !wasConnectedBefore) {
                         DatabaseHelper db = DatabaseHelper.getInstance(ctx);
-                        boolean hasWork = !db.getPendingBooksForPush().isEmpty()
+                        boolean hasWork = pendingFull.get() || pendingFlush.get() || pendingDirty.get()
+                                || !db.getPendingBooksForPush().isEmpty()
                                 || db.getReadingOutboxCount() > 0
                                 || !db.getUnsyncedProgressList().isEmpty();
                         if (hasWork) {
                             DiagLogger.i(TAG, "Network restored with pending items -> immediate FLUSH_UPDATES");
                             mainHandler.removeCallbacks(flushDebounceRunnable);
-                            pendingFlush.set(true);
+                            if (!pendingFull.get()) {
+                                pendingFlush.set(true);
+                            }
                             scheduleWorker();
                         }
                     }
@@ -126,16 +129,24 @@ public class SyncOrchestrator {
         mainHandler.postDelayed(flushDebounceRunnable, FLUSH_DEBOUNCE_MS);
     }
 
+    public void resetForLogout() {
+        mainHandler.removeCallbacks(flushDebounceRunnable);
+        pendingFull.set(false);
+        pendingFlush.set(false);
+        pendingDirty.set(false);
+    }
+
     private void scheduleWorker() {
         if (!workerScheduled.compareAndSet(false, true)) return;
         executor.execute(new Runnable() {
             @Override
             public void run() {
+                boolean rescheduleAllowed = true;
                 try {
-                    drainPendingCycles();
+                    rescheduleAllowed = drainPendingCycles();
                 } finally {
                     workerScheduled.set(false);
-                    if (pendingFull.get() || pendingFlush.get() || pendingDirty.get()) {
+                    if (rescheduleAllowed && (pendingFull.get() || pendingFlush.get() || pendingDirty.get())) {
                         scheduleWorker();
                     }
                 }
@@ -143,18 +154,18 @@ public class SyncOrchestrator {
         });
     }
 
-    private void drainPendingCycles() {
+    private boolean drainPendingCycles() {
         while (pendingFull.get() || pendingFlush.get() || pendingDirty.get()) {
-            boolean doFull = pendingFull.getAndSet(false);
-            boolean doFlush = pendingFlush.getAndSet(false);
-            boolean doDirty = pendingDirty.getAndSet(false);
             if (!isNetworkConnected(appContext)) {
-                return;
+                return false;
             }
             TokenStorage ts = new TokenStorage(appContext);
             if (!ts.isAuthorized()) {
-                return;
+                return false;
             }
+            boolean doFull = pendingFull.getAndSet(false);
+            boolean doFlush = pendingFlush.getAndSet(false);
+            boolean doDirty = pendingDirty.getAndSet(false);
             long startEpoch = TokenStorage.getCurrentAuthEpoch();
             YandexBooksApiClient api = new YandexBooksApiClient(ts);
             DatabaseHelper db = DatabaseHelper.getInstance(appContext);
@@ -167,17 +178,18 @@ public class SyncOrchestrator {
                 if (doFull || doFlush) {
                     // 1. REST Delta Pull (sync_state -> NOOP / incremental_sync / full_sync)
                     libChanged = runRestDeltaPull(api, db);
-                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) return;
+                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) return false;
 
                     // 2. REST Push локальных pending-карточек (DELETE -> POST+422 -> PUT + 3-way merge)
                     if (runPendingCardsPush(api, db)) {
                         libChanged = true;
                     }
-                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) return;
+                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) return false;
 
                     // 3. Progress V3: PUSH строго до PULL
-                    ProgressOutboxController.getInstance().flushOutboxSync(db, api);
-                    if (api.pullContentsFromTimestampSync(db)) {
+                    boolean outboxFlushed = ProgressOutboxController.getInstance().flushOutboxSync(db, api);
+                    if (outboxFlushed && TokenStorage.getCurrentAuthEpoch() == startEpoch
+                            && api.pullContentsFromTimestampSync(db)) {
                         progChanged = true;
                     }
                 } else if (doDirty) {
@@ -189,7 +201,7 @@ public class SyncOrchestrator {
                 }
 
                 if (doFull && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
-                    syncBookshelvesAndAuthorsBlocking(api, db);
+                    syncBookshelvesAndAuthorsBlocking(api, db, startEpoch);
                 }
             } catch (Throwable t) {
                 DiagLogger.w(TAG, "Cycle error (" + mode + "): " + t.getMessage());
@@ -209,6 +221,7 @@ public class SyncOrchestrator {
                 });
             }
         }
+        return true;
     }
 
     private boolean runRestDeltaPull(YandexBooksApiClient api, DatabaseHelper db) {
@@ -250,10 +263,10 @@ public class SyncOrchestrator {
         return changed;
     }
 
-    private void syncBookshelvesAndAuthorsBlocking(final YandexBooksApiClient api, final DatabaseHelper db) {
+    private void syncBookshelvesAndAuthorsBlocking(final YandexBooksApiClient api, final DatabaseHelper db, final long startEpoch) {
         try {
             List<DatabaseHelper.AuthorInfo> authors = api.fetchFollowedAuthorsSync();
-            if (authors != null) {
+            if (authors != null && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
                 db.replaceFollowedAuthors(authors);
             }
         } catch (Throwable ignored) {}
@@ -263,7 +276,9 @@ public class SyncOrchestrator {
             api.getUserBookshelves(new YandexBooksApiClient.ApiCallback<List<YandexBooksApiClient.BookshelfInfo>>() {
                 @Override
                 public void onSuccess(List<YandexBooksApiClient.BookshelfInfo> result) {
-                    if (result != null) db.saveBookshelvesByKind("own", result);
+                    if (result != null && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
+                        db.saveBookshelvesByKind("own", result);
+                    }
                     latch.countDown();
                 }
 
@@ -275,7 +290,9 @@ public class SyncOrchestrator {
             api.getFollowedBookshelves(new YandexBooksApiClient.ApiCallback<List<YandexBooksApiClient.BookshelfInfo>>() {
                 @Override
                 public void onSuccess(List<YandexBooksApiClient.BookshelfInfo> result) {
-                    if (result != null) db.saveBookshelvesByKind("followed", result);
+                    if (result != null && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
+                        db.saveBookshelvesByKind("followed", result);
+                    }
                     latch.countDown();
                 }
 

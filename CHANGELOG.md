@@ -5,18 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v2.1.1] - 2026-12-09
-
-**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 79`):** Полировка сквозного чтения больших серий книг по сценарию «следующая книга по завершении без поиска» (автозагрузка ещё не сохранённого следующего тома, пропуск уже прочитанных томов, исправление 1-индексации GraphQL `SeriesParts` и пакетной загрузки серии).
-
-### Fixed
-- **Сквозной переход к следующему тому серии (`ReaderActivity`)**:
-  - В `openNextBookInSeries` добавлена автоматическая загрузка и подготовка EPUB через `CacheManager.ensureBookReady` (если следующий том ещё не скачан на ридер) с оверлеем прогресса и сохранением метаданных серии (`launchNextSeriesReaderActivity`).
-  - `findNextBookInSeriesFromCache` теперь пропускает уже законченные части (`done` / `>= 99.5%`) при выборе следующей книги, а `markBookCompletedAtEnd` предлагает «Читать следующую →» даже при достижении конца повторно открытого завершённого тома.
-- **Точная нумерация и загрузка больших серий (`YandexBooksApiClient`, `MainActivity`)**:
-  - В `fetchSeriesPartsGraphQlSync` исправлен 1-индекс `position` в ответах GraphQL `SeriesParts` (`pos > 0 ? pos : ...`, устранён сдвиг номеров `+1`).
-  - Кнопка пакетной загрузки в диалоге серии (`showSeriesDetailDialog`) переведена на прямой вызов `showBatchDownloadDialog(sd.parts, ...)` без зависимости от текущей вкладки и без засорения `to_read` неначатыми книгами.
-
 ## [v2.1.0] - 2026-12-09
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 78`):** Переход на официальный протокол синхронизации Яндекс Книг v6.89 (`sync_state`, `ProgressUpdated` + очередь `books_reading`, калибровка времени `ServerTimeClock`, `SavingGate` на возврате из фона), SQLite v13, полка «Ещё не читаю», «Подписки на авторов» и сортировка библиотеки.
@@ -38,7 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Исправлено удаление книги с пользовательской полки: переход с ошибочного `DELETE /api/v5/bookshelves/{uuid}/posts/{postUuid}` на `DELETE /api/v5/posts/{postUuid}`.
-- Добавлено самоисцеление `POST 422` (через `GET /books/{uuid}` -> `PUT`) и идемпотентный `DELETE 404`, а также глобальная реакция на `HTTP 401` и GraphQL `TOKEN_EXPIRED` через `AuthExpiredListener`.
+- Добавлено самоисцеление `POST 422` (через `GET /books/{uuid}` -> `PUT`) и идемпотентный `DELETE 404`, а также глобальная реакция на `HTTP 401` и GraphQL `TOKEN_EXPIRED` через `AuthExpiredListener` (без автоочистки токена/БД и с сохранением ожидающего сигнала при смене экранов).
+- **Стабилизация и устранение гонок по итогам глубокого аудита (`v2.1.0`)**:
+  - Разделены блокировки `ProgressOutboxController` (`trackingLock` и `flushLock`) — фоновый `flushOutboxSync` больше не может подвесить главный UI-поток при перелистывании; исправлены счетчик пауз, `documentUuid` (без подмены на `bookUuid`) и выставление `progress.is_synced = 1` после подтверждения батча (исключены дубли из `SyncManager`).
+  - В `DatabaseHelper` и `SyncOrchestrator`: сохранение `rest_max_changes_count` в `sync_meta` для рабочего `NOOP`, обновление `books.updated_at` при чтении, защита `manually_removed_download` и `local_status='pending'` при `CONFLICT_REPLACE`, устранение двойного `*100` и перезаписи при `readAtMs == 0` в `applyRemoteProgressV3`, сохранность офлайн-флагов оркестратора и безопасный порядок `TokenStorage.clear()` до очистки SQLite и кэша при выходе.
+  - В `YandexBooksApiClient`, `ServerTimeClock`, `HttpClientFactory`: изолированные диспетчеры для `fastClient` / `downloadClient`, использование `downloadHttpClient` в `tryDownloadSync` (защита `Auth-Token` на редиректах и снятие лимита 20 с), fallback и строгая проверка `value` в `executeProgressUpdatedBatchSync`, калибровка времени только по хостам Яндекс/Bookmate.
+  - В `ReaderActivity` и `MainActivity`: устранены конкурирующие вызовы `getAllUserBooks` / `updateBookShelfState` поверх `SyncOrchestrator`, восстановлена работа переходов `MoveToInProgress` / `ReopenFinished`, исправлена 15-минутная сверка `triggerForegroundResumeQuickSync`, подключено сохранение и проверка 28-дневного офлайн-доступа подписки и сохранение пакетно скачанных томов серий в локальную БД.
+- **Сквозной переход по большим сериям (`ReaderActivity`, `YandexBooksApiClient`, `MainActivity`)**: автозагрузка ещё не скачанного следующего тома через `CacheManager.ensureBookReady` при нажатии «Читать следующую →», пропуск уже завершённых томов, исправление 1-индексации `position` в GraphQL `SeriesParts` и прямой запуск `showBatchDownloadDialog` из окна серии.
 
 ## [v2.0.14] - 2026-12-09
 

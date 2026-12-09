@@ -248,6 +248,10 @@ public class ReaderActivity extends Activity {
     private volatile String initialBookTitle = "";
     private volatile String initialBookAuthor = "";
     private volatile String initialBookCover = "";
+    private boolean isActivityDestroyedCompat() {
+        return android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed();
+    }
+
     private final Runnable autoSaveRunnable = new Runnable() {
         @Override
         public void run() {
@@ -264,7 +268,9 @@ public class ReaderActivity extends Activity {
         @Override
         public void run() {
             try {
-                if (!isLocalOnlyBook && !isFinishing() && isNetworkAvailable() && dbHelper != null && apiClient != null) {
+                if (!isLocalOnlyBook && !isFinishing() && !isActivityDestroyedCompat()
+                        && isNetworkAvailable() && dbHelper != null && apiClient != null
+                        && !foregroundSyncExecutor.isShutdown()) {
                     foregroundSyncExecutor.execute(new Runnable() {
                         @Override
                         public void run() {
@@ -275,7 +281,7 @@ public class ReaderActivity extends Activity {
                 }
             } catch (Throwable ignored) {
             } finally {
-                if (!isFinishing()) {
+                if (!isFinishing() && !isActivityDestroyedCompat()) {
                     autoSaveHandler.postDelayed(this, 60_000L);
                 }
             }
@@ -4469,14 +4475,6 @@ public class ReaderActivity extends Activity {
 
     private void loadBookData() {
         if (bookUuid != null && !bookUuid.isEmpty()) {
-            if (!isLocalOnlyBook) {
-                Book localMeta = (dbHelper != null) ? dbHelper.getBookByUuid(bookUuid) : null;
-                String curShelf = (localMeta != null) ? localMeta.getShelfType() : null;
-                if (localMeta == null || curShelf == null || curShelf.isEmpty()
-                        || "to_read".equals(curShelf) || "catalog".equals(curShelf) || "search".equals(curShelf)) {
-                    dbHelper.updateBookShelf(bookUuid, "reading");
-                }
-            }
             loadBookFootnotesAsync();
             if (!isLocalOnlyBook) {
                 loadBookQuotesCloudSyncAsync();
@@ -4756,12 +4754,16 @@ public class ReaderActivity extends Activity {
     }
 
     private String buildOutgoingCfiForOffset(int chapterIndex, int chapterCharOffset, int parIndex, int localCharOffset) {
+        return buildOutgoingCfiForOffset(chapterIndex, chapterCharOffset, parIndex, localCharOffset, true);
+    }
+
+    private String buildOutgoingCfiForOffset(int chapterIndex, int chapterCharOffset, int parIndex, int localCharOffset, boolean allowBlockingDomParse) {
         int spineIndex = chapterIndexToSpineIndex(chapterIndex);
         Chapter curCh = (chapters != null && chapterIndex >= 0 && chapterIndex < chapters.size())
                 ? chapters.get(chapterIndex) : null;
         String opfItemId = (curCh != null && curCh.getOpfItemId() != null) ? curCh.getOpfItemId() : "";
         List<EpubParser.DomBlockStep> domBlocks = chapterDomBlocksMemoryCache.get(chapterIndex);
-        if ((domBlocks == null || domBlocks.isEmpty()) && cacheManager != null && bookUuid != null && curCh != null) {
+        if (allowBlockingDomParse && (domBlocks == null || domBlocks.isEmpty()) && cacheManager != null && bookUuid != null && curCh != null) {
             try {
                 File epubFile = cacheManager.getEpubFile(bookUuid);
                 if (epubFile != null && epubFile.exists() && epubFile.length() > 0) {
@@ -5278,7 +5280,9 @@ public class ReaderActivity extends Activity {
         boolean samePageByOffset = (targetChapter == currentChapterIndex && finalCharOff >= 0
                 && curPageStartOff >= 0 && finalCharOff >= curPageStartOff && finalCharOff <= curPageEndOff + 80);
         boolean sameCfiString = (local != null && local.getCfi() != null && !local.getCfi().isEmpty()
-                && cloudProgress.getCfi() != null && cloudProgress.getCfi().equals(local.getCfi()));
+                && cloudProgress.getCfi() != null && !cloudProgress.getCfi().isEmpty()
+                && YandexBooksApiClient.stripEpubCfiWrapper(cloudProgress.getCfi())
+                        .equals(YandexBooksApiClient.stripEpubCfiWrapper(local.getCfi())));
         boolean cloudHasNoAnchor = (cloudProgress.getCfi() == null || cloudProgress.getCfi().isEmpty()) && targetChapter < 0;
         boolean localExactSynced = (local != null && local.isSyncedWithServer()
                 && ((local.getCfi() != null && !local.getCfi().isEmpty()) || local.getPageIndex() > 0 || currentChapterIndex > 0));
@@ -6791,19 +6795,23 @@ public class ReaderActivity extends Activity {
                 String endCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart(startCfi, spineIndex, null, parIndex, pageCharOffset);
 
                 if (dbHelper != null) {
+                    Book existingAtEnd = dbHelper.getBookByUuid(bookUuid);
+                    if (existingAtEnd == null) {
+                        Book nb = new Book(bookUuid, initialBookTitle, initialBookAuthor, initialBookCover);
+                        nb.setDownloaded(true);
+                        nb.setDocumentUuid(docUuid);
+                        nb.setCfi(startCfi);
+                        nb.setPercent(100.0);
+                        dbHelper.upsertPendingBookToLibrary(nb, "done");
+                    } else {
+                        long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                        dbHelper.markBookLocalStatus(bookUuid, "done", "pending", nowCal);
+                    }
+                    lastSavedCloudSignature = bookUuid + "|" + currentChapterIndex + "|" + parIndex + "|" + currentPageIndex + "|" + startCfi + "|100.00";
+                    lastCloudPushElapsedMs = android.os.SystemClock.elapsedRealtime();
                     com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().recordReadingEvent(
                             dbHelper, bookUuid, docUuid, startCfi, endCfi, 100.0, spineIndex, parIndex, currentPageIndex);
-                    long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
-                    dbHelper.markBookLocalStatus(bookUuid, "done", "pending", nowCal);
                     com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("end_of_book");
-                }
-                if (apiClient != null) {
-                    apiClient.updateBookShelfState(bookUuid, cardId, "done", new YandexBooksApiClient.ApiCallback<Boolean>() {
-                        @Override
-                        public void onSuccess(Boolean result) {}
-                        @Override
-                        public void onError(String errorMessage) {}
-                    });
                 }
                 updateMenuControls();
                 Book nextInSeries = findNextBookInSeriesFromCache(bookUuid);
@@ -7144,12 +7152,16 @@ public class ReaderActivity extends Activity {
     }
 
     private ReadingProgress buildCurrentProgressSnapshot(double percent, long now) {
+        return buildCurrentProgressSnapshot(percent, now, true);
+    }
+
+    private ReadingProgress buildCurrentProgressSnapshot(double percent, long now, boolean allowBlockingDomParse) {
         int parIndex = calculateCurrentParagraphIndex();
         int spineIndex = chapterIndexToSpineIndex(currentChapterIndex);
         int pageStartChar = (currentPages != null && currentPageIndex >= 0 && currentPageIndex < currentPages.size())
                 ? Math.max(0, currentPages.get(currentPageIndex).startCharOffset) : 0;
         int pageCharOffset = calculateLocalOffsetInParagraph(pageStartChar);
-        String cfi = buildOutgoingCfiForOffset(currentChapterIndex, pageStartChar, parIndex, pageCharOffset);
+        String cfi = buildOutgoingCfiForOffset(currentChapterIndex, pageStartChar, parIndex, pageCharOffset, allowBlockingDomParse);
 
         ReadingProgress progress = new ReadingProgress(
                 bookUuid,
@@ -7181,12 +7193,15 @@ public class ReaderActivity extends Activity {
 
     private void saveLocalProgressOnly() {
         try {
-            if (com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().isSavingGateLocked()) {
+            com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
+                    com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
+            if (outbox.isSavingGateLocked()) {
+                outbox.markPendingSaveWhileGated();
                 return;
             }
             double percent = calculateCurrentGlobalPercent();
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
-            ReadingProgress progress = buildCurrentProgressSnapshot(percent, now);
+            ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, false);
             SyncManager.markBookSavedRecently(bookUuid);
             if (dbHelper != null) {
                 dbHelper.saveProgress(progress);
@@ -7196,7 +7211,7 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private void checkAndApplyReadingCardTransitions(double currentPercent, long calibratedNowMs) {
+    private void checkAndApplyReadingCardTransitions(double currentPercent, long calibratedNowMs, String docUuid, String cfi) {
         if (isLocalOnlyBook || dbHelper == null || bookUuid == null || bookUuid.isEmpty()) return;
         Book existing = dbHelper.getBookByUuid(bookUuid);
         long activeMs = com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().getCumulativeBookActiveMs();
@@ -7206,6 +7221,9 @@ public class ReaderActivity extends Activity {
                     && (activeMs > com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS
                     || progressDelta > com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_PROGRESS_DELTA_PCT)) {
                 Book nb = new Book(bookUuid, initialBookTitle, initialBookAuthor, initialBookCover);
+                nb.setDownloaded(true);
+                if (docUuid != null && !docUuid.isEmpty()) nb.setDocumentUuid(docUuid);
+                if (cfi != null && !cfi.isEmpty()) nb.setCfi(cfi);
                 nb.setPercent(currentPercent);
                 dbHelper.upsertPendingBookToLibrary(nb, "reading");
                 com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("auto_add_to_library");
@@ -7214,8 +7232,10 @@ public class ReaderActivity extends Activity {
         }
         String shelf = existing.getShelfType();
         if ("to_read".equals(shelf)) {
-            dbHelper.markBookLocalStatus(bookUuid, "reading", "pending", calibratedNowMs);
-            com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("move_to_in_progress");
+            if (userHasInteracted) {
+                dbHelper.markBookLocalStatus(bookUuid, "reading", "pending", calibratedNowMs);
+                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("move_to_in_progress");
+            }
         } else if ("done".equals(shelf)
                 && currentPercent < 99.5
                 && activeMs >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.REOPEN_FINISHED_THRESHOLD_MS) {
@@ -7229,11 +7249,12 @@ public class ReaderActivity extends Activity {
             com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
                     com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
             if (outbox.isSavingGateLocked()) {
+                outbox.markPendingSaveWhileGated();
                 return;
             }
             double percent = calculateCurrentGlobalPercent();
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
-            ReadingProgress progress = buildCurrentProgressSnapshot(percent, now);
+            ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, true);
 
             if (isLocalOnlyBook) {
                 if (dbHelper != null) {
@@ -7255,12 +7276,13 @@ public class ReaderActivity extends Activity {
                 String startCfi = progress.getCfi();
                 String endCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart(
                         startCfi, progress.getChapterIndex(), null, progress.getParagraphIndex(), 0);
+                checkAndApplyReadingCardTransitions(percent, now, progress.getDocumentUuid(), startCfi);
                 outbox.recordReadingEvent(
                         dbHelper, bookUuid, progress.getDocumentUuid(), startCfi, endCfi,
                         percent, progress.getChapterIndex(), progress.getParagraphIndex(), currentPageIndex);
-                checkAndApplyReadingCardTransitions(percent, now);
             } else if (dbHelper != null) {
                 SyncManager.markBookSavedRecently(bookUuid);
+                checkAndApplyReadingCardTransitions(percent, now, progress.getDocumentUuid(), progress.getCfi());
                 dbHelper.saveProgress(progress);
             }
         } catch (Throwable t) {
@@ -7305,43 +7327,77 @@ public class ReaderActivity extends Activity {
     }
 
     private void triggerForegroundResumeQuickSync() {
+        if (foregroundSyncExecutor.isShutdown()) return;
         foregroundSyncExecutor.execute(new Runnable() {
             @Override
             public void run() {
-                com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
+                final com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
                         com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
                 outbox.acquireSavingGate();
+                boolean postedToUi = false;
                 try {
                     final ReadingProgress remote = apiClient.fetchBookCurrentProgressQuickSync(bookUuid);
-                    if (remote == null || isFinishing()) return;
+                    if (remote == null || isFinishing() || isActivityDestroyedCompat()) return;
                     DatabaseHelper.BookProgressV3 localV3 = dbHelper.getBookProgressV3(bookUuid);
                     String localDoc = (localV3 != null && localV3.documentUuid != null && !localV3.documentUuid.isEmpty())
                             ? localV3.documentUuid : dbHelper.getBookDocumentUuid(bookUuid);
-                    boolean docMatches = (localDoc == null || localDoc.isEmpty()
+                    boolean docMatches = (localDoc == null || localDoc.isEmpty() || localDoc.equals(bookUuid)
                             || remote.getDocumentUuid() == null || remote.getDocumentUuid().isEmpty()
                             || localDoc.equals(remote.getDocumentUuid()));
                     if (!docMatches) return;
-                    String remoteCfi = remote.getCfi();
+                    final String remoteCfi = remote.getCfi();
                     if (remoteCfi == null || remoteCfi.trim().isEmpty()) return;
-                    String localCfi = localV3 != null ? localV3.cfiStart : "";
-                    if (remoteCfi.equals(localCfi)) return;
-                    long localTs = localV3 != null ? localV3.readAtMs : sessionOpenLocalTs;
+                    ReadingProgress preSyncProgress = dbHelper.getProgress(bookUuid);
+                    String localCfi = (preSyncProgress != null && preSyncProgress.getCfi() != null && !preSyncProgress.getCfi().isEmpty())
+                            ? preSyncProgress.getCfi() : (localV3 != null ? localV3.cfiStart : "");
+                    if (YandexBooksApiClient.stripEpubCfiWrapper(remoteCfi)
+                            .equals(YandexBooksApiClient.stripEpubCfiWrapper(localCfi))) {
+                        return;
+                    }
+                    long localTs = Math.max(
+                            localV3 != null ? localV3.readAtMs : 0L,
+                            preSyncProgress != null ? preSyncProgress.getTimestamp() : sessionOpenLocalTs);
                     if (remote.getTimestamp() >= localTs && remote.getTimestamp() > 0L) {
-                        dbHelper.applyRemoteProgressV3(
-                                bookUuid, remote.getDocumentUuid(), remoteCfi, remoteCfi,
-                                remote.getPercent(), remote.getTimestamp(), "REMOTE_GQL", true, false);
-                        autoSaveHandler.post(new Runnable() {
+                        resolveCloudCfiTargetSync(remoteCfi, remote.getChapterIndex(), remote.getParagraphIndex());
+                        postedToUi = autoSaveHandler.post(new Runnable() {
                             @Override
                             public void run() {
-                                if (!isFinishing()) {
-                                    applyCloudProgressIfNewer(remote);
+                                try {
+                                    if (!isFinishing() && !isActivityDestroyedCompat()) {
+                                        applyCloudProgressIfNewer(remote);
+                                        if (!userHasInteracted && dbHelper != null) {
+                                            dbHelper.applyRemoteProgressV3(
+                                                    bookUuid, remote.getDocumentUuid(), remoteCfi, remoteCfi,
+                                                    remote.getPercent(), remote.getTimestamp(), "REMOTE_GQL", true, false);
+                                        }
+                                    }
+                                } finally {
+                                    outbox.releaseSavingGate();
+                                    if (outbox.consumePendingSaveWhileGated()
+                                            && !isFinishing() && !isActivityDestroyedCompat()
+                                            && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
+                                        saveProgress();
+                                    }
                                 }
                             }
                         });
                     }
                 } catch (Throwable ignored) {
                 } finally {
-                    outbox.releaseSavingGate();
+                    if (!postedToUi) {
+                        outbox.releaseSavingGate();
+                        if (outbox.consumePendingSaveWhileGated()) {
+                            autoSaveHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!isFinishing() && !isActivityDestroyedCompat()
+                                            && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
+                                        saveProgress();
+                                    }
+                                }
+                            });
+                        }
+                    }
                 }
             }
         });
@@ -7351,14 +7407,17 @@ public class ReaderActivity extends Activity {
     protected void onPause() {
         super.onPause();
         lastBackgroundElapsedMs = android.os.SystemClock.elapsedRealtime();
-        com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().pauseTracking();
+        com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
+                com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
+        outbox.pauseTracking();
         autoSaveHandler.removeCallbacks(periodicOutboxFlushRunnable);
         if (cacheManager != null && bookUuid != null) {
             cacheManager.setExtrasReadyListener(bookUuid, null);
         }
         if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
-        if (userHasInteracted) {
+        if (userHasInteracted || (!isLocalOnlyBook && !isInitialLoading && !isPaginating
+                && outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
             saveProgress();
         }
     }

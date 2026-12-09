@@ -20,13 +20,16 @@ public class ServerTimeInterceptor implements Interceptor {
         long rttMs = Math.max(0L, SystemClock.elapsedRealtime() - startElapsed);
 
         try {
-            String dateHeader = response.header("Date");
-            if (dateHeader != null && !dateHeader.isEmpty()) {
-                ServerTimeClock.getInstance().updateFromHttpDate(dateHeader, rttMs);
-            }
-            String xCountry = response.header("x-country");
-            if (xCountry != null && !xCountry.trim().isEmpty()) {
-                ServerTimeClock.getInstance().setSubscriptionCountry(xCountry);
+            if (response.networkResponse() != null
+                    && com.onyx.yandexbooks.core.api.YandexBooksApiClient.isYandexOrBookmateHost(response.request().url().toString())) {
+                String dateHeader = response.header("Date");
+                if (dateHeader != null && !dateHeader.isEmpty()) {
+                    ServerTimeClock.getInstance().updateFromHttpDate(dateHeader, rttMs);
+                }
+                String xCountry = response.header("x-country");
+                if (xCountry != null && !xCountry.trim().isEmpty()) {
+                    ServerTimeClock.getInstance().setSubscriptionCountry(xCountry);
+                }
             }
         } catch (Throwable ignored) {}
 
