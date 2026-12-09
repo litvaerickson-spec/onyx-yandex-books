@@ -215,6 +215,11 @@ public class AppSettings {
     public static final int[] EPD_REFRESH_PRESETS = new int[] { 1, 3, 5, 8, 12, 20, 0 };
     public static final String KEY_BIONIC_READING = "bionic_reading_enabled";
     public static final String KEY_INCLUDE_PRERELEASES = "include_prerelease_updates";
+    public static final String KEY_LIBRARY_SORT = "library_sort";
+    public static final String LIBRARY_SORT_UPDATED_AT = "UPDATED_AT";
+    public static final String LIBRARY_SORT_ADDED_AT = "ADDED_AT";
+    public static final String KEY_SUBSCRIPTION_EXPIRES_AT_MS = "subscription_expires_at_ms";
+    public static final long OFFLINE_GRACE_PERIOD_MS = 28L * 86_400_000L;
 
     public int getFontSizeSp() { return prefs.getInt(KEY_FONT_SIZE, 18); }
     public void setFontSizeSp(int size) { prefs.edit().putInt(KEY_FONT_SIZE, size).apply(); }
@@ -371,5 +376,34 @@ public class AppSettings {
 
     public void setIncludePrereleasesEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_INCLUDE_PRERELEASES, enabled).apply();
+    }
+
+    public String getLibrarySort() {
+        String val = prefs.getString(KEY_LIBRARY_SORT, LIBRARY_SORT_UPDATED_AT);
+        return LIBRARY_SORT_ADDED_AT.equals(val) ? LIBRARY_SORT_ADDED_AT : LIBRARY_SORT_UPDATED_AT;
+    }
+
+    public void setLibrarySort(String sort) {
+        String safe = LIBRARY_SORT_ADDED_AT.equals(sort) ? LIBRARY_SORT_ADDED_AT : LIBRARY_SORT_UPDATED_AT;
+        prefs.edit().putString(KEY_LIBRARY_SORT, safe).apply();
+    }
+
+    public long getSubscriptionExpiresAtMs() {
+        return prefs.getLong(KEY_SUBSCRIPTION_EXPIRES_AT_MS, 0L);
+    }
+
+    public void setSubscriptionExpiresAtMs(long expiresAtMs) {
+        prefs.edit().putLong(KEY_SUBSCRIPTION_EXPIRES_AT_MS, Math.max(0L, expiresAtMs)).apply();
+    }
+
+    /**
+     * Проверка 28-дневного офлайн-окна подписки (эталон v6.89 OFFLINE_GRACE_PERIOD_DAYS = 28).
+     */
+    public boolean isOfflineSubscriptionGraceValid(long nowMs, boolean isOnline) {
+        long expiresAt = getSubscriptionExpiresAtMs();
+        if (expiresAt <= 0L) return true;
+        if (nowMs <= expiresAt) return true;
+        if (isOnline) return false;
+        return nowMs <= (expiresAt + OFFLINE_GRACE_PERIOD_MS);
     }
 }

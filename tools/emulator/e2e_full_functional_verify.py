@@ -832,20 +832,34 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     dismiss_notices()
     wait_for_node(text_contains="Полный Тест Функционала", timeout=12)
 
-    # 1. Official 5 tabs + «Все» filters + «Мои книги» hub + Search DPAD protection
+    # 1. Official 5 tabs + «Все» filters & sort toggle + «Мои книги» hub (10 sections) + Search DPAD protection
     tap_node(wait_for_node(res_id_contains="tab_to_read_btn", timeout=6)[1], "Tab Все")
     wait_for_node(res_id_contains="filter_toread_btn", timeout=6)
+    root_sort, sort_btn = wait_for_node(res_id_contains="btn_library_sort", timeout=6)
+    sort_txt_1 = (sort_btn.get("text") or "").strip()
+    if "Сорт:" not in sort_txt_1:
+        raise AssertionError(f"Expected 'Сорт:' label on btn_library_sort, got: {sort_txt_1}")
+    tap_node(sort_btn, "Toggle library sort ADDED_AT")
+    time.sleep(0.5)
+    root_sort2, sort_btn2 = wait_for_node(res_id_contains="btn_library_sort", timeout=6)
+    sort_txt_2 = (sort_btn2.get("text") or "").strip()
+    if sort_txt_2 == sort_txt_1:
+        raise AssertionError(f"Library sort button did not toggle label: stayed '{sort_txt_2}'")
+    tap_node(sort_btn2, "Toggle library sort back to UPDATED_AT")
+    time.sleep(0.4)
     tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Ненач.")
     wait_for_node(text_contains="Книга В Планах", timeout=8)
     tap_node(find_node(dump_ui(), res_id_contains="filter_done_btn"), "Filter Законч.")
     wait_for_node(text_contains="Книга Завершена", timeout=8)
 
     tap_node(wait_for_node(res_id_contains="tab_done_btn", timeout=6)[1], "Tab Мои книги")
+    wait_for_node(res_id_contains="my_books_btn_not_reading", timeout=6)
     wait_for_node(res_id_contains="my_books_btn_done", timeout=6)
     wait_for_node(res_id_contains="my_books_btn_series", timeout=6)
     tap_node(find_node(dump_ui(), res_id_contains="my_books_btn_done"), "Hub -> Законченные")
     wait_for_node(text_contains="Книга Завершена", timeout=8)
     tap_node(wait_for_node(res_id_contains="btn_sub_back", timeout=6)[1], "Back to Мои книги hub")
+    wait_for_node(res_id_contains="my_books_btn_followed_authors", timeout=6)
     wait_for_node(res_id_contains="my_books_btn_user_files", timeout=6)
 
     # «Мои файлы» через Меню или хаб Мои книги

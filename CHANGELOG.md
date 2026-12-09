@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.1.0] - 2026-12-09
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 78`):** Переход на официальный протокол синхронизации Яндекс Книг v6.89 (`sync_state`, `ProgressUpdated` + очередь `books_reading`, калибровка времени `ServerTimeClock`, `SavingGate` на возврате из фона), SQLite v13, полка «Ещё не читаю», «Подписки на авторов» и сортировка библиотеки.
+
+### Added
+- **Калибровка времени и таймауты (`ServerTimeClock`, `ServerTimeInterceptor`, `HttpClientFactory`)**:
+  - Автоматический расчёт сдвига системных часов ридера относительно заголовка `Date` сервера с компенсацией `RTT/2` (TTL 1 ч, сброс при устаревании > 3 дней) и форматированием ISO-8601 совместимым с Android 4.2.2+ (`API 17`, без паттерна `"XXX"`).
+  - Добавлены раздельные OkHttp-клиенты: стандартный (`20 s callTimeout`), быстрый (`3 s` для проверки прогресса при возврате из фона) и загрузочный (`120 s readTimeout` без `callTimeout`).
+- **SQLite v13 и очередь прогресса (`DatabaseHelper`, `Book`, `AppSettings`)**:
+  - Добавлены таблицы `books_progress`, `books_reading`, `sync_meta`, `followed_authors` и колонки `books` (`changes_count`, `local_status`, `updated_at`, `added_at`, `manually_removed_download`).
+  - Реализованы правила слияния карточек (серверное `removed` побеждает, 3-way merge при конкурентной смене полки во время `PUT`), сохранение `subscription_expires_at_ms` (28 дней офлайн-чтения) и сортировка `library_sort` (`UPDATED_AT` / `ADDED_AT`).
+- **GraphQL Whitelist и оркестратор (`GraphQLQueries`, `ProgressOutboxController`, `SyncOrchestrator`, `YandexBooksApp`)**:
+  - Подключены все 10 whitelisted GraphQL-операций клиента v6.89 (`ProgressUpdated`, `GetContentsFromTimestamp`, `TextBookCurrentProgress`, `UserLibraryCards`, `ProfileSubsCountAgeRestriction`, `ProfileSubscriptions`, `SubscribeOnSource`, `UnsubscribeFromSource`, `SeriesParts`, `PersonV2`), единые заголовки `Bookmate/6.89` и `Subscription-Country`.
+  - В `ProgressOutboxController` внедрены активный секундомер на `SystemClock.elapsedRealtime()`, 300-секундная ротация `sessionId`, пакетная отправка до 100 записей, экспоненциальный throttle при 5xx/GraphQL-ошибках (`60 -> 120 -> 240 -> 480 s`) и cooldown (`8 -> 4 -> 2 -> 1 s`).
+  - `SyncOrchestrator` коалесцирует запросы (`triggerFullSync`, `triggerDirtyPush`, `triggerFlushUpdates` с дебаунсом `1000 ms`) и реагирует на восстановление Wi-Fi (`CONNECTIVITY_ACTION`).
+- **Разделы «Мои книги», авторы, серии и поведение ридера (`activity_main.xml`, `MainActivity`, `ReaderActivity`)**:
+  - Добавлены кнопка сортировки `btn_library_sort`, полка **`Ещё не читаю`**, раздел **`Подписки на авторов`** с карточкой автора (`PersonV2` + `SubscribeOnSource`/`UnsubscribeFromSource`), переименование своих полок (`PUT /api/v5/bookshelves/{uuid}`) и переключение серий на GraphQL `SeriesParts`.
+  - В `ReaderActivity`: дебаунс `1000 ms`, фоновая отправка каждые `60 s`, проверка серверного прогресса за `3 s` под `SavingGate` после паузы от `15 min`, и 4 автоперехода статуса (`MoveToInProgress`, `AutoAdd`, `ReopenFinished`, `EndOfBook`).
+
+### Fixed
+- Исправлено удаление книги с пользовательской полки: переход с ошибочного `DELETE /api/v5/bookshelves/{uuid}/posts/{postUuid}` на `DELETE /api/v5/posts/{postUuid}`.
+- Добавлено самоисцеление `POST 422` (через `GET /books/{uuid}` -> `PUT`) и идемпотентный `DELETE 404`, а также глобальная реакция на `HTTP 401` и GraphQL `TOKEN_EXPIRED` через `AuthExpiredListener`.
+
 ## [v2.0.14] - 2026-12-09
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 77`):** Приведение структуры разделов к официальному приложению «Яндекс Книги», полноценная поддержка серий книг, исправление ложного `isUserBook` / скрытых книг / потери прогресса при `pending` и ускоренное двухфазное открытие EPUB с поколенческой отменой по логам `#RPT-66CD`, `#RPT-0626`, `#RPT-C864`.

@@ -44,6 +44,8 @@ public class HttpClientFactory {
 
     private static final String TAG = "HttpClientFactory";
     private static OkHttpClient sharedClient;
+    private static OkHttpClient fastClient;
+    private static OkHttpClient downloadClient;
     private static X509TrustManager sharedTrustManager;
 
     public static synchronized OkHttpClient getClient() {
@@ -53,15 +55,41 @@ public class HttpClientFactory {
         return sharedClient;
     }
 
+    public static synchronized OkHttpClient getFastClient() {
+        if (fastClient == null) {
+            fastClient = getClient().newBuilder()
+                    .connectTimeout(3, TimeUnit.SECONDS)
+                    .readTimeout(3, TimeUnit.SECONDS)
+                    .writeTimeout(3, TimeUnit.SECONDS)
+                    .callTimeout(3, TimeUnit.SECONDS)
+                    .build();
+        }
+        return fastClient;
+    }
+
+    public static synchronized OkHttpClient getDownloadClient() {
+        if (downloadClient == null) {
+            downloadClient = getClient().newBuilder()
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(120, TimeUnit.SECONDS)
+                    .writeTimeout(30, TimeUnit.SECONDS)
+                    .callTimeout(0, TimeUnit.SECONDS)
+                    .build();
+        }
+        return downloadClient;
+    }
+
     private static OkHttpClient createConfiguredClient() {
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .connectionPool(new ConnectionPool(10, 2, TimeUnit.MINUTES))
-                .retryOnConnectionFailure(true);
+                .retryOnConnectionFailure(true)
+                .addInterceptor(new ServerTimeInterceptor());
 
         try {
             ConnectionSpec modernTlsSpec = new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)

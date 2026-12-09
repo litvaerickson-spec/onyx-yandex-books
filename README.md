@@ -38,7 +38,7 @@
 * 🚀 **Скачать APK:** [**Раздел релизов на GitHub (Releases)**](https://github.com/litvaerickson-spec/onyx-yandex-books/releases) *(история изменений по каждой версии публикуется в описании релиза и в [`CHANGELOG.md`](CHANGELOG.md))*
 * 🔐 **Контрольные суммы (SHA-256):** [`CHECKSUMS.md`](CHECKSUMS.md) и [`SHA256SUMS`](SHA256SUMS)
 * 🔄 **Обновление по воздуху (OTA без провода):** на устройстве через **«Меню → Обновление ПО»** (или нажатием на строку статуса внизу экрана); для получения тестовых сборок в меню **«Внешний вид и интерфейс ПО»** предусмотрен переключатель `Получать тестовые версии (pre-release)`
-* 📖 **Подробное руководство пользователя (`v2.0.14`):** [`docs/guides/user_guide.md`](docs/guides/user_guide.md) · 📱 [**Для ридеров (`EPUB`, встроен в приложение)**](docs/guides/YandexBooksLite_UserGuide_v2.0.14.epub) · 📥 [**Для ПК и печати (`PDF`)**](docs/guides/YandexBooksLite_UserGuide_v2.0.14.pdf)
+* 📖 **Подробное руководство пользователя (`v2.1.0`):** [`docs/guides/user_guide.md`](docs/guides/user_guide.md) · 📱 [**Для ридеров (`EPUB`, встроен в приложение)**](docs/guides/YandexBooksLite_UserGuide_v2.1.0.epub) · 📥 [**Для ПК и печати (`PDF`)**](docs/guides/YandexBooksLite_UserGuide_v2.1.0.pdf)
 * 🔨 **Сборка из исходников:** [`build_apk.sh`](build_apk.sh)
 
 ---

@@ -116,6 +116,12 @@ public class Book implements Serializable {
     private int seriesTotal;
     private String authorUuids;
     private String entryType; // "book" (по умолчанию), "series", "person"
+    private long changesCount;
+    private String localStatus = "updated"; // "updated" | "pending"
+    private long updatedAtMs;
+    private long addedAtMs;
+    private boolean manuallyRemovedDownload;
+    private boolean removed;
 
     public String getSeriesUuid() { return seriesUuid; }
     public void setSeriesUuid(String seriesUuid) { this.seriesUuid = seriesUuid; }
@@ -137,6 +143,24 @@ public class Book implements Serializable {
 
     public String getEntryType() { return entryType; }
     public void setEntryType(String entryType) { this.entryType = entryType; }
+
+    public long getChangesCount() { return changesCount; }
+    public void setChangesCount(long changesCount) { this.changesCount = changesCount; }
+
+    public String getLocalStatus() { return localStatus != null ? localStatus : "updated"; }
+    public void setLocalStatus(String localStatus) { this.localStatus = (localStatus != null && !localStatus.isEmpty()) ? localStatus : "updated"; }
+
+    public long getUpdatedAtMs() { return updatedAtMs; }
+    public void setUpdatedAtMs(long updatedAtMs) { this.updatedAtMs = updatedAtMs; }
+
+    public long getAddedAtMs() { return addedAtMs; }
+    public void setAddedAtMs(long addedAtMs) { this.addedAtMs = addedAtMs; }
+
+    public boolean isManuallyRemovedDownload() { return manuallyRemovedDownload; }
+    public void setManuallyRemovedDownload(boolean manuallyRemovedDownload) { this.manuallyRemovedDownload = manuallyRemovedDownload; }
+
+    public boolean isRemoved() { return removed; }
+    public void setRemoved(boolean removed) { this.removed = removed; }
 
     public boolean isSeriesEntry() { return "series".equals(entryType); }
     public boolean isPersonEntry() { return "person".equals(entryType); }

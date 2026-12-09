@@ -39,6 +39,9 @@ public class YandexBooksApp extends Application {
         com.onyx.yandexbooks.core.ui.UiScaleHelper.init(this);
         com.onyx.yandexbooks.core.storage.AppSettings settings = new com.onyx.yandexbooks.core.storage.AppSettings(this);
         com.onyx.yandexbooks.core.ui.UiScaleHelper.applyScale(this, settings.getUiScale());
+
+        // 4. Регистрация слушателя восстановления сети для отложенной синхронизации
+        com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).registerConnectivityReceiver();
     }
 
     public static YandexBooksApp getInstance() {

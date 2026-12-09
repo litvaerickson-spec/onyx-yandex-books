@@ -1,17 +1,22 @@
 package com.onyx.yandexbooks.core.api;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.JsonReader;
 import android.util.JsonToken;
 import android.util.Log;
 
+import com.onyx.yandexbooks.YandexBooksApp;
 import com.onyx.yandexbooks.core.api.models.Book;
 import com.onyx.yandexbooks.core.api.models.Chapter;
 import com.onyx.yandexbooks.core.api.models.Quote;
 import com.onyx.yandexbooks.core.api.models.ReadingProgress;
 import com.onyx.yandexbooks.core.auth.TokenStorage;
 import com.onyx.yandexbooks.core.network.HttpClientFactory;
+import com.onyx.yandexbooks.core.network.ServerTimeClock;
+import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -99,6 +104,18 @@ public class YandexBooksApiClient {
         void onError(String errorMessage);
     }
 
+    public interface AuthExpiredListener {
+        void onAuthExpired();
+    }
+
+    private static volatile AuthExpiredListener authExpiredListener;
+    private static volatile long lastExpiredAuthEpoch = -1L;
+    private static String cachedAndroidId = null;
+
+    public static void setAuthExpiredListener(AuthExpiredListener listener) {
+        authExpiredListener = listener;
+    }
+
     private final OkHttpClient httpClient;
     private final OkHttpClient downloadHttpClient;
     private final OkHttpClient fastFallbackHttpClient;
@@ -121,20 +138,82 @@ public class YandexBooksApiClient {
                 return chain.proceed(req);
             }
         };
-        this.downloadHttpClient = this.httpClient.newBuilder()
-                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
-                .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        this.downloadHttpClient = HttpClientFactory.getDownloadClient().newBuilder()
                 .addNetworkInterceptor(externalHostAuthStripper)
                 .build();
-        this.fastFallbackHttpClient = this.httpClient.newBuilder()
-                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        this.fastFallbackHttpClient = HttpClientFactory.getFastClient().newBuilder()
                 .addNetworkInterceptor(externalHostAuthStripper)
                 .build();
         this.tokenStorage = tokenStorage;
         this.mainHandler = new Handler(Looper.getMainLooper());
+    }
+
+    private static String getDeviceAndroidId() {
+        if (cachedAndroidId != null) return cachedAndroidId;
+        String id = "";
+        try {
+            YandexBooksApp app = YandexBooksApp.getInstance();
+            if (app != null) {
+                String raw = Settings.Secure.getString(app.getContentResolver(), Settings.Secure.ANDROID_ID);
+                if (raw != null) id = raw.trim();
+            }
+        } catch (Throwable ignored) {}
+        cachedAndroidId = id;
+        return id;
+    }
+
+    private static String buildOfficialAppUserAgent() {
+        String manuf = (Build.MANUFACTURER != null && !Build.MANUFACTURER.trim().isEmpty())
+                ? Build.MANUFACTURER.trim().replace(' ', '_') : "ONYX";
+        String model = (Build.MODEL != null && !Build.MODEL.trim().isEmpty())
+                ? Build.MODEL.trim().replace(' ', '_') : "Darwin";
+        String rel = (Build.VERSION.RELEASE != null && !Build.VERSION.RELEASE.trim().isEmpty())
+                ? Build.VERSION.RELEASE.trim() : "4.4.4";
+        return manuf + "/" + model + " Android/" + rel + " Bookmate/6.89";
+    }
+
+    private void checkAuthExpired(int httpCode, String jsonBody, long requestEpoch) {
+        if (tokenStorage == null || !tokenStorage.isAuthorized()) return;
+        boolean expired = (httpCode == 401);
+        if (!expired && jsonBody != null && jsonBody.contains("TOKEN_EXPIRED")) {
+            expired = containsGraphQlTokenExpired(jsonBody);
+        }
+        if (expired && isEpochActive(requestEpoch)) {
+            synchronized (YandexBooksApiClient.class) {
+                if (lastExpiredAuthEpoch == requestEpoch) return;
+                lastExpiredAuthEpoch = requestEpoch;
+            }
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Session expired signal detected (http=" + httpCode + ")");
+            final AuthExpiredListener l = authExpiredListener;
+            if (l != null) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try { l.onAuthExpired(); } catch (Throwable ignored) {}
+                    }
+                });
+            }
+        }
+    }
+
+    public static boolean containsGraphQlTokenExpired(String jsonBody) {
+        if (jsonBody == null || jsonBody.trim().isEmpty()) return false;
+        try {
+            JSONObject obj = new JSONObject(jsonBody.trim());
+            JSONArray errs = obj.optJSONArray("errors");
+            if (errs == null) return false;
+            for (int i = 0; i < errs.length(); i++) {
+                JSONObject e = errs.optJSONObject(i);
+                if (e == null) continue;
+                String msg = e.optString("message", "");
+                if (msg.toUpperCase(Locale.US).contains("TOKEN_EXPIRED")) return true;
+                JSONObject ext = e.optJSONObject("extensions");
+                if (ext != null && ext.optString("code", "").toUpperCase(Locale.US).contains("TOKEN_EXPIRED")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     /**
@@ -208,41 +287,44 @@ public class YandexBooksApiClient {
         });
     }
 
-    private Request.Builder createAuthRequestBuilder(String url) {
-        String token = tokenStorage.getAccessToken();
-        Request.Builder builder = new Request.Builder().url(url);
+    private void applyCommonClientHeaders(Request.Builder builder) {
+        String token = tokenStorage != null ? tokenStorage.getAccessToken() : null;
         if (token != null && !token.isEmpty()) {
             builder.addHeader("Auth-Token", token);
             builder.addHeader("Authorization", "OAuth " + token);
         }
-        builder.addHeader("App-Platform", "android");
-        builder.addHeader("App-Language", "ru");
-        builder.addHeader("App-Locale", "ru");
-        builder.addHeader("Accept-Language", "ru-RU,ru");
+        String rel = (Build.VERSION.RELEASE != null && !Build.VERSION.RELEASE.trim().isEmpty())
+                ? Build.VERSION.RELEASE.trim() : "4.4.4";
+        String country = ServerTimeClock.getInstance().getSubscriptionCountry();
+        builder.addHeader("App-User-Agent", buildOfficialAppUserAgent());
         builder.addHeader("Bookmate-Version", "20200305");
+        builder.addHeader("Bookmate-Websocket-Version", "20190601");
+        builder.addHeader("App-Version", "6.89");
+        builder.addHeader("App-Platform", "android");
+        builder.addHeader("App-Name", "ru.plus.bookmate");
         builder.addHeader("Device-Os", "Android");
-        builder.addHeader("App-User-Agent", "Samsung/Galaxy_A51 Android/12 Bookmate/3.7.3");
+        builder.addHeader("Device-Os-Version", rel);
+        builder.addHeader("App-Locale", "ru");
+        builder.addHeader("App-Language", "ru");
+        builder.addHeader("Accept-Language", "ru-RU,ru");
+        builder.addHeader("Subscription-Country", (country != null && !country.isEmpty()) ? country : "RU");
+        builder.addHeader("IMEI", getDeviceAndroidId());
         builder.addHeader("Accept", "application/json");
+    }
+
+    private Request.Builder createAuthRequestBuilder(String url) {
+        Request.Builder builder = new Request.Builder().url(url);
+        applyCommonClientHeaders(builder);
         builder.addHeader("User-Agent", "okhttp/3.12.13");
         return builder;
     }
 
     private Request.Builder createGraphQLRequestBuilder(String url) {
-        String token = tokenStorage.getAccessToken();
         Request.Builder builder = new Request.Builder().url(url);
-        if (token != null && !token.isEmpty()) {
-            builder.addHeader("Auth-Token", token);
-            builder.addHeader("Authorization", "OAuth " + token);
-        }
+        applyCommonClientHeaders(builder);
         builder.addHeader("Apollo-Require-Preflight", "true");
-        builder.addHeader("Content-Type", "application/json");
-        builder.addHeader("Accept", "application/json");
-        builder.addHeader("App-Platform", "android");
-        builder.addHeader("App-Language", "ru");
+        builder.addHeader("Content-Type", "application/json; charset=utf-8");
         if (url != null && url.contains("api-gateway.bookmate.yandex.net")) {
-            builder.addHeader("X-App-Id", "ru.plus.bookmate");
-            builder.addHeader("X-App-Platform", "android");
-            builder.addHeader("X-App-Version", "6.83.0");
             builder.addHeader("User-Agent", "okhttp/3.12.13");
         } else {
             builder.addHeader("Origin", "https://books.yandex.ru");
@@ -258,6 +340,7 @@ public class YandexBooksApiClient {
      */
     private String executeGraphQLWithFallbackSync(JSONObject gqlBody) {
         if (gqlBody == null) return null;
+        long epoch = currentAuthEpoch();
         String jsonStr = gqlBody.toString();
         String[] endpoints = new String[]{PRIMARY_GRAPHQL_URL, GRAPHQL_URL};
         String fallbackBody = null;
@@ -268,11 +351,20 @@ public class YandexBooksApiClient {
                         .post(RequestBody.create(JSON_MEDIA_TYPE, jsonStr))
                         .build();
                 resp = httpClient.newCall(req).execute();
+                int code = resp.code();
+                if (code == 401) {
+                    checkAuthExpired(code, null, epoch);
+                    return null;
+                }
                 if (resp.isSuccessful() && resp.body() != null) {
                     String body = resp.body().string();
                     if (body != null) {
                         String trimmed = body.trim();
                         if (trimmed.startsWith("{")) {
+                            if (containsGraphQlTokenExpired(trimmed)) {
+                                checkAuthExpired(code, trimmed, epoch);
+                                return trimmed;
+                            }
                             JSONObject rj = new JSONObject(trimmed);
                             JSONArray errs = rj.optJSONArray("errors");
                             boolean hasErrors = (errs != null && errs.length() > 0);
@@ -1454,6 +1546,19 @@ public class YandexBooksApiClient {
         book.setCurrentParagraphIndex(pr.paragraphIndex);
         book.setShelfType(mappedShelf);
         book.setLastReadTimestamp(pr.timestamp);
+        if ("removed".equalsIgnoreCase(state) || card.optBoolean("removed", false)) {
+            book.setRemoved(true);
+            book.setShelfType("removed");
+        }
+        long changesCount = card.optLong("changes_count", bObj.optLong("changes_count", 0L));
+        if (changesCount > 0L) book.setChangesCount(changesCount);
+        long updatedMs = extractFieldTimestampMs(card, "updated_at");
+        if (updatedMs <= 0L) updatedMs = pr.timestamp;
+        book.setUpdatedAtMs(updatedMs);
+        long addedMs = extractFieldTimestampMs(card, "created_at");
+        if (addedMs <= 0L) addedMs = extractFieldTimestampMs(card, "added_at");
+        if (addedMs <= 0L) addedMs = updatedMs;
+        book.setAddedAtMs(addedMs);
         extractSeriesAndAuthorMeta(card, bObj, book);
 
         AudioMeta audioMeta = extractLinkedAudioMeta(card, bObj);
@@ -1693,31 +1798,15 @@ public class YandexBooksApiClient {
     }
 
     private static long parseIsoTimestamp(String iso) {
-        if (iso == null || iso.trim().isEmpty()) return 0L;
-        try {
-            String clean = iso.trim();
-            SimpleDateFormat sdf;
-            if (clean.contains(".")) {
-                sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            } else {
-                sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-            }
-            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date d = sdf.parse(clean);
-            return (d != null) ? d.getTime() : 0L;
-        } catch (Exception e) {
-            try {
-                String fallbackStr = iso.replace("Z", "+0000");
-                if (fallbackStr.length() > 6 && fallbackStr.charAt(fallbackStr.length() - 3) == ':') {
-                    fallbackStr = fallbackStr.substring(0, fallbackStr.length() - 3) + fallbackStr.substring(fallbackStr.length() - 2);
-                }
-                SimpleDateFormat sdf2 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US);
-                Date d = sdf2.parse(fallbackStr);
-                return (d != null) ? d.getTime() : 0L;
-            } catch (Exception ignored) {
-                return 0L;
-            }
-        }
+        return ServerTimeClock.parseIso8601ToEpochMs(iso);
+    }
+
+    private static long extractFieldTimestampMs(JSONObject obj, String key) {
+        if (obj == null || key == null || !obj.has(key) || obj.isNull(key)) return 0L;
+        long raw = obj.optLong(key, 0L);
+        if (raw == 0L) raw = ServerTimeClock.parseIso8601ToEpochMs(obj.optString(key, null));
+        if (raw > 0L && raw < 100_000_000_000L) raw *= 1000L;
+        return raw;
     }
 
     private boolean isValidAuthor(String text) {
@@ -5546,8 +5635,13 @@ public class YandexBooksApiClient {
                         if (posts == null || posts.length() == 0) break;
                         for (int i = 0; i < posts.length(); i++) {
                             JSONObject p = posts.optJSONObject(i);
-                            JSONObject res = p != null ? p.optJSONObject("resource") : null;
-                            if (res != null && bookUuid.equals(res.optString("uuid", ""))) {
+                            if (p == null) continue;
+                            JSONObject res = p.optJSONObject("resource");
+                            JSONObject bk = p.optJSONObject("book");
+                            String resUuid = p.optString("resource_uuid", "");
+                            if ((res != null && bookUuid.equals(res.optString("uuid", "")))
+                                    || (bk != null && bookUuid.equals(bk.optString("uuid", "")))
+                                    || bookUuid.equals(resUuid)) {
                                 postUuid = p.optString("uuid", "");
                                 break;
                             }
@@ -5565,7 +5659,8 @@ public class YandexBooksApiClient {
                 }
                 Response delResp = null;
                 try {
-                    Request req = createAuthRequestBuilder(BASE_URL + "/bookshelves/" + shelfUuid + "/posts/" + postUuid).delete().build();
+                    // Официальный контракт v6.89: DELETE api/v5/posts/{post_uuid}
+                    Request req = createAuthRequestBuilder(BASE_URL + "/posts/" + postUuid).delete().build();
                     delResp = httpClient.newCall(req).execute();
                     if (delResp.isSuccessful() || delResp.code() == 404) {
                         postSuccessIfEpoch(callback, true, requestEpoch);
@@ -5576,6 +5671,44 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
                     if (delResp != null) try { delResp.close(); } catch (Exception ignored) {}
+                }
+            }
+        }).start();
+    }
+
+    /**
+     * Переименование пользовательской полки (REST PUT /bookshelves/{uuid}).
+     */
+    public void renameBookshelf(final String shelfUuid, final String newTitle, final ApiCallback<Boolean> callback) {
+        final long requestEpoch = currentAuthEpoch();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Response resp = null;
+                try {
+                    String safeTitle = newTitle != null ? newTitle.trim() : "";
+                    if (shelfUuid == null || shelfUuid.trim().isEmpty() || safeTitle.isEmpty()) {
+                        postErrorIfEpoch(callback, "Некорректное название полки", requestEpoch);
+                        return;
+                    }
+                    JSONObject inner = new JSONObject();
+                    inner.put("title", safeTitle);
+                    JSONObject bodyObj = new JSONObject();
+                    bodyObj.put("bookshelf", inner);
+                    Request req = createAuthRequestBuilder(BASE_URL + "/bookshelves/" + shelfUuid.trim() + "?complete_topics=true")
+                            .put(RequestBody.create(JSON_MEDIA_TYPE, bodyObj.toString()))
+                            .build();
+                    resp = httpClient.newCall(req).execute();
+                    if (resp.isSuccessful()) {
+                        postSuccessIfEpoch(callback, true, requestEpoch);
+                    } else {
+                        checkAuthExpired(resp.code(), null, requestEpoch);
+                        postErrorIfEpoch(callback, "HTTP " + resp.code(), requestEpoch);
+                    }
+                } catch (Exception e) {
+                    postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
+                } finally {
+                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
                 }
             }
         }).start();
@@ -5682,61 +5815,63 @@ public class YandexBooksApiClient {
                 }
 
                 java.util.Set<String> seenBookUuids = new java.util.HashSet<>();
-                boolean partsWorked = false;
-                for (int page = 1; page <= 20; page++) {
-                    if (!isEpochActive(requestEpoch)) return;
-                    Response partsResp = null;
-                    try {
-                        String url = BASE_URL + "/series/" + seriesUuid + "/parts?per_page=50&page=" + page;
-                        Request req = createAuthRequestBuilder(url).get().build();
-                        partsResp = httpClient.newCall(req).execute();
-                        if (!partsResp.isSuccessful()) break;
-                        partsWorked = true;
-                        String body = partsResp.body() != null ? partsResp.body().string() : "";
-                        JSONArray partsArr = new JSONObject(body).optJSONArray("parts");
-                        if (partsArr == null || partsArr.length() == 0) break;
-                        int addedOnPage = 0;
-                        for (int i = 0; i < partsArr.length(); i++) {
-                            JSONObject partObj = partsArr.optJSONObject(i);
-                            if (partObj == null) continue;
-                            String resType = partObj.optString("resource_type", "").toLowerCase(Locale.US);
-                            if ("audiobook".equals(resType) || "podcast".equals(resType) || "comicbook".equals(resType)) {
-                                continue;
+                boolean partsWorked = fetchSeriesPartsGraphQlSync(seriesUuid, details, seenBookUuids);
+                if (!partsWorked) {
+                    for (int page = 1; page <= 20; page++) {
+                        if (!isEpochActive(requestEpoch)) return;
+                        Response partsResp = null;
+                        try {
+                            String url = BASE_URL + "/series/" + seriesUuid + "/parts?per_page=50&page=" + page;
+                            Request req = createAuthRequestBuilder(url).get().build();
+                            partsResp = httpClient.newCall(req).execute();
+                            if (!partsResp.isSuccessful()) break;
+                            partsWorked = true;
+                            String body = partsResp.body() != null ? partsResp.body().string() : "";
+                            JSONArray partsArr = new JSONObject(body).optJSONArray("parts");
+                            if (partsArr == null || partsArr.length() == 0) break;
+                            int addedOnPage = 0;
+                            for (int i = 0; i < partsArr.length(); i++) {
+                                JSONObject partObj = partsArr.optJSONObject(i);
+                                if (partObj == null) continue;
+                                String resType = partObj.optString("resource_type", "").toLowerCase(Locale.US);
+                                if ("audiobook".equals(resType) || "podcast".equals(resType) || "comicbook".equals(resType)) {
+                                    continue;
+                                }
+                                JSONObject res = partObj.optJSONObject("resource");
+                                if (res == null) continue;
+                                if (isNonTextOrAudioBookCard(partObj, res, false)) continue;
+                                Book parsed = parseBookFromCard(res);
+                                if (parsed == null) {
+                                    JSONObject wrapper = new JSONObject();
+                                    wrapper.put("book", res);
+                                    parsed = parseBookFromCard(wrapper);
+                                }
+                                if (parsed == null || parsed.getUuid() == null || !seenBookUuids.add(parsed.getUuid())) {
+                                    continue;
+                                }
+                                int pos = partObj.optInt("position", details.parts.size());
+                                String posLabel = partObj.optString("position_label", "").trim();
+                                int order = pos >= 0 ? (pos + 1) : (details.parts.size() + 1);
+                                parsed.setSeriesUuid(seriesUuid);
+                                parsed.setSeriesTitle(details.title);
+                                parsed.setSeriesOrder(order);
+                                parsed.setSeriesOrderLabel(!posLabel.isEmpty() ? posLabel : String.valueOf(order));
+                                if (details.partsCount > 0) {
+                                    parsed.setSeriesTotal(details.partsCount);
+                                }
+                                details.parts.add(parsed);
+                                addedOnPage++;
                             }
-                            JSONObject res = partObj.optJSONObject("resource");
-                            if (res == null) continue;
-                            if (isNonTextOrAudioBookCard(partObj, res, false)) continue;
-                            Book parsed = parseBookFromCard(res);
-                            if (parsed == null) {
-                                JSONObject wrapper = new JSONObject();
-                                wrapper.put("book", res);
-                                parsed = parseBookFromCard(wrapper);
+                            if (partsArr.length() < 50 || addedOnPage == 0) break;
+                        } catch (Exception e) {
+                            if (!partsWorked) {
+                                postErrorIfEpoch(callback, "Ошибка загрузки томов серии: " + e.getMessage(), requestEpoch);
+                                return;
                             }
-                            if (parsed == null || parsed.getUuid() == null || !seenBookUuids.add(parsed.getUuid())) {
-                                continue;
-                            }
-                            int pos = partObj.optInt("position", details.parts.size());
-                            String posLabel = partObj.optString("position_label", "").trim();
-                            int order = pos >= 0 ? (pos + 1) : (details.parts.size() + 1);
-                            parsed.setSeriesUuid(seriesUuid);
-                            parsed.setSeriesTitle(details.title);
-                            parsed.setSeriesOrder(order);
-                            parsed.setSeriesOrderLabel(!posLabel.isEmpty() ? posLabel : String.valueOf(order));
-                            if (details.partsCount > 0) {
-                                parsed.setSeriesTotal(details.partsCount);
-                            }
-                            details.parts.add(parsed);
-                            addedOnPage++;
+                            break;
+                        } finally {
+                            if (partsResp != null) try { partsResp.close(); } catch (Exception ignored) {}
                         }
-                        if (partsArr.length() < 50 || addedOnPage == 0) break;
-                    } catch (Exception e) {
-                        if (!partsWorked) {
-                            postErrorIfEpoch(callback, "Ошибка загрузки томов серии: " + e.getMessage(), requestEpoch);
-                            return;
-                        }
-                        break;
-                    } finally {
-                        if (partsResp != null) try { partsResp.close(); } catch (Exception ignored) {}
                     }
                 }
                 if (details.parts.isEmpty() && !partsWorked) {
@@ -5889,6 +6024,792 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, "Книги автора недоступны", requestEpoch);
                 } else {
                     postSuccessIfEpoch(callback, out, requestEpoch);
+                }
+            }
+        }).start();
+    }
+
+    // =========================================================================
+    // V2.1.0: REST Delta-Sync, GraphQL V3 Progress, SeriesParts, Authors
+    // =========================================================================
+
+    public static class SyncStateResult {
+        public boolean success;
+        public long changesCount;
+        public long fullSyncBefore;
+        public long currentTime;
+    }
+
+    public static class GqlBatchResult {
+        public int httpCode;
+        public boolean confirmed;
+        public boolean isNetworkError;
+        public boolean isServerOrGqlError;
+        public boolean tokenExpired;
+    }
+
+    public static class AuthorDetails {
+        public String uuid;
+        public String name;
+        public String about;
+        public String avatarUrl;
+        public int worksCount;
+        public boolean subscribed;
+        public List<SeriesDetails> seriesList = new ArrayList<>();
+        public List<Book> books = new ArrayList<>();
+    }
+
+    public SyncStateResult fetchSyncStateSync() {
+        SyncStateResult res = new SyncStateResult();
+        long epoch = currentAuthEpoch();
+        Response resp = null;
+        try {
+            Request req = createAuthRequestBuilder(BASE_URL + "/profile/sync_state").get().build();
+            resp = httpClient.newCall(req).execute();
+            int code = resp.code();
+            if (code == 401) {
+                checkAuthExpired(code, null, epoch);
+                return res;
+            }
+            if (resp.isSuccessful() && resp.body() != null) {
+                JSONObject root = new JSONObject(resp.body().string());
+                JSONObject st = root.optJSONObject("sync_state");
+                if (st == null) st = root;
+                res.changesCount = st.optLong("changes_count", 0L);
+                res.fullSyncBefore = st.optLong("full_sync_before", 0L);
+                res.currentTime = st.optLong("current_time", 0L);
+                res.success = true;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+        }
+        return res;
+    }
+
+    /**
+     * Дельта-синхронизация library_cards (full_sync или incremental_sync) с потоковым JsonReader и применением конфликтов.
+     */
+    public boolean fetchLibraryCardsDeltaSync(boolean fullSync, long startChangesCount, DatabaseHelper db) {
+        if (db == null) return false;
+        long epoch = currentAuthEpoch();
+        long cursor = Math.max(0L, startChangesCount);
+        String opPath = fullSync ? "/library_cards/full_sync" : "/library_cards/incremental_sync";
+        for (int iter = 0; iter < LIBRARY_MAX_PAGES; iter++) {
+            if (!isEpochActive(epoch)) return false;
+            Response resp = null;
+            try {
+                String url = BASE_URL + opPath + "?changes_count=" + cursor;
+                Request req = createAuthRequestBuilder(url).get().build();
+                resp = httpClient.newCall(req).execute();
+                int code = resp.code();
+                if (code == 401) {
+                    checkAuthExpired(code, null, epoch);
+                    return false;
+                }
+                if (!resp.isSuccessful() || resp.body() == null) {
+                    return false;
+                }
+                Reader bodyReader = new BufferedReader(new InputStreamReader(resp.body().byteStream(), "UTF-8"), 8192);
+                JsonReader jr = new JsonReader(bodyReader);
+                long maxPageChanges = cursor;
+                int rawItems = 0;
+                try {
+                    jr.setLenient(true);
+                    if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                        jr.beginObject();
+                        while (jr.hasNext()) {
+                            String topKey = jr.nextName();
+                            if (("library_cards".equals(topKey) || "items".equals(topKey)) && jr.peek() == JsonToken.BEGIN_ARRAY) {
+                                jr.beginArray();
+                                while (jr.hasNext()) {
+                                    if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                                        rawItems++;
+                                        JSONObject card = readPrunedJsonObject(jr, 1);
+                                        long cc = card.optLong("changes_count", 0L);
+                                        if (cc > maxPageChanges) maxPageChanges = cc;
+                                        boolean removed = "removed".equalsIgnoreCase(card.optString("state", ""))
+                                                || card.optBoolean("removed", false);
+                                        if (removed) {
+                                            String bu = card.optString("book_uuid", "");
+                                            if (bu.isEmpty() && card.optJSONObject("book") != null) {
+                                                bu = card.optJSONObject("book").optString("uuid", "");
+                                            }
+                                            if (!bu.isEmpty()) {
+                                                Book rem = new Book();
+                                                rem.setUuid(bu);
+                                                rem.setRemoved(true);
+                                                rem.setShelfType("removed");
+                                                rem.setChangesCount(cc);
+                                                db.applyRemoteLibraryCardWithConflictRules(rem, true);
+                                            }
+                                        } else {
+                                            Book parsed = parseBookFromCard(card);
+                                            if (parsed != null && parsed.getUuid() != null) {
+                                                if (cc > 0L) parsed.setChangesCount(cc);
+                                                db.applyRemoteLibraryCardWithConflictRules(parsed, false);
+                                            }
+                                        }
+                                    } else {
+                                        jr.skipValue();
+                                    }
+                                }
+                                jr.endArray();
+                            } else {
+                                jr.skipValue();
+                            }
+                        }
+                        jr.endObject();
+                    }
+                } finally {
+                    try { jr.close(); } catch (Throwable ignored) {}
+                }
+                if (rawItems == 0 || maxPageChanges <= cursor) {
+                    return true;
+                }
+                cursor = maxPageChanges;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Отправка одной локальной pending-карточки по правилам v6.89:
+     * DELETE (+404=успех) -> POST (+422 самолечение через GET /books/{uuid}) -> PUT + 3-way merge.
+     */
+    public boolean pushLibraryCardMutationSync(Book oldLocal, DatabaseHelper db) {
+        if (oldLocal == null || oldLocal.getUuid() == null || db == null) return false;
+        long epoch = currentAuthEpoch();
+        String bookUuid = oldLocal.getUuid();
+        if ("removed".equals(oldLocal.getShelfType())) {
+            if (oldLocal.getChangesCount() <= 0L || oldLocal.getLibraryCardId() == null || oldLocal.getLibraryCardId().isEmpty()) {
+                db.deleteBookSafely(bookUuid);
+                return true;
+            }
+            Response delResp = null;
+            try {
+                Request delReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + oldLocal.getLibraryCardId())
+                        .delete().build();
+                delResp = httpClient.newCall(delReq).execute();
+                int code = delResp.code();
+                if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
+                if (delResp.isSuccessful() || code == 404) {
+                    db.deleteBookSafely(bookUuid);
+                    return true;
+                }
+                return false;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                if (delResp != null) try { delResp.close(); } catch (Exception ignored) {}
+            }
+        }
+
+        String apiState = "reading";
+        if ("done".equals(oldLocal.getShelfType())) apiState = "finished";
+        else if ("to_read".equals(oldLocal.getShelfType())) apiState = "pending";
+
+        String cardId = oldLocal.getLibraryCardId();
+        boolean isCreate = (oldLocal.getChangesCount() <= 0L || cardId == null || cardId.isEmpty() || cardId.equals(bookUuid));
+        if (isCreate) {
+            Response postResp = null;
+            try {
+                JSONObject postBody = new JSONObject();
+                postBody.put("book_uuid", bookUuid);
+                postBody.put("state", apiState);
+                Request req = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
+                        .post(RequestBody.create(JSON_MEDIA_TYPE, postBody.toString())).build();
+                postResp = httpClient.newCall(req).execute();
+                int code = postResp.code();
+                if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
+                String body = postResp.body() != null ? postResp.body().string() : "";
+                if (postResp.isSuccessful()) {
+                    Book remoteCard = parseServerCardResponse(body, bookUuid);
+                    db.applyPushResponseWith3WayMerge(oldLocal, remoteCard);
+                    return true;
+                }
+                if (code == 422) {
+                    Book serverBook = getBookSeriesInfoSync(bookUuid);
+                    if (serverBook == null) {
+                        return false;
+                    }
+                    if (serverBook.getLibraryCardId() != null && !serverBook.getLibraryCardId().isEmpty()) {
+                        oldLocal.setLibraryCardId(serverBook.getLibraryCardId());
+                        cardId = serverBook.getLibraryCardId();
+                        isCreate = false;
+                    } else {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            } catch (Exception e) {
+                return false;
+            } finally {
+                if (postResp != null) try { postResp.close(); } catch (Exception ignored) {}
+            }
+        }
+
+        if (!isCreate && cardId != null && !cardId.isEmpty()) {
+            Response putResp = null;
+            try {
+                double pctParam = "finished".equals(apiState) ? 100.0 : ("pending".equals(apiState) ? 0.0 : oldLocal.getPercent());
+                JSONObject putBody = buildLcPutPayload(apiState, pctParam, oldLocal.getCfi(), ServerTimeClock.getInstance().calibratedNowMs());
+                Request req = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + cardId)
+                        .put(RequestBody.create(JSON_MEDIA_TYPE, putBody.toString())).build();
+                putResp = httpClient.newCall(req).execute();
+                int code = putResp.code();
+                if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
+                if (code == 404) {
+                    db.deleteBookSafely(bookUuid);
+                    return true;
+                }
+                String body = putResp.body() != null ? putResp.body().string() : "";
+                if (putResp.isSuccessful()) {
+                    Book remoteCard = parseServerCardResponse(body, bookUuid);
+                    db.applyPushResponseWith3WayMerge(oldLocal, remoteCard);
+                    return true;
+                }
+                return false;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                if (putResp != null) try { putResp.close(); } catch (Exception ignored) {}
+            }
+        }
+        return false;
+    }
+
+    private Book parseServerCardResponse(String body, String fallbackBookUuid) {
+        try {
+            if (body == null || body.trim().isEmpty()) return null;
+            JSONObject json = new JSONObject(body.trim());
+            JSONObject lc = json.optJSONObject("library_card");
+            if (lc == null) lc = json;
+            Book parsed = parseBookFromCard(lc);
+            if (parsed == null) {
+                parsed = new Book();
+                parsed.setUuid(fallbackBookUuid);
+                String cid = extractLibraryCardId(lc, lc.optJSONObject("book"), fallbackBookUuid);
+                if (!cid.isEmpty()) parsed.setLibraryCardId(cid);
+                long cc = lc.optLong("changes_count", 0L);
+                if (cc > 0L) parsed.setChangesCount(cc);
+                long upd = extractFieldTimestampMs(lc, "updated_at");
+                if (upd > 0L) parsed.setUpdatedAtMs(upd);
+            }
+            return parsed;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Отправка пачки записей из books_reading (до 100 шт.) через whitelisted GraphQL ProgressUpdated.
+     */
+    public GqlBatchResult executeProgressUpdatedBatchSync(List<DatabaseHelper.ReadingOutboxRow> batch) {
+        GqlBatchResult res = new GqlBatchResult();
+        if (batch == null || batch.isEmpty()) {
+            res.confirmed = true;
+            return res;
+        }
+        long epoch = currentAuthEpoch();
+        Response resp = null;
+        try {
+            JSONArray progArr = new JSONArray();
+            for (int i = 0; i < batch.size(); i++) {
+                DatabaseHelper.ReadingOutboxRow row = batch.get(i);
+                if (row == null || row.bookUuid == null || row.bookUuid.isEmpty()) continue;
+                JSONObject item = new JSONObject();
+                item.put("uuid", row.bookUuid);
+                item.put("documentUuid", (row.documentUuid != null && !row.documentUuid.isEmpty()) ? row.documentUuid : row.bookUuid);
+                JSONObject cfiObj = new JSONObject();
+                String cleanStart = stripEpubCfiWrapper(row.cfiStart);
+                String cleanEnd = stripEpubCfiWrapper(row.cfiEnd);
+                if (cleanEnd == null || cleanEnd.isEmpty()) cleanEnd = cleanStart;
+                cfiObj.put("start", cleanStart);
+                cfiObj.put("end", cleanEnd);
+                item.put("cfi", cfiObj);
+                item.put("consumptionType", (row.consumptionType != null && !row.consumptionType.isEmpty()) ? row.consumptionType : "CONSUMPTION");
+                String tzId = (row.timezoneId != null && !row.timezoneId.isEmpty()) ? row.timezoneId : TimeZone.getDefault().getID();
+                item.put("readAt", ServerTimeClock.formatIso8601WithOffset(row.readAtMs, TimeZone.getTimeZone(tzId)));
+                item.put("timezoneId", tzId);
+                item.put("timespent", Math.max(0L, Math.min(row.timespentMs, 3_600_000L)));
+                if (row.sessionId != null && !row.sessionId.isEmpty()) {
+                    item.put("sessionId", row.sessionId);
+                }
+                progArr.put(item);
+            }
+            JSONObject gqlBody = GraphQLQueries.buildProgressUpdatedBody(progArr);
+            Request req = createGraphQLRequestBuilder(PRIMARY_GRAPHQL_URL)
+                    .post(RequestBody.create(JSON_MEDIA_TYPE, gqlBody.toString())).build();
+            resp = httpClient.newCall(req).execute();
+            res.httpCode = resp.code();
+            if (res.httpCode == 401) {
+                res.tokenExpired = true;
+                checkAuthExpired(res.httpCode, null, epoch);
+                return res;
+            }
+            if (res.httpCode >= 500 && res.httpCode < 600) {
+                res.isServerOrGqlError = true;
+                return res;
+            }
+            String bodyStr = resp.body() != null ? resp.body().string() : "";
+            if (containsGraphQlTokenExpired(bodyStr)) {
+                res.tokenExpired = true;
+                checkAuthExpired(res.httpCode, bodyStr, epoch);
+                return res;
+            }
+            if (resp.isSuccessful() && bodyStr.trim().startsWith("{")) {
+                JSONObject rj = new JSONObject(bodyStr.trim());
+                JSONArray errs = rj.optJSONArray("errors");
+                if (errs != null && errs.length() > 0) {
+                    res.isServerOrGqlError = true;
+                    return res;
+                }
+                JSONObject data = rj.optJSONObject("data");
+                if (data != null && data.has("progressUpdated")) {
+                    if (data.isNull("progressUpdated")) {
+                        res.confirmed = true;
+                        return res;
+                    }
+                    JSONObject pu = data.optJSONObject("progressUpdated");
+                    if (pu == null || !pu.has("value") || pu.isNull("value") || pu.optBoolean("value", true)) {
+                        res.confirmed = true;
+                        return res;
+                    }
+                }
+                res.isServerOrGqlError = true;
+                return res;
+            }
+            res.isServerOrGqlError = true;
+            return res;
+        } catch (IOException ioe) {
+            res.isNetworkError = true;
+            return res;
+        } catch (Exception e) {
+            res.isServerOrGqlError = true;
+            return res;
+        } finally {
+            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * Загрузка всех обновлённых позиций чтения с сервера через GetContentsFromTimestamp (курсор Start -> End).
+     */
+    public boolean pullContentsFromTimestampSync(DatabaseHelper db) {
+        if (db == null) return false;
+        long epoch = currentAuthEpoch();
+        String fromTs = db.getSyncMeta("gql_last_v3_progress_ts", "1970-01-01T00:00:00.000Z");
+        String cursor = "";
+        String lastServerTs = null;
+        for (int pageIdx = 0; pageIdx < 100; pageIdx++) {
+            if (!isEpochActive(epoch)) return false;
+            try {
+                JSONObject body = GraphQLQueries.buildGetContentsFromTimestampBody(cursor, fromTs);
+                String respStr = executeGraphQLWithFallbackSync(body);
+                if (respStr == null || respStr.trim().isEmpty()) return false;
+                JSONObject root = new JSONObject(respStr.trim());
+                if (containsGraphQlTokenExpired(respStr)) return false;
+                JSONArray errs = root.optJSONArray("errors");
+                if (errs != null && errs.length() > 0) return false;
+                JSONObject data = root.optJSONObject("data");
+                JSONObject cft = data != null ? data.optJSONObject("contentsFromTimestamp") : null;
+                if (cft == null) return false;
+                String serverTs = cft.optString("lastSyncServerTimestamp", "");
+                if (!serverTs.isEmpty() && !"null".equalsIgnoreCase(serverTs)) {
+                    lastServerTs = serverTs;
+                }
+                JSONArray pageArr = cft.optJSONArray("page");
+                if (pageArr != null) {
+                    for (int i = 0; i < pageArr.length(); i++) {
+                        JSONObject item = pageArr.optJSONObject(i);
+                        if (item == null) continue;
+                        if (!"TextBook".equals(item.optString("__typename", ""))) continue;
+                        JSONObject bk = item.optJSONObject("book");
+                        if (bk == null) continue;
+                        String bu = bk.optString("uuid", "").trim();
+                        if (bu.isEmpty()) continue;
+                        JSONObject doc = item.optJSONObject("document");
+                        String docUuid = doc != null ? doc.optString("uuid", "") : "";
+                        JSONObject curPos = doc != null ? doc.optJSONObject("currentPosition") : null;
+                        JSONObject cfiObj = curPos != null ? curPos.optJSONObject("cfi") : null;
+                        String cfiStart = cfiObj != null ? cfiObj.optString("start", "") : "";
+                        String cfiEnd = cfiObj != null ? cfiObj.optString("end", "") : "";
+                        long readAtMs = curPos != null ? ServerTimeClock.parseIso8601ToEpochMs(curPos.optString("readAt", "")) : 0L;
+                        JSONObject prog = item.optJSONObject("progress");
+                        double pVal = prog != null ? prog.optDouble("progress", 0.0) : 0.0;
+                        boolean inLib = prog != null && prog.optBoolean("inLibrary", false);
+                        boolean finished = prog != null && prog.optBoolean("finished", false);
+                        if (!cfiStart.isEmpty() || pVal > 0.0) {
+                            db.applyRemoteProgressV3(bu, docUuid, cfiStart, cfiEnd, pVal, readAtMs, "REMOTE_GQL", inLib, finished);
+                        }
+                    }
+                }
+                String nextCursor = cft.optString("cursor", "");
+                if (nextCursor == null || nextCursor.isEmpty() || "null".equalsIgnoreCase(nextCursor) || nextCursor.equals(cursor)) {
+                    break;
+                }
+                cursor = nextCursor;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        if (lastServerTs != null && !lastServerTs.isEmpty()) {
+            db.setSyncMeta("gql_last_v3_progress_ts", lastServerTs);
+        }
+        return true;
+    }
+
+    /**
+     * Точечная сверка текущей позиции одной книги с жёстким таймаутом 3 секунды (TextBookCurrentProgress).
+     */
+    public ReadingProgress fetchBookCurrentProgressQuickSync(String bookUuid) {
+        if (bookUuid == null || bookUuid.isEmpty()) return null;
+        long epoch = currentAuthEpoch();
+        Response resp = null;
+        try {
+            JSONObject body = GraphQLQueries.buildTextBookCurrentProgressBody(bookUuid);
+            Request req = createGraphQLRequestBuilder(PRIMARY_GRAPHQL_URL)
+                    .post(RequestBody.create(JSON_MEDIA_TYPE, body.toString())).build();
+            resp = fastFallbackHttpClient.newCall(req).execute();
+            int code = resp.code();
+            if (code == 401) { checkAuthExpired(code, null, epoch); return null; }
+            if (!resp.isSuccessful() || resp.body() == null) return null;
+            String respStr = resp.body().string();
+            if (containsGraphQlTokenExpired(respStr)) { checkAuthExpired(code, respStr, epoch); return null; }
+            JSONObject root = new JSONObject(respStr.trim());
+            JSONObject data = root.optJSONObject("data");
+            JSONObject tb = data != null ? data.optJSONObject("textBook") : null;
+            if (tb == null) return null;
+            JSONObject doc = tb.optJSONObject("document");
+            String docUuid = doc != null ? doc.optString("uuid", "") : "";
+            JSONObject curPos = doc != null ? doc.optJSONObject("currentPosition") : null;
+            JSONObject cfiObj = curPos != null ? curPos.optJSONObject("cfi") : null;
+            String cfiStart = cfiObj != null ? cfiObj.optString("start", "") : "";
+            long readAtMs = curPos != null ? ServerTimeClock.parseIso8601ToEpochMs(curPos.optString("readAt", "")) : 0L;
+            JSONObject prog = tb.optJSONObject("progress");
+            double pVal = prog != null ? prog.optDouble("progress", 0.0) : 0.0;
+            if (pVal > 0.0 && pVal <= 1.0) pVal *= 100.0;
+            CfiPosition parsedPos = parseCfiPosition(cfiStart);
+            ReadingProgress rp = new ReadingProgress(bookUuid, pVal, parsedPos.chapterIndex, parsedPos.paragraphIndex, 0, readAtMs);
+            rp.setCfi(cfiStart);
+            rp.setDocumentUuid(docUuid);
+            rp.setSyncedWithServer(true);
+            return rp;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private boolean fetchSeriesPartsGraphQlSync(String seriesUuid, SeriesDetails details, java.util.Set<String> seenBookUuids) {
+        if (seriesUuid == null || details == null) return false;
+        String cursor = "";
+        boolean anyOk = false;
+        for (int pageIdx = 0; pageIdx < 20; pageIdx++) {
+            try {
+                JSONObject reqBody = GraphQLQueries.buildSeriesPartsBody(seriesUuid, cursor, 50);
+                String respStr = executeGraphQLWithFallbackSync(reqBody);
+                if (respStr == null || respStr.trim().isEmpty()) return anyOk;
+                JSONObject root = new JSONObject(respStr.trim());
+                JSONArray errs = root.optJSONArray("errors");
+                if (errs != null && errs.length() > 0) return anyOk;
+                JSONObject data = root.optJSONObject("data");
+                JSONObject series = data != null ? data.optJSONObject("series") : null;
+                JSONObject items = series != null ? series.optJSONObject("items") : null;
+                JSONArray pageArr = items != null ? items.optJSONArray("page") : null;
+                if (pageArr == null) return anyOk;
+                anyOk = true;
+                for (int i = 0; i < pageArr.length(); i++) {
+                    JSONObject entry = pageArr.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject item = entry.optJSONObject("item");
+                    if (item == null || !"TextBook".equals(item.optString("__typename", ""))) continue;
+                    Book parsed = parseGraphQlTextBookSnippet(item);
+                    if (parsed == null || parsed.getUuid() == null || !seenBookUuids.add(parsed.getUuid())) continue;
+                    int pos = entry.optInt("position", details.parts.size());
+                    int order = pos >= 0 ? (pos + 1) : (details.parts.size() + 1);
+                    parsed.setSeriesUuid(seriesUuid);
+                    parsed.setSeriesTitle(details.title);
+                    parsed.setSeriesOrder(order);
+                    parsed.setSeriesOrderLabel(String.valueOf(order));
+                    if (details.partsCount > 0) parsed.setSeriesTotal(details.partsCount);
+                    details.parts.add(parsed);
+                }
+                String nextCursor = items.optString("cursor", "");
+                if (nextCursor == null || nextCursor.isEmpty() || "null".equalsIgnoreCase(nextCursor) || nextCursor.equals(cursor) || pageArr.length() == 0) {
+                    break;
+                }
+                cursor = nextCursor;
+            } catch (Exception ignored) {
+                return anyOk;
+            }
+        }
+        return anyOk && !details.parts.isEmpty();
+    }
+
+    private Book parseGraphQlTextBookSnippet(JSONObject item) {
+        if (item == null) return null;
+        JSONObject bk = item.optJSONObject("book");
+        if (bk == null) return null;
+        String uuid = bk.optString("uuid", "").trim();
+        if (uuid.isEmpty()) return null;
+        Book b = new Book();
+        b.setUuid(uuid);
+        b.setTitle(bk.optString("name", "Без названия"));
+        JSONObject cover = bk.optJSONObject("cover");
+        if (cover != null) {
+            String cu = cover.optString("url", "");
+            if (!cu.isEmpty() && !"null".equalsIgnoreCase(cu)) b.setCoverUrl(cu);
+        }
+        JSONArray authorsArr = bk.optJSONArray("authors");
+        b.setAuthor(joinGraphqlPersonNames(authorsArr));
+        if (authorsArr != null && authorsArr.length() > 0) {
+            StringBuilder au = new StringBuilder();
+            for (int i = 0; i < authorsArr.length(); i++) {
+                JSONObject a = authorsArr.optJSONObject(i);
+                String aid = a != null ? a.optString("uuid", "").trim() : "";
+                if (!aid.isEmpty()) {
+                    if (au.length() > 0) au.append(',');
+                    au.append(aid);
+                }
+            }
+            b.setAuthorUuids(au.toString());
+        }
+        JSONObject prog = item.optJSONObject("progress");
+        if (prog != null) {
+            double pct = prog.optDouble("progress", 0.0);
+            if (pct > 0.0 && pct <= 1.0) pct *= 100.0;
+            b.setPercent(Math.max(0.0, Math.min(100.0, pct)));
+            boolean finished = prog.optBoolean("finished", false);
+            boolean inLib = prog.optBoolean("inLibrary", false);
+            if (finished) {
+                b.setShelfType("done");
+                b.setPercent(100.0);
+            } else if (pct > 0.01) {
+                b.setShelfType("reading");
+            } else if (inLib) {
+                b.setShelfType("to_read");
+            } else {
+                b.setShelfType("series");
+            }
+        } else {
+            b.setShelfType("series");
+        }
+        return b;
+    }
+
+    public List<DatabaseHelper.AuthorInfo> fetchFollowedAuthorsSync() {
+        List<DatabaseHelper.AuthorInfo> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        String cursor = "";
+        boolean anyOk = false;
+        for (int p = 0; p < 20; p++) {
+            try {
+                JSONObject body = GraphQLQueries.buildProfileSubscriptionsBody(cursor, 30);
+                String respStr = executeGraphQLWithFallbackSync(body);
+                if (respStr == null || respStr.trim().isEmpty()) break;
+                JSONObject root = new JSONObject(respStr.trim());
+                JSONArray errs = root.optJSONArray("errors");
+                if (errs != null && errs.length() > 0) break;
+                JSONObject data = root.optJSONObject("data");
+                JSONObject profile = data != null ? data.optJSONObject("profile") : null;
+                JSONObject subs = profile != null ? profile.optJSONObject("subscriptions") : null;
+                if (subs == null) break;
+                anyOk = true;
+                JSONArray page = subs.optJSONArray("page");
+                if (page != null) {
+                    for (int i = 0; i < page.length(); i++) {
+                        JSONObject person = page.optJSONObject(i);
+                        if (person == null) continue;
+                        String pu = person.optString("uuid", "").trim();
+                        if (pu.isEmpty() || !seen.add(pu)) continue;
+                        DatabaseHelper.AuthorInfo ai = new DatabaseHelper.AuthorInfo();
+                        ai.uuid = pu;
+                        ai.name = person.optString("name", "Автор").trim();
+                        ai.worksCount = person.optInt("worksCount", 0);
+                        JSONObject av = person.optJSONObject("avatar");
+                        ai.avatarUrl = av != null ? av.optString("url", "") : "";
+                        JSONArray rolesArr = person.optJSONArray("roles");
+                        if (rolesArr != null && rolesArr.length() > 0) {
+                            StringBuilder rb = new StringBuilder();
+                            for (int r = 0; r < rolesArr.length(); r++) {
+                                if (r > 0) rb.append(", ");
+                                rb.append(rolesArr.optString(r, ""));
+                            }
+                            ai.roles = rb.toString();
+                        }
+                        JSONObject subObj = person.optJSONObject("subscription");
+                        ai.muted = subObj != null && subObj.optBoolean("muted", false);
+                        ai.updatedAtMs = System.currentTimeMillis();
+                        out.add(ai);
+                    }
+                }
+                String nextCursor = subs.optString("cursor", "");
+                if (nextCursor == null || nextCursor.isEmpty() || "null".equalsIgnoreCase(nextCursor) || nextCursor.equals(cursor) || page == null || page.length() == 0) {
+                    break;
+                }
+                cursor = nextCursor;
+            } catch (Exception ignored) {
+                break;
+            }
+        }
+        return anyOk ? out : null;
+    }
+
+    public void getFollowedAuthors(final ApiCallback<List<DatabaseHelper.AuthorInfo>> callback) {
+        final long requestEpoch = currentAuthEpoch();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                List<DatabaseHelper.AuthorInfo> list = fetchFollowedAuthorsSync();
+                if (!isEpochActive(requestEpoch)) return;
+                if (list != null) {
+                    postSuccessIfEpoch(callback, list, requestEpoch);
+                } else {
+                    postErrorIfEpoch(callback, "Не удалось загрузить подписки на авторов", requestEpoch);
+                }
+            }
+        }).start();
+    }
+
+    public void getAuthorDetails(final String authorUuid, final ApiCallback<AuthorDetails> callback) {
+        final long requestEpoch = currentAuthEpoch();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (authorUuid == null || authorUuid.trim().isEmpty()) {
+                    postErrorIfEpoch(callback, "Не указан UUID автора", requestEpoch);
+                    return;
+                }
+                AuthorDetails details = new AuthorDetails();
+                details.uuid = authorUuid.trim();
+                details.name = "Автор";
+                boolean anyOk = false;
+                java.util.Set<String> seenBooks = new java.util.HashSet<>();
+
+                // 1. GraphQL PersonV2
+                try {
+                    JSONObject reqBody = GraphQLQueries.buildPersonV2Body(details.uuid, "", 30);
+                    String respStr = executeGraphQLWithFallbackSync(reqBody);
+                    if (respStr != null && respStr.trim().startsWith("{")) {
+                        JSONObject root = new JSONObject(respStr.trim());
+                        JSONObject data = root.optJSONObject("data");
+                        JSONObject person = data != null ? data.optJSONObject("person") : null;
+                        if (person != null) {
+                            anyOk = true;
+                            details.name = person.optString("name", details.name);
+                            details.about = person.optString("about", "");
+                            details.worksCount = person.optInt("worksCount", 0);
+                            JSONObject av = person.optJSONObject("avatar");
+                            if (av != null) details.avatarUrl = av.optString("url", "");
+                            details.subscribed = (person.optJSONObject("subscription") != null);
+                            JSONObject rels = person.optJSONObject("relations");
+                            JSONObject authRel = rels != null ? rels.optJSONObject("author") : null;
+                            JSONObject bConn = authRel != null ? authRel.optJSONObject("books") : null;
+                            JSONArray pageArr = bConn != null ? bConn.optJSONArray("page") : null;
+                            if (pageArr != null) {
+                                for (int i = 0; i < pageArr.length(); i++) {
+                                    JSONObject it = pageArr.optJSONObject(i);
+                                    if (it == null || !"TextBook".equals(it.optString("__typename", ""))) continue;
+                                    Book bk = parseGraphQlTextBookSnippet(it);
+                                    if (bk != null && seenBooks.add(bk.getUuid())) {
+                                        bk.setShelfType("author");
+                                        details.books.add(bk);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                // 2. Серии автора (REST GET /authors/{uuid}/series?role=author)
+                Response serResp = null;
+                try {
+                    String sUrl = BASE_URL + "/authors/" + details.uuid + "/series?role=author&page=1&per_page=30";
+                    serResp = httpClient.newCall(createAuthRequestBuilder(sUrl).get().build()).execute();
+                    if (serResp.isSuccessful() && serResp.body() != null) {
+                        JSONArray sArr = new JSONObject(serResp.body().string()).optJSONArray("series");
+                        if (sArr != null) {
+                            for (int i = 0; i < sArr.length(); i++) {
+                                SeriesDetails sd = parseSeriesObject(sArr.optJSONObject(i));
+                                if (sd != null) details.seriesList.add(sd);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (serResp != null) try { serResp.close(); } catch (Exception ignored) {}
+                }
+
+                // 3. Fallback на REST /authors/{uuid}/grouped_works если GraphQL книг не вернул
+                if (details.books.isEmpty()) {
+                    Response gwResp = null;
+                    try {
+                        String gwUrl = BASE_URL + "/authors/" + details.uuid + "/grouped_works?per_page=30";
+                        gwResp = httpClient.newCall(createAuthRequestBuilder(gwUrl).get().build()).execute();
+                        if (gwResp.isSuccessful() && gwResp.body() != null) {
+                            anyOk = true;
+                            JSONArray arr = new JSONObject(gwResp.body().string()).optJSONArray("grouped_works");
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length(); i++) {
+                                    JSONObject gw = arr.optJSONObject(i);
+                                    if (gw == null) continue;
+                                    JSONObject bkObj = gw.optJSONObject("text_book");
+                                    if (bkObj == null) bkObj = gw.optJSONObject("book");
+                                    if (bkObj == null) continue;
+                                    JSONObject wrap = new JSONObject();
+                                    wrap.put("book", bkObj);
+                                    Book b = parseBookFromCard(wrap);
+                                    if (b != null && seenBooks.add(b.getUuid())) {
+                                        b.setShelfType("author");
+                                        details.books.add(b);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (gwResp != null) try { gwResp.close(); } catch (Exception ignored) {}
+                    }
+                }
+
+                if (!isEpochActive(requestEpoch)) return;
+                if (!anyOk && details.books.isEmpty() && details.seriesList.isEmpty()) {
+                    postErrorIfEpoch(callback, "Карточка автора недоступна", requestEpoch);
+                } else {
+                    postSuccessIfEpoch(callback, details, requestEpoch);
+                }
+            }
+        }).start();
+    }
+
+    public void setSourceSubscription(final String source, final String uuid, final boolean subscribe, final ApiCallback<Boolean> callback) {
+        final long requestEpoch = currentAuthEpoch();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    JSONObject body = GraphQLQueries.buildSourceSubscriptionBody(subscribe, source, uuid);
+                    String respStr = executeGraphQLWithFallbackSync(body);
+                    if (!isEpochActive(requestEpoch)) return;
+                    if (respStr != null && respStr.trim().startsWith("{")) {
+                        JSONObject root = new JSONObject(respStr.trim());
+                        JSONArray errs = root.optJSONArray("errors");
+                        if (errs == null || errs.length() == 0) {
+                            postSuccessIfEpoch(callback, true, requestEpoch);
+                            return;
+                        }
+                    }
+                    postErrorIfEpoch(callback, "Не удалось обновить подписку", requestEpoch);
+                } catch (Exception e) {
+                    postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 }
             }
         }).start();

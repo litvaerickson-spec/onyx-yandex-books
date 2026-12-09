@@ -1,0 +1,252 @@
+package com.onyx.yandexbooks.core.network;
+
+import com.onyx.yandexbooks.YandexBooksApp;
+import com.onyx.yandexbooks.core.diag.DiagLogger;
+import com.onyx.yandexbooks.core.storage.DatabaseHelper;
+
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/**
+ * Калиброванные часы клиента: вычисляют смещение относительно сервера по HTTP-заголовку Date
+ * с компенсацией RTT/2 и предоставляют API-17-безопасный форматтер/парсер ISO-8601.
+ */
+public class ServerTimeClock {
+
+    private static final String TAG = "ServerTimeClock";
+
+    public static final long SERVER_OFFSET_TTL_MS = 3_600_000L;      // 1 час
+    public static final long DISCARD_OFFSET_AGE_MS = 259_200_000L;  // 3 дня
+    public static final long CLOCK_JUMP_THRESHOLD_MS = 600_000L;    // 10 минут
+
+    private static final String META_OFFSET = "server_time_offset_ms";
+    private static final String META_SYNCED_AT = "server_time_synced_at_ms";
+    private static final String META_COUNTRY = "subscription_country";
+
+    private static ServerTimeClock instance;
+
+    private volatile long offsetMs = 0L;
+    private volatile long syncedAtSystemMs = 0L;
+    private volatile String subscriptionCountry = "";
+    private volatile boolean loadedFromDb = false;
+
+    public static synchronized ServerTimeClock getInstance() {
+        if (instance == null) {
+            instance = new ServerTimeClock();
+        }
+        return instance;
+    }
+
+    private ServerTimeClock() {
+    }
+
+    private void ensureLoadedFromDb() {
+        if (loadedFromDb) return;
+        loadedFromDb = true;
+        try {
+            YandexBooksApp app = YandexBooksApp.getInstance();
+            if (app == null) return;
+            DatabaseHelper db = DatabaseHelper.getInstance(app);
+            String off = db.getSyncMeta(META_OFFSET, "0");
+            String ts = db.getSyncMeta(META_SYNCED_AT, "0");
+            String country = db.getSyncMeta(META_COUNTRY, "");
+            try { offsetMs = Long.parseLong(off); } catch (Throwable ignored) {}
+            try { syncedAtSystemMs = Long.parseLong(ts); } catch (Throwable ignored) {}
+            if (country != null) subscriptionCountry = country.trim();
+        } catch (Throwable ignored) {}
+    }
+
+    public synchronized void updateFromHttpDate(String rfc1123DateHeader, long rttMs) {
+        if (rfc1123DateHeader == null || rfc1123DateHeader.trim().isEmpty()) return;
+        ensureLoadedFromDb();
+        long serverEpochMs = parseRfc1123DateMs(rfc1123DateHeader.trim());
+        if (serverEpochMs <= 0L) return;
+        long nowSys = System.currentTimeMillis();
+        updateFromServerEpochMs(serverEpochMs, rttMs, nowSys);
+    }
+
+    public synchronized void updateFromServerEpochMs(long serverEpochMs, long rttMs, long currentSystemMs) {
+        long safeRtt = Math.max(0L, Math.min(rttMs, 60_000L));
+        long estimatedServerNowMs = serverEpochMs + (safeRtt / 2L);
+        long newOffset = estimatedServerNowMs - currentSystemMs;
+        if (syncedAtSystemMs > 0L && Math.abs(newOffset - offsetMs) > CLOCK_JUMP_THRESHOLD_MS) {
+            DiagLogger.w(TAG, "System clock jump detected: oldOffset=" + offsetMs + "ms, newOffset=" + newOffset + "ms");
+        }
+        this.offsetMs = newOffset;
+        this.syncedAtSystemMs = currentSystemMs;
+        persistMeta(META_OFFSET, String.valueOf(newOffset));
+        persistMeta(META_SYNCED_AT, String.valueOf(currentSystemMs));
+    }
+
+    public synchronized void setSubscriptionCountry(String country) {
+        ensureLoadedFromDb();
+        String safe = (country != null) ? country.trim().toUpperCase(Locale.US) : "";
+        if (!safe.isEmpty() && !safe.equals(this.subscriptionCountry)) {
+            this.subscriptionCountry = safe;
+            persistMeta(META_COUNTRY, safe);
+        }
+    }
+
+    public String getSubscriptionCountry() {
+        ensureLoadedFromDb();
+        return subscriptionCountry;
+    }
+
+    public long calibratedNowMs() {
+        ensureLoadedFromDb();
+        return calibratedFromSystemMs(System.currentTimeMillis());
+    }
+
+    public long calibratedFromSystemMs(long systemNowMs) {
+        long syncTs = this.syncedAtSystemMs;
+        if (syncTs <= 0L) {
+            return systemNowMs;
+        }
+        long ageMs = systemNowMs - syncTs;
+        if (ageMs < -DISCARD_OFFSET_AGE_MS || ageMs > DISCARD_OFFSET_AGE_MS) {
+            return systemNowMs;
+        }
+        // Свежий офсет <= 1 часа и оффлайн-резерв до 3 дней при отсутствии скачка системных часов
+        return systemNowMs + this.offsetMs;
+    }
+
+    public boolean isOffsetFresh(long systemNowMs) {
+        long syncTs = this.syncedAtSystemMs;
+        if (syncTs <= 0L) return false;
+        long ageMs = systemNowMs - syncTs;
+        return ageMs >= 0L && ageMs <= SERVER_OFFSET_TTL_MS;
+    }
+
+    public long getOffsetMs() {
+        ensureLoadedFromDb();
+        return offsetMs;
+    }
+
+    private void persistMeta(String key, String value) {
+        try {
+            YandexBooksApp app = YandexBooksApp.getInstance();
+            if (app != null) {
+                DatabaseHelper.getInstance(app).setSyncMeta(key, value);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static long parseRfc1123DateMs(String header) {
+        if (header == null || header.trim().isEmpty()) return 0L;
+        String[] patterns = new String[]{
+                "EEE, dd MMM yyyy HH:mm:ss zzz",
+                "EEEE, dd-MMM-yy HH:mm:ss zzz",
+                "EEE MMM d HH:mm:ss yyyy"
+        };
+        for (int i = 0; i < patterns.length; i++) {
+            try {
+                SimpleDateFormat fmt = new SimpleDateFormat(patterns[i], Locale.US);
+                fmt.setTimeZone(TimeZone.getTimeZone("GMT"));
+                Date d = fmt.parse(header.trim());
+                if (d != null) return d.getTime();
+            } catch (Throwable ignored) {}
+        }
+        return 0L;
+    }
+
+    /**
+     * API-17-безопасный форматтер ISO-8601 (не использует 'XXX', вызывающий IllegalArgumentException на Android 4.2/4.4).
+     */
+    public static String formatIso8601WithOffset(long epochMs, TimeZone tz) {
+        TimeZone safeTz = (tz != null) ? tz : TimeZone.getDefault();
+        SimpleDateFormat base = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US);
+        base.setTimeZone(safeTz);
+        String prefix = base.format(new Date(epochMs));
+        int offset = safeTz.getOffset(epochMs);
+        if (offset == 0) {
+            return prefix + "Z";
+        }
+        char sign = offset >= 0 ? '+' : '-';
+        int absMin = Math.abs(offset) / 60000;
+        int hours = absMin / 60;
+        int mins = absMin % 60;
+        return String.format(Locale.US, "%s%c%02d:%02d", prefix, sign, hours, mins);
+    }
+
+    /**
+     * API-17-безопасный парсер ISO-8601 с поддержкой 'Z', '+HH:MM', '+HHMM', миллисекунд и без них.
+     */
+    public static long parseIso8601ToEpochMs(String iso) {
+        if (iso == null) return 0L;
+        String s = iso.trim();
+        if (s.isEmpty()) return 0L;
+        if (s.matches("^\\d{9,13}$")) {
+            try {
+                long raw = Long.parseLong(s);
+                return (raw > 0L && raw < 10_000_000_000L) ? raw * 1000L : raw;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            int tIdx = s.indexOf('T');
+            if (tIdx < 0) tIdx = s.indexOf(' ');
+            if (tIdx <= 0) return 0L;
+            String datePart = s.substring(0, tIdx);
+            String timeAndTz = s.substring(tIdx + 1);
+
+            int tzOffsetMinutes = 0;
+            boolean hasTz = false;
+            String timePart = timeAndTz;
+            if (timeAndTz.endsWith("Z") || timeAndTz.endsWith("z")) {
+                hasTz = true;
+                tzOffsetMinutes = 0;
+                timePart = timeAndTz.substring(0, timeAndTz.length() - 1);
+            } else {
+                int plusIdx = timeAndTz.lastIndexOf('+');
+                int minusIdx = timeAndTz.lastIndexOf('-');
+                int tzIdx = Math.max(plusIdx, minusIdx);
+                if (tzIdx >= 0) {
+                    hasTz = true;
+                    String tzStr = timeAndTz.substring(tzIdx);
+                    timePart = timeAndTz.substring(0, tzIdx);
+                    int sign = tzStr.charAt(0) == '-' ? -1 : 1;
+                    String digits = tzStr.substring(1).replace(":", "");
+                    if (digits.length() >= 2) {
+                        int h = Integer.parseInt(digits.substring(0, 2));
+                        int m = digits.length() >= 4 ? Integer.parseInt(digits.substring(2, 4)) : 0;
+                        tzOffsetMinutes = sign * (h * 60 + m);
+                    }
+                }
+            }
+
+            String[] dParts = datePart.split("-");
+            if (dParts.length != 3) return 0L;
+            int year = Integer.parseInt(dParts[0]);
+            int month = Integer.parseInt(dParts[1]) - 1;
+            int day = Integer.parseInt(dParts[2]);
+
+            int dotIdx = timePart.indexOf('.');
+            String hmsPart = dotIdx >= 0 ? timePart.substring(0, dotIdx) : timePart;
+            String msPart = dotIdx >= 0 ? timePart.substring(dotIdx + 1) : "0";
+            String[] tParts = hmsPart.split(":");
+            if (tParts.length < 2) return 0L;
+            int hour = Integer.parseInt(tParts[0]);
+            int minute = Integer.parseInt(tParts[1]);
+            int second = tParts.length >= 3 ? Integer.parseInt(tParts[2]) : 0;
+            int millis = 0;
+            if (!msPart.isEmpty()) {
+                String padded = (msPart + "000").substring(0, 3);
+                millis = Integer.parseInt(padded);
+            }
+
+            Calendar cal = Calendar.getInstance(hasTz ? TimeZone.getTimeZone("UTC") : TimeZone.getDefault());
+            cal.clear();
+            cal.set(year, month, day, hour, minute, second);
+            cal.set(Calendar.MILLISECOND, millis);
+            long utcMs = cal.getTimeInMillis();
+            if (hasTz) {
+                utcMs -= tzOffsetMinutes * 60_000L;
+            }
+            return utcMs;
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+}

@@ -149,7 +149,11 @@ public class SyncManager {
                 } catch (Exception ignored) {}
             }
 
-            // Всегда сохраняем в локальную БД мгновенно и защищаем от гонки с устаревшим кэшем облака
+            // Всегда сохраняем в локальную БД мгновенно (если SavingGate не заблокирован)
+            if (ProgressOutboxController.getInstance().isSavingGateLocked()) {
+                if (resultCallback != null) resultCallback.onError("saving_gate_locked");
+                return;
+            }
             markBookSavedRecently(localProgress.getBookUuid());
             dbHelper.saveProgress(localProgress);
 
@@ -307,6 +311,9 @@ public class SyncManager {
     }
 
     public void flushOfflineQueue(final SyncCompleteCallback onComplete) {
+        if (appContext != null) {
+            SyncOrchestrator.getInstance(appContext).triggerFlushUpdates("legacy_flush");
+        }
         if (!isNetworkConnected(appContext)) {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
