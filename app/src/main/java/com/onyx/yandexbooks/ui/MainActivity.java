@@ -628,7 +628,7 @@ public class MainActivity extends Activity {
                                                                             final int totalSynced = preCount + postCount;
                                                                             if (postCount > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                                                                     && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
-                                                                                currentBooks = dbHelper.getBooksByShelf(getDbShelfKeyForCurrentView());
+                                                                                currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
                                                                                 adapter.notifyDataSetChanged();
                                                                                 updateTabBadges();
                                                                                 updateEmptyState();
@@ -1451,7 +1451,7 @@ public class MainActivity extends Activity {
         // Получаем полный актуальный список всех книг текущей полки
         List<Book> shelfBooks = "custom_shelf".equals(currentShelf)
                 ? new ArrayList<>(currentBooks)
-                : dbHelper.getBooksByShelf(getDbShelfKeyForCurrentView());
+                : getBooksForCurrentView(getDbShelfKeyForCurrentView());
 
         if (shelfBooks == null || shelfBooks.isEmpty()) {
             EinkNotice.show(MainActivity.this, "Пакетное скачивание", "На этой полке нет книг для скачивания.");
@@ -2884,12 +2884,39 @@ public class MainActivity extends Activity {
         return currentShelf;
     }
 
+    private List<Book> getBooksForCurrentView(String shelfKey) {
+        if ("downloaded".equals(shelfKey)) {
+            return getDownloadedBooksUnified();
+        }
+        return dbHelper.getBooksByShelf(shelfKey);
+    }
+
+    private List<Book> getDownloadedBooksUnified() {
+        List<Book> all = dbHelper.getBooksByShelf("all");
+        List<Book> result = new ArrayList<>();
+        if (all == null) return result;
+        for (Book b : all) {
+            if (b == null || b.getUuid() == null) continue;
+            boolean onDisk = (cacheManager != null)
+                    ? cacheManager.isBookDownloaded(b.getUuid())
+                    : b.isDownloaded();
+            if (onDisk != b.isDownloaded()) {
+                b.setDownloaded(onDisk);
+                dbHelper.updateBookDownloaded(b.getUuid(), onDisk);
+            }
+            if (onDisk) {
+                result.add(b);
+            }
+        }
+        return result;
+    }
+
     private void loadBooksWithCallback(final String shelf, final Runnable onCloudSuccess, final Runnable onCloudError) {
         final long reqSeq = loadBooksSeqId.incrementAndGet();
         final String dbQueryKey = "all".equals(shelf) ? allShelfFilter : shelf;
         if (!"my_books".equals(dbQueryKey) && !"custom_shelf".equals(dbQueryKey)) {
             // 1. Мгновенно отображаем книги из локальной БД SQLite
-            currentBooks = dbHelper.getBooksByShelf(dbQueryKey);
+            currentBooks = getBooksForCurrentView(dbQueryKey);
             adapter.notifyDataSetChanged();
             updateTabBadges();
             updateTabStyles();
@@ -2923,7 +2950,7 @@ public class MainActivity extends Activity {
                         && !"user_books".equals(currentShelf) && !"my_books".equals(currentShelf)
                         && !"custom_shelf".equals(currentShelf)) {
                     loadingTextView.setVisibility(View.GONE);
-                    currentBooks = dbHelper.getBooksByShelf(getDbShelfKeyForCurrentView());
+                    currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
                     adapter.notifyDataSetChanged();
                     updateEmptyState();
                     updateShelfFooter();
@@ -2938,7 +2965,7 @@ public class MainActivity extends Activity {
                         if (removed > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                 && !"user_books".equals(currentShelf) && !"my_books".equals(currentShelf)
                                 && !"custom_shelf".equals(currentShelf)) {
-                            currentBooks = dbHelper.getBooksByShelf(getDbShelfKeyForCurrentView());
+                            currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
                             adapter.notifyDataSetChanged();
                             updateEmptyState();
                             updateShelfFooter();
@@ -2976,7 +3003,8 @@ public class MainActivity extends Activity {
                             }
                         }
                     });
-                } else if (reqSeq == loadBooksSeqId.get() && onCloudError == null && currentBooks.isEmpty()) {
+                } else if (reqSeq == loadBooksSeqId.get() && onCloudError == null && currentBooks.isEmpty()
+                        && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
                     EinkNotice.show(MainActivity.this, "Ошибка сети", "Не удалось загрузить книги: " + errorMessage);
                 }
             }
@@ -3020,7 +3048,7 @@ public class MainActivity extends Activity {
             // Перезагружаем прогресс после возврата из ридера (не затирая результаты поиска, каталога и полки)
             if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                     && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
-                currentBooks = dbHelper.getBooksByShelf(getDbShelfKeyForCurrentView());
+                currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
                 adapter.notifyDataSetChanged();
             } else if ("my_books".equals(currentShelf)) {
                 updateMyBooksHubCounts();
@@ -4961,7 +4989,7 @@ public class MainActivity extends Activity {
         int readingCnt = dbHelper.getBooksCountByShelf("reading");
         int allCnt = dbHelper.getBooksCountByShelf("all");
         int doneCnt = dbHelper.getBooksCountByShelf("done");
-        int downCnt = dbHelper.getBooksCountByShelf("downloaded");
+        int downCnt = getDownloadedBooksUnified().size();
         int seriesCnt = dbHelper.getBooksCountByShelf("series_count");
         int filesCnt = dbHelper.getBooksCountByShelf("user_books");
         cachedOwnShelvesCount = Math.max(cachedOwnShelvesCount, dbHelper.getBookshelvesByKind("own").size());

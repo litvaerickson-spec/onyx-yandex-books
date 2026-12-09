@@ -6346,6 +6346,11 @@ def test_v214_stage2_official_shelves_and_sqlite_v12():
               "createBookshelf(", "deleteBookshelf(", "addBookToBookshelf(",
               "removeBookFromBookshelf(", "setBookshelfFollowing("):
         assert m in api_src, f"Отсутствует API-метод полок: {m}"
+
+    ma_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
+    assert "getDownloadedBooksUnified()" in ma_src and "getBooksForCurrentView(" in ma_src, \
+        "Отсутствует сверка «На устройстве» с реальным кэшем EPUB (getDownloadedBooksUnified)"
+    assert "int downCnt = getDownloadedBooksUnified().size();" in ma_src
     print("✅ Тест 87 (SQLite v12, структура полок Яндекс Книг, фильтры «Все» и CRUD личных полок) успешно пройден!")
 
 
