@@ -221,14 +221,14 @@ public class AppSettings {
     public static final String KEY_SUBSCRIPTION_EXPIRES_AT_MS = "subscription_expires_at_ms";
     public static final long OFFLINE_GRACE_PERIOD_MS = 28L * 86_400_000L;
 
-    public int getFontSizeSp() { return prefs.getInt(KEY_FONT_SIZE, 18); }
-    public void setFontSizeSp(int size) { prefs.edit().putInt(KEY_FONT_SIZE, size).apply(); }
+    public int getFontSizeSp() { return clampInt(prefs.getInt(KEY_FONT_SIZE, 18), 10, 48); }
+    public void setFontSizeSp(int size) { prefs.edit().putInt(KEY_FONT_SIZE, clampInt(size, 10, 48)).apply(); }
 
     public String getFontFamily() { return prefs.getString(KEY_FONT_FAMILY, "literata"); }
     public void setFontFamily(String family) { prefs.edit().putString(KEY_FONT_FAMILY, family).apply(); }
 
-    public float getLineSpacingMultiplier() { return prefs.getFloat(KEY_LINE_SPACING, 1.25f); }
-    public void setLineSpacingMultiplier(float mult) { prefs.edit().putFloat(KEY_LINE_SPACING, mult).apply(); }
+    public float getLineSpacingMultiplier() { return clampFloat(prefs.getFloat(KEY_LINE_SPACING, 1.25f), 0.75f, 2.5f, 1.25f); }
+    public void setLineSpacingMultiplier(float mult) { prefs.edit().putFloat(KEY_LINE_SPACING, clampFloat(mult, 0.75f, 2.5f, 1.25f)).apply(); }
 
     public int getParagraphIndentPx() { return prefs.getInt(KEY_PARAGRAPH_INDENT, 20); }
     public void setParagraphIndentPx(int px) { prefs.edit().putInt(KEY_PARAGRAPH_INDENT, px).apply(); }
@@ -290,11 +290,24 @@ public class AppSettings {
     }
 
     public float getUiScale() {
-        return prefs.getFloat(KEY_UI_SCALE, UI_SCALE_DEFAULT);
+        return clampFloat(prefs.getFloat(KEY_UI_SCALE, UI_SCALE_DEFAULT), 0.8f, 2.5f, UI_SCALE_DEFAULT);
     }
 
     public void setUiScale(float scale) {
-        prefs.edit().putFloat(KEY_UI_SCALE, scale).apply();
+        prefs.edit().putFloat(KEY_UI_SCALE, clampFloat(scale, 0.8f, 2.5f, UI_SCALE_DEFAULT)).apply();
+    }
+
+    private static int clampInt(int v, int min, int max) {
+        if (v < min) return min;
+        if (v > max) return max;
+        return v;
+    }
+
+    private static float clampFloat(float v, float min, float max, float fallback) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return fallback;
+        if (v < min) return min;
+        if (v > max) return max;
+        return v;
     }
 
     public String getPanelSizeMode() {

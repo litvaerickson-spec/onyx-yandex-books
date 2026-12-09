@@ -59,8 +59,33 @@ public class DeviceRuntimeHarness {
         server.start();
         try {
             Thread.sleep(250);
+            // 1. Сначала получаем форму GET / и извлекаем CSRF nonce
+            String pageHtml = "";
+            Socket getSock = new Socket();
+            try {
+                getSock.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+                getSock.setSoTimeout(3000);
+                OutputStream gos = getSock.getOutputStream();
+                gos.write(("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+                gos.flush();
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[1024];
+                int r;
+                while ((r = getSock.getInputStream().read(buf)) != -1) {
+                    baos.write(buf, 0, r);
+                }
+                pageHtml = new String(baos.toByteArray(), "UTF-8");
+            } finally {
+                try { getSock.close(); } catch (Throwable ignored) {}
+            }
+            String nonce = "";
+            java.util.regex.Matcher nm = java.util.regex.Pattern.compile("name=\"nonce\" value=\"([^\"]+)\"").matcher(pageHtml);
+            check(nm.find(), "GET / must embed CSRF nonce");
+            nonce = nm.group(1);
+
             String expectedToken = "y0_AgAAAABtestToken_206_UTF8";
-            String body = "note=" + java.net.URLEncoder.encode("проверка_UTF8", "UTF-8")
+            String body = "nonce=" + java.net.URLEncoder.encode(nonce, "UTF-8")
+                    + "&note=" + java.net.URLEncoder.encode("проверка_UTF8", "UTF-8")
                     + "&token=" + expectedToken;
             byte[] bodyBytes = body.getBytes("UTF-8");
             Socket s = new Socket();

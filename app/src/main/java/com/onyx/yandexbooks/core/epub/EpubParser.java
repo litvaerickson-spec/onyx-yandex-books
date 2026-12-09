@@ -1646,7 +1646,7 @@ public class EpubParser {
             text = text.replace("\u00AD", ""); // Soft hyphen
 
             // 10. Декодирование типографических сущностей HTML
-            text = text.replace("&nbsp;", " ");
+            text = text.replace("&nbsp;", "\u00A0");
             text = text.replace("&laquo;", "«");
             text = text.replace("&raquo;", "»");
             text = text.replace("&mdash;", "—");
@@ -2629,6 +2629,7 @@ public class EpubParser {
             String[] tagStack = new String[64];
             int[] openStartStack = new int[64];
             int[] innerStartStack = new int[64];
+            boolean[] matchedStack = new boolean[64];
             int depth = 0;
             int cursor = traversalStart;
             int targetMatchStart = -1;
@@ -2682,7 +2683,7 @@ public class EpubParser {
                         for (int s = depth - 1; s >= 0; s--) {
                             if (tagName.equals(tagStack[s])) {
                                 depth = s;
-                                pathPrefixMatches = (depth <= targetDepthNeeded);
+                                pathPrefixMatches = (depth == 0) || (depth <= targetDepthNeeded && matchedStack[depth - 1]);
                                 break;
                             }
                         }
@@ -2714,6 +2715,7 @@ public class EpubParser {
                         tagStack[depth] = tagName;
                         openStartStack[depth] = lt;
                         innerStartStack[depth] = cursor;
+                        matchedStack[depth] = stepMatches;
                         if (stepMatches && isDomLeafBlockTag(tagName)) {
                             blockStart = lt;
                             blockInnerStart = cursor;
@@ -3037,13 +3039,19 @@ public class EpubParser {
         if (bytes.length < 32) return result;
 
         String encoding = "UTF-8";
-        int probeLen = Math.min(bytes.length, 300);
-        String prolog = new String(bytes, 0, probeLen, "ISO-8859-1");
-        Matcher encM = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']").matcher(prolog);
-        if (encM.find()) {
-            String enc = encM.group(1).trim();
-            if (!enc.isEmpty()) {
-                encoding = enc;
+        if ((bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
+            encoding = "UTF-16BE";
+        } else if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
+            encoding = "UTF-16LE";
+        } else {
+            int probeLen = Math.min(bytes.length, 300);
+            String prolog = new String(bytes, 0, probeLen, "ISO-8859-1");
+            Matcher encM = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']").matcher(prolog);
+            if (encM.find()) {
+                String enc = encM.group(1).trim();
+                if (!enc.isEmpty()) {
+                    encoding = enc;
+                }
             }
         }
 
@@ -3098,7 +3106,7 @@ public class EpubParser {
                     currentNoteSectionId = parser.getAttributeValue(null, "id");
                     curNoteDefText.setLength(0);
                 } else if (inBody && "section".equals(low)) {
-                    if (sectionDepth == 1 && curChapterText.length() > 0) {
+                    if (sectionDepth >= 1 && curChapterText.length() > 0) {
                         appendFb2Chapter(chapters, curChapterTitle, curChapterText);
                     }
                     sectionDepth++;
@@ -3189,7 +3197,7 @@ public class EpubParser {
                 } else if (inBody && "title".equals(low)) {
                     inTitle = false;
                 } else if (inBody && "section".equals(low)) {
-                    if (sectionDepth == 1 && curChapterText.length() > 0) {
+                    if (sectionDepth >= 1 && curChapterText.length() > 0) {
                         appendFb2Chapter(chapters, curChapterTitle, curChapterText);
                     }
                     sectionDepth = Math.max(0, sectionDepth - 1);

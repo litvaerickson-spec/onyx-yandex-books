@@ -39,7 +39,7 @@
             android:text="Onyx"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:paddingLeft="10dp"
@@ -57,7 +57,7 @@
             android:text="Обновить"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:paddingLeft="10dp"
@@ -76,7 +76,7 @@
             android:text="Меню"
             android:textSize="12.5sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:paddingLeft="12dp"
@@ -299,7 +299,7 @@
             android:textStyle="bold"
             android:singleLine="true"
             android:ellipsize="end"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:padding="0dp" />
@@ -334,7 +334,7 @@
             android:text="← Мои книги"
             android:textSize="10.5sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:paddingLeft="8dp"
             android:paddingRight="8dp"
@@ -364,7 +364,7 @@
             android:text="Действие"
             android:textSize="10.5sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:paddingLeft="8dp"
             android:paddingRight="8dp"
@@ -406,7 +406,7 @@
             android:textStyle="bold"
             android:singleLine="true"
             android:ellipsize="end"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:paddingLeft="8dp"
             android:paddingRight="8dp"
@@ -422,7 +422,7 @@
             android:text="Обновить"
             android:textSize="10.5sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:padding="0dp"
             android:includeFontPadding="false"
@@ -561,7 +561,7 @@
                         android:text="Синхронизация"
                         android:textSize="11sp"
                         android:textStyle="bold"
-                        android:textColor="@color/eink_black"
+                        android:textColor="@color/btn_eink_text_color"
                         android:background="@drawable/btn_eink"
                         android:paddingLeft="10dp"
                         android:paddingRight="10dp"
@@ -584,7 +584,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -598,7 +598,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -612,7 +612,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -626,7 +626,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -640,7 +640,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="10dp" />
 
@@ -674,7 +674,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -688,7 +688,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -702,7 +702,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -716,7 +716,7 @@
                     android:gravity="left|center_vertical"
                     android:paddingLeft="14dp"
                     android:paddingRight="14dp"
-                    android:textColor="@color/eink_black"
+                    android:textColor="@color/btn_eink_text_color"
                     android:background="@drawable/btn_eink"
                     android:layout_marginBottom="6dp" />
 
@@ -770,7 +770,7 @@
                 android:text="Обновить список книг"
                 android:textSize="13sp"
                 android:textStyle="bold"
-                android:textColor="@color/eink_black"
+                android:textColor="@color/btn_eink_text_color"
                 android:background="@drawable/btn_eink"
                 android:paddingLeft="20dp"
                 android:paddingRight="20dp" />
@@ -819,7 +819,7 @@
             android:text="&lt; Стр"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:paddingLeft="10dp"
@@ -847,7 +847,7 @@
             android:text="Стр &gt;"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:paddingLeft="10dp"

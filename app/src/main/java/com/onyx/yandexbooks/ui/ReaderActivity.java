@@ -244,12 +244,34 @@ public class ReaderActivity extends Activity {
     // Debounced автосохранение позиции чтения (1000 мс) и периодический сброс очереди (60 с)
     private final Handler autoSaveHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService foregroundSyncExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService quickSyncExecutor = Executors.newSingleThreadExecutor();
+    private final List<Dialog> activeDialogs = new ArrayList<>();
+    private volatile boolean interactedDuringForegroundSync = false;
     private volatile long lastBackgroundElapsedMs = 0L;
     private volatile String initialBookTitle = "";
     private volatile String initialBookAuthor = "";
     private volatile String initialBookCover = "";
     private boolean isActivityDestroyedCompat() {
         return android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed();
+    }
+
+    private void applyEinkDialogWindowFlags(Dialog dialog) {
+        if (dialog != null && dialog.getWindow() != null) {
+            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setWindowAnimations(0);
+        }
+    }
+
+    private void registerActiveDialog(final Dialog dialog) {
+        if (dialog == null) return;
+        for (java.util.Iterator<Dialog> it = activeDialogs.iterator(); it.hasNext(); ) {
+            Dialog prev = it.next();
+            if (prev == null || !prev.isShowing()) {
+                it.remove();
+            }
+        }
+        activeDialogs.add(dialog);
     }
 
     private final Runnable autoSaveRunnable = new Runnable() {
@@ -1719,6 +1741,7 @@ public class ReaderActivity extends Activity {
     private void showFontSelectionDialog() {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        applyEinkDialogWindowFlags(dialog);
 
         final float density = getResources().getDisplayMetrics().density;
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -1936,10 +1959,12 @@ public class ReaderActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
                 EpdController.requestFullRefresh(ReaderActivity.this, null);
             }
         });
 
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
@@ -2138,11 +2163,7 @@ public class ReaderActivity extends Activity {
     private void showTapZoneSettingsDialog() {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setWindowAnimations(0);
-        }
+        applyEinkDialogWindowFlags(dialog);
 
         final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         float density = dm.density;
@@ -2287,6 +2308,7 @@ public class ReaderActivity extends Activity {
                 return false;
             }
         });
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2307,11 +2329,7 @@ public class ReaderActivity extends Activity {
     private void showCustomTapZoneGridDialog() {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setWindowAnimations(0);
-        }
+        applyEinkDialogWindowFlags(dialog);
 
         final String[] zones = appSettings.getCustomTapZones();
         final Button[] cellButtons = new Button[9];
@@ -2505,6 +2523,7 @@ public class ReaderActivity extends Activity {
                 return false;
             }
         });
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2904,12 +2923,7 @@ public class ReaderActivity extends Activity {
 
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setWindowAnimations(0);
-        }
+        applyEinkDialogWindowFlags(dialog);
 
         final float density = getResources().getDisplayMetrics().density;
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -3293,7 +3307,7 @@ public class ReaderActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         dbHelper.deleteBookmark(bm.id);
-                        bookmarksList.remove(pos);
+                        bookmarksList.remove(bm);
                         notifyDataSetChanged();
                         btnTabBookmarks.setText("Закладки (" + bookmarksList.size() + ")");
                         if (bookmarksList.isEmpty()) {
@@ -3527,7 +3541,7 @@ public class ReaderActivity extends Activity {
                         if (!isLocalOnlyBook && q.quoteUuid != null && !q.quoteUuid.isEmpty()) {
                             apiClient.deleteBookQuote(q.quoteUuid, null);
                         }
-                        quotesList.remove(pos);
+                        quotesList.remove(q);
                         notifyDataSetChanged();
                         btnTabQuotes.setText("Цитаты (" + quotesList.size() + ")");
                         updateQuotesVisibility.run();
@@ -3672,9 +3686,11 @@ public class ReaderActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
                 forceEpdRefresh();
             }
         });
+        registerActiveDialog(dialog);
         dialog.show();
 
         if (dialog.getWindow() != null) {
@@ -3691,12 +3707,7 @@ public class ReaderActivity extends Activity {
     private void showProgressDialog() {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setWindowAnimations(0);
-        }
+        applyEinkDialogWindowFlags(dialog);
 
         float density = getResources().getDisplayMetrics().density;
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -3912,10 +3923,12 @@ public class ReaderActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
                 forceEpdRefresh();
             }
         });
 
+        registerActiveDialog(dialog);
         dialog.show();
 
         if (dialog.getWindow() != null) {
@@ -3930,7 +3943,8 @@ public class ReaderActivity extends Activity {
         final int ch = currentChapterIndex;
         final double displayPct = (pct > 0.0 || ch > 0) ? pct : fallbackPct;
         final int displayCh = (ch >= 0) ? ch : fallbackCh;
-        final ReadingProgress progress = buildCurrentProgressSnapshot(displayPct, System.currentTimeMillis());
+        final long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+        final ReadingProgress progress = buildCurrentProgressSnapshot(displayPct, nowCal);
         attachReadingSessionStats(progress, true);
         lastSavedCloudSignature = "";
         if (syncManager == null) {
@@ -3942,6 +3956,13 @@ public class ReaderActivity extends Activity {
         syncManager.saveAndSyncProgress(progress, true, null, new YandexBooksApiClient.ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean result) {
+                if (dbHelper != null) {
+                    String endCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart(
+                            progress.getCfi(), progress.getChapterIndex(), null, progress.getParagraphIndex(), 0);
+                    dbHelper.applyRemoteProgressV3(
+                            bookUuid, progress.getDocumentUuid(), progress.getCfi(), endCfi,
+                            displayPct, nowCal, "LOCAL", true, displayPct >= 99.5);
+                }
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -5174,7 +5195,9 @@ public class ReaderActivity extends Activity {
                 chapterIndexToSpineIndex(currentChapterIndex),
                 Math.max(0, cloudParagraph),
                 currentPageIndex,
-                cloudProgress.getTimestamp() > 0L ? cloudProgress.getTimestamp() : System.currentTimeMillis()
+                cloudProgress.getTimestamp() > 0L
+                        ? cloudProgress.getTimestamp()
+                        : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs()
         );
         normalized.setCfi(cloudProgress.getCfi());
         normalized.setLibraryCardId(cloudProgress.getLibraryCardId());
@@ -5189,6 +5212,10 @@ public class ReaderActivity extends Activity {
     }
 
     private void applyCloudProgressIfNewer(final ReadingProgress cloudProgress) {
+        applyCloudProgressIfNewer(cloudProgress, false);
+    }
+
+    private void applyCloudProgressIfNewer(final ReadingProgress cloudProgress, final boolean allowDirectJump) {
         if (chapters == null || chapters.isEmpty()) return;
 
         ReadingProgress local = dbHelper.getProgress(bookUuid);
@@ -5327,7 +5354,7 @@ public class ReaderActivity extends Activity {
         }
 
         // 1. Читатель уже начал листать страницы книги на ридере во время сетевого запроса
-        if (userHasInteracted) {
+        if (!allowDirectJump && userHasInteracted) {
             long refLocalTs = (localTs > 0L && sessionOpenLocalTs > 0L)
                     ? Math.min(localTs, sessionOpenLocalTs)
                     : Math.max(localTs, sessionOpenLocalTs);
@@ -5354,7 +5381,7 @@ public class ReaderActivity extends Activity {
         }
 
         // 2. Защита от случайного отката назад (никогда не откатываемся без более свежего серверного timestamp)
-        if (isBackward) {
+        if (!allowDirectJump && isBackward) {
             if (cloudTs > localTs && localTs > 0 && cloudTs > 0) {
                 String msg = String.format(Locale.getDefault(),
                         "На другом устройстве открыта более ранняя позиция:\n%s (%.0f%%)\n\nОткатиться назад к этому месту?",
@@ -5377,11 +5404,13 @@ public class ReaderActivity extends Activity {
             return;
         }
 
-        // 3. Бесшовное открытие сохраненной позиции при запуске ридера
+        // 3. Бесшовное открытие сохраненной позиции при запуске ридера или возврате из длительного фона
         boolean isNewer = false;
         boolean hasLocalPageOrChapter = (local != null && (local.getPageIndex() > 0 || local.getChapterIndex() > 0))
                 || currentPageIndex > 0;
-        if (local == null) {
+        if (allowDirectJump && cloudTs > localTs && cloudTs > 0 && (isForward || isBackward)) {
+            isNewer = true;
+        } else if (local == null) {
             isNewer = (cloudPercent > 0.05 || targetChapter > 0 || targetParagraph > 0 || (cloudProgress.getCfi() != null && !cloudProgress.getCfi().isEmpty()));
         } else if (cloudTs > localTs && cloudTs > 0) {
             isNewer = true;
@@ -5450,11 +5479,7 @@ public class ReaderActivity extends Activity {
         }
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setWindowAnimations(0);
-        }
+        applyEinkDialogWindowFlags(dialog);
 
         final DisplayMetrics dm = getResources().getDisplayMetrics();
         final float density = dm.density;
@@ -5604,6 +5629,7 @@ public class ReaderActivity extends Activity {
         final int targetW = Math.min((int) (dm.widthPixels * 0.94), (int) (540 * density));
         com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT));
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -5614,11 +5640,7 @@ public class ReaderActivity extends Activity {
     private void showQuoteNoteDialog(final String selectedText, final int startOffset, final int endOffset) {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setWindowAnimations(0);
-        }
+        applyEinkDialogWindowFlags(dialog);
         DisplayMetrics dm = getResources().getDisplayMetrics();
         float density = dm.density;
         final LinearLayout root = new LinearLayout(this);
@@ -5704,6 +5726,7 @@ public class ReaderActivity extends Activity {
         int targetW = Math.min((int) (dm.widthPixels * 0.94), (int) (540 * density));
         com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root, new ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT));
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -6738,6 +6761,7 @@ public class ReaderActivity extends Activity {
                 return; // Защита от наложения пагинаций и ложного завершения до загрузки книги
             }
             userHasInteracted = true;
+            interactedDuringForegroundSync = true;
             isInitialLoading = false;
             if (currentPageIndex + 1 < currentPages.size()) {
                 currentPageIndex++;
@@ -6765,8 +6789,11 @@ public class ReaderActivity extends Activity {
                     || currentPageIndex < currentPages.size() - 1) {
                 return;
             }
+            autoSaveHandler.removeCallbacks(autoSaveRunnable);
             if (isLocalOnlyBook) {
-                ReadingProgress localEnd = buildCurrentProgressSnapshot(100.0, System.currentTimeMillis());
+                ReadingProgress localEnd = buildCurrentProgressSnapshot(
+                        100.0,
+                        com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
                 if (dbHelper != null) {
                     dbHelper.saveProgress(localEnd);
                 }
@@ -6785,7 +6812,7 @@ public class ReaderActivity extends Activity {
                 }
             }
             if (!alreadyDone) {
-                long now = System.currentTimeMillis();
+                long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                 int parIndex = calculateCurrentParagraphIndex();
                 int spineIndex = chapterIndexToSpineIndex(currentChapterIndex);
                 int pageStartChar = (currentPages != null && currentPageIndex >= 0 && currentPageIndex < currentPages.size())
@@ -6804,7 +6831,6 @@ public class ReaderActivity extends Activity {
                         nb.setPercent(100.0);
                         dbHelper.upsertPendingBookToLibrary(nb, "done");
                     } else {
-                        long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                         dbHelper.markBookLocalStatus(bookUuid, "done", "pending", nowCal);
                     }
                     lastSavedCloudSignature = bookUuid + "|" + currentChapterIndex + "|" + parIndex + "|" + currentPageIndex + "|" + startCfi + "|100.00";
@@ -6957,6 +6983,13 @@ public class ReaderActivity extends Activity {
     private void openNextBookInSeries(final Book nextBook) {
         if (nextBook == null || nextBook.getUuid() == null || nextBook.getUuid().isEmpty()) return;
         try {
+            if (!isNetworkAvailable() && !nextBook.isUserBook() && !"user_books".equals(nextBook.getShelfType())
+                    && appSettings != null && !appSettings.isOfflineSubscriptionGraceValid(
+                            com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs(), false)) {
+                EinkNotice.show(this, "Подписка",
+                        "Офлайн-период (28 дней) истёк.\nПодключите Wi-Fi для проверки статуса подписки Яндекс Книг.");
+                return;
+            }
             if (cacheManager != null && cacheManager.isBookDownloaded(nextBook.getUuid())) {
                 launchNextSeriesReaderActivity(nextBook);
                 return;
@@ -7037,6 +7070,7 @@ public class ReaderActivity extends Activity {
                 return; // Защита от наложения пагинаций и случайных нажатий во время загрузки
             }
             userHasInteracted = true;
+            interactedDuringForegroundSync = true;
             isInitialLoading = false;
             if (currentPageIndex > 0) {
                 currentPageIndex--;
@@ -7191,6 +7225,15 @@ public class ReaderActivity extends Activity {
         return progress;
     }
 
+    private boolean isProtectedFinishedPreview(double currentPercent) {
+        if (isLocalOnlyBook || dbHelper == null || bookUuid == null || bookUuid.isEmpty()) return false;
+        if (currentPercent >= 99.0) return false;
+        Book existing = dbHelper.getBookByUuid(bookUuid);
+        if (existing == null || !"done".equalsIgnoreCase(existing.getShelfType())) return false;
+        long activeMs = com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().getCumulativeBookActiveMs();
+        return activeMs < com.onyx.yandexbooks.core.sync.ProgressOutboxController.REOPEN_FINISHED_THRESHOLD_MS;
+    }
+
     private void saveLocalProgressOnly() {
         try {
             com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
@@ -7200,6 +7243,9 @@ public class ReaderActivity extends Activity {
                 return;
             }
             double percent = calculateCurrentGlobalPercent();
+            if (isProtectedFinishedPreview(percent)) {
+                return;
+            }
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
             ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, false);
             SyncManager.markBookSavedRecently(bookUuid);
@@ -7253,8 +7299,11 @@ public class ReaderActivity extends Activity {
                 return;
             }
             double percent = calculateCurrentGlobalPercent();
+            if (isProtectedFinishedPreview(percent)) {
+                return;
+            }
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
-            ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, true);
+            ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, false);
 
             if (isLocalOnlyBook) {
                 if (dbHelper != null) {
@@ -7327,8 +7376,9 @@ public class ReaderActivity extends Activity {
     }
 
     private void triggerForegroundResumeQuickSync() {
-        if (foregroundSyncExecutor.isShutdown()) return;
-        foregroundSyncExecutor.execute(new Runnable() {
+        if (quickSyncExecutor.isShutdown()) return;
+        interactedDuringForegroundSync = false;
+        quickSyncExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 final com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
@@ -7364,17 +7414,19 @@ public class ReaderActivity extends Activity {
                             public void run() {
                                 try {
                                     if (!isFinishing() && !isActivityDestroyedCompat()) {
-                                        applyCloudProgressIfNewer(remote);
-                                        if (!userHasInteracted && dbHelper != null) {
+                                        boolean allowDirectJump = !interactedDuringForegroundSync;
+                                        if (allowDirectJump && dbHelper != null) {
                                             dbHelper.applyRemoteProgressV3(
                                                     bookUuid, remote.getDocumentUuid(), remoteCfi, remoteCfi,
-                                                    remote.getPercent(), remote.getTimestamp(), "REMOTE_GQL", true, false);
+                                                    remote.getPercent(), remote.getTimestamp(), "REMOTE_GQL", true,
+                                                    remote.getPercent() >= 99.5);
                                         }
+                                        applyCloudProgressIfNewer(remote, allowDirectJump);
                                     }
                                 } finally {
                                     outbox.releaseSavingGate();
                                     if (outbox.consumePendingSaveWhileGated()
-                                            && !isFinishing() && !isActivityDestroyedCompat()
+                                            && !isActivityDestroyedCompat()
                                             && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
                                         saveProgress();
                                     }
@@ -7390,7 +7442,7 @@ public class ReaderActivity extends Activity {
                             autoSaveHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (!isFinishing() && !isActivityDestroyedCompat()
+                                    if (!isActivityDestroyedCompat()
                                             && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
                                         saveProgress();
                                     }
@@ -7407,6 +7459,9 @@ public class ReaderActivity extends Activity {
     protected void onPause() {
         super.onPause();
         lastBackgroundElapsedMs = android.os.SystemClock.elapsedRealtime();
+        if (apiClient != null && bookUuid != null) {
+            apiClient.cancelQuickProgressCheck(bookUuid);
+        }
         com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
                 com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
         outbox.pauseTracking();
@@ -7434,7 +7489,20 @@ public class ReaderActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         autoSaveHandler.removeCallbacks(periodicOutboxFlushRunnable);
+        if (apiClient != null && bookUuid != null) {
+            apiClient.cancelQuickProgressCheck(bookUuid);
+        }
         foregroundSyncExecutor.shutdownNow();
+        quickSyncExecutor.shutdownNow();
+        com.onyx.yandexbooks.core.ui.EinkNotice.dismissForActivity(this);
+        for (Dialog d : new ArrayList<>(activeDialogs)) {
+            try {
+                if (d != null && d.isShowing()) {
+                    d.dismiss();
+                }
+            } catch (Throwable ignored) {}
+        }
+        activeDialogs.clear();
         if (cacheManager != null && bookUuid != null) {
             cacheManager.setExtrasReadyListener(bookUuid, null);
         }
@@ -7502,6 +7570,9 @@ public class ReaderActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (event != null && event.getRepeatCount() == 0 && HardwareKeyHandler.isPageKey(keyCode, event)) {
+            try { event.startTracking(); } catch (Throwable ignored) {}
+        }
         if (keyHandler != null && keyHandler.handleKeyDown(keyCode, event)) {
             return true;
         }

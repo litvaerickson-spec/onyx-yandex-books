@@ -58,12 +58,26 @@ public class LocalFileProvider extends ContentProvider {
         }
     }
 
+    private static boolean hasAllowedExtension(String fileName) {
+        if (fileName == null) return false;
+        String lower = fileName.toLowerCase(java.util.Locale.US);
+        return lower.endsWith(".apk")
+                || lower.endsWith(".epub")
+                || lower.endsWith(".fb2")
+                || lower.endsWith(".pdf");
+    }
+
     private boolean isInsideAllowedRoot(Context ctx, File canonicalTarget) {
+        if (!hasAllowedExtension(canonicalTarget.getName())) {
+            return false;
+        }
         String targetPath = canonicalTarget.getAbsolutePath();
         File[] roots = new File[] {
-                ctx.getFilesDir(),
+                new File(ctx.getFilesDir(), "cached_books"),
+                new File(ctx.getFilesDir(), "updates"),
                 ctx.getCacheDir(),
-                ctx.getExternalFilesDir(null),
+                ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                ctx.getExternalFilesDir("Books"),
                 ctx.getExternalCacheDir(),
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                 new File(Environment.getExternalStorageDirectory(), "Books/YandexBooks"),
@@ -100,12 +114,17 @@ public class LocalFileProvider extends ContentProvider {
                     row[i] = file.getName();
                 } else if (OpenableColumns.SIZE.equals(cols[i])) {
                     row[i] = file.length();
+                } else if ("mime_type".equals(cols[i])) {
+                    row[i] = getType(uri);
                 }
             }
             cursor.addRow(row);
             return cursor;
         } catch (FileNotFoundException e) {
-            return new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, 0);
+            String[] cols = (projection != null && projection.length > 0)
+                    ? projection
+                    : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+            return new MatrixCursor(cols, 0);
         }
     }
 

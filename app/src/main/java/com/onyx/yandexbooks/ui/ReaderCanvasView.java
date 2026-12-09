@@ -692,9 +692,12 @@ public class ReaderCanvasView extends View {
             float bottomSafePx = Math.max(dpToPx(offsetDp), config.getPaddingBottomPx());
             float footerY = getHeight() - bottomSafePx - Math.max(0f, ffm.bottom);
             float footerTopLimitY = footerY + ffm.top - dpToPx(6f);
-            float screenLimitY = Math.min(
-                    getHeight() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx(),
-                    footerTopLimitY
+            float screenLimitY = Math.max(
+                    config.getPaddingTopPx() + config.getHeaderReservedHeightPx() + 40f,
+                    Math.min(
+                            getHeight() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx(),
+                            footerTopLimitY
+                    )
             );
 
             // Отрисовка строк и встроенных виньеток текущей страницы

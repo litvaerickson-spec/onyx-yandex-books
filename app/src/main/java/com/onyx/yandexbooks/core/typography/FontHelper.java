@@ -260,9 +260,11 @@ public class FontHelper {
         if (dot > 0) noExt = noExt.substring(0, dot);
         boolean isBold = noExt.endsWith("-bold") || noExt.endsWith("_bold") || noExt.endsWith(" bold")
                 || noExt.endsWith("-bolditalic") || noExt.endsWith("_bolditalic") || noExt.endsWith(" bolditalic")
+                || noExt.endsWith("-bold_italic") || noExt.endsWith("_bold_italic") || noExt.endsWith("-bold-italic")
                 || noExt.endsWith(" bold italic") || noExt.endsWith("-bd") || noExt.endsWith("_bd");
         boolean isItalic = noExt.endsWith("-italic") || noExt.endsWith("_italic") || noExt.endsWith(" italic")
                 || noExt.endsWith("-bolditalic") || noExt.endsWith("_bolditalic") || noExt.endsWith(" bolditalic")
+                || noExt.endsWith("-bold_italic") || noExt.endsWith("_bold_italic") || noExt.endsWith("-bold-italic")
                 || noExt.endsWith(" bold italic") || noExt.endsWith("-oblique") || noExt.endsWith("-it") || noExt.endsWith("_it");
         if (isBold && isItalic) return "bold_italic";
         if (isBold) return "bold";
@@ -365,13 +367,17 @@ public class FontHelper {
             byte[] buf = new byte[8192];
             int r;
             long total = 0;
+            boolean exceededLimit = false;
             while ((r = in.read(buf)) > 0) {
                 total += r;
-                if (total > 24L * 1024L * 1024L) break;
+                if (total > 24L * 1024L * 1024L) {
+                    exceededLimit = true;
+                    break;
+                }
                 out.write(buf, 0, r);
             }
             out.flush();
-            if (dst.exists() && dst.length() > 1024 && hasValidFontMagicHeader(dst)) {
+            if (!exceededLimit && dst.exists() && dst.length() > 1024 && hasValidFontMagicHeader(dst)) {
                 Typeface test = Typeface.createFromFile(dst);
                 if (test != null) {
                     String id = CUSTOM_PREFIX + dst.getAbsolutePath();
@@ -488,7 +494,10 @@ public class FontHelper {
         } else {
             // Ищем шрифт в assets
             for (FontItem item : AVAILABLE_FONTS) {
-                if (item.id.equals(key) && item.assetPath != null && context != null) {
+                if (item.id.equals(key) && item.assetPath != null) {
+                    if (context == null) {
+                        return Typeface.SERIF;
+                    }
                     try {
                         tf = Typeface.createFromAsset(context.getAssets(), item.assetPath);
                     } catch (Throwable t) {

@@ -20,6 +20,15 @@ public class SecurityProvider {
             return true;
         }
 
+        // На Android 10+ (API 29+) системный Conscrypt уже содержит TLS 1.3 и поддерживается Android10Platform (ALPN/session tickets).
+        // Установка старого Conscrypt 2.5.2 поверх системного на API 29+ отключает HTTP/2 ALPN в OkHttp 3.12.
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            isInitialized = true;
+            Log.i(TAG, "API " + android.os.Build.VERSION.SDK_INT + " >= 29: using native platform TLS 1.3 / ALPN provider.");
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "API>=29 native Conscrypt active");
+            return true;
+        }
+
         try {
             // Динамическая загрузка Conscrypt для предотвращения сбоя при отсутствии в classpath
             Class<?> conscryptClass = Class.forName("org.conscrypt.Conscrypt");

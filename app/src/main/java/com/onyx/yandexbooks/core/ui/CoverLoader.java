@@ -87,6 +87,31 @@ public class CoverLoader {
         } catch (Throwable ignored) {}
     }
 
+    public static void clearAllCaches(Context ctx) {
+        if (ctx == null) return;
+        try {
+            CoverLoader loader = instance;
+            if (loader != null) {
+                loader.clearMemoryCache();
+            }
+            File dir = new File(ctx.getApplicationContext().getCacheDir(), "book_covers");
+            if (dir.exists() && dir.isDirectory()) {
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        if (f != null && f.isFile()) {
+                            try { f.delete(); } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static String safeCoverFileName(String bookUuid) {
+        return bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") + ".jpg";
+    }
+
     public void loadCover(final ImageView imageView, final String bookUuid, final String coverUrl, final String title) {
         if (imageView == null || bookUuid == null || bookUuid.isEmpty()) return;
 
@@ -104,6 +129,7 @@ public class CoverLoader {
         imageView.setImageBitmap(placeholder);
 
         final WeakReference<ImageView> imageViewRef = new WeakReference<ImageView>(imageView);
+        final boolean hasNetworkCoverUrl = coverUrl != null && !coverUrl.trim().isEmpty() && !"null".equalsIgnoreCase(coverUrl.trim());
 
         // 2. Фоновая загрузка с диска или сети
         executor.execute(new Runnable() {
@@ -112,7 +138,7 @@ public class CoverLoader {
                 Bitmap bitmap = null;
 
                 // Проверка на диске
-                File diskFile = new File(diskCacheDir, bookUuid + ".jpg");
+                File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
                 if (diskFile.exists() && diskFile.length() > 0) {
                     bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
                     if (bitmap == null) {
@@ -121,7 +147,7 @@ public class CoverLoader {
                 }
 
                 // Загрузка из сети
-                if (bitmap == null && coverUrl != null && !coverUrl.trim().isEmpty() && !coverUrl.equals("null")) {
+                if (bitmap == null && hasNetworkCoverUrl) {
                     bitmap = downloadBitmap(coverUrl, diskFile);
                 }
 
@@ -133,12 +159,16 @@ public class CoverLoader {
                     }
                 }
 
-                if (bitmap == null || bitmap.isRecycled()) {
+                boolean isRealCover = (bitmap != null && !bitmap.isRecycled());
+                if (!isRealCover) {
                     bitmap = createTypographyCover(title);
                 }
 
                 if (bitmap != null && !bitmap.isRecycled()) {
-                    memoryCache.put(bookUuid, bitmap);
+                    // Не кэшируем текстовую заглушку в памяти при наличии URL, чтобы после включения Wi-Fi скачалась реальная обложка
+                    if (isRealCover || !hasNetworkCoverUrl) {
+                        memoryCache.put(bookUuid, bitmap);
+                    }
                     final Bitmap finalBmp = bitmap;
                     mainHandler.post(new Runnable() {
                         @Override

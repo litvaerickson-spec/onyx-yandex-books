@@ -30,6 +30,8 @@ public final class DiagLogger {
     private static File persistFile = null;
     private static final java.util.concurrent.ExecutorService PERSIST_EXEC =
             java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicBoolean PERSIST_SCHEDULED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private DiagLogger() {}
 
@@ -94,8 +96,7 @@ public final class DiagLogger {
         final long nowMs = System.currentTimeMillis();
         String ts = formatTime(nowMs);
         String line = "[" + ts + "] " + body;
-        final String snapshotToSave;
-        final File targetFile;
+        boolean enqueuePersist = false;
         synchronized (LOCK) {
             // Защита от замусоривания кольцевого буфера повторяющимися однотипными ошибками (только для E/-сообщений в пределах 3 последних записей),
             // но события жизненного цикла I/W (например повторная попытка после «Отмена» или цикл синхронизации) не подавляются.
@@ -117,46 +118,96 @@ public final class DiagLogger {
                 RING.pollFirst();
             }
             RING.addLast(line);
-            if (shouldPersist && persistFile != null) {
-                StringBuilder sb = new StringBuilder();
-                int skip = Math.max(0, RING.size() - 40);
-                int idx = 0;
-                for (String entry : RING) {
-                    if (idx++ >= skip) {
-                        if (sb.length() > 0) sb.append('\n');
-                        sb.append(entry);
-                    }
-                }
-                snapshotToSave = sb.toString();
-                targetFile = persistFile;
-            } else {
-                snapshotToSave = null;
-                targetFile = null;
-            }
+            enqueuePersist = (shouldPersist && persistFile != null);
         }
-        if (snapshotToSave != null && targetFile != null) {
+        if (enqueuePersist && PERSIST_SCHEDULED.compareAndSet(false, true)) {
             try {
                 PERSIST_EXEC.execute(new Runnable() {
                     @Override
                     public void run() {
-                        FileOutputStream fos = null;
-                        try {
-                            String trimmed = snapshotToSave;
-                            if (trimmed.length() > MAX_PERSIST_BYTES) {
-                                trimmed = trimmed.substring(trimmed.length() - MAX_PERSIST_BYTES);
-                            }
-                            fos = new FileOutputStream(targetFile, false);
-                            fos.write(trimmed.getBytes("UTF-8"));
-                            fos.flush();
-                        } catch (Throwable ignored) {
-                        } finally {
-                            if (fos != null) {
-                                try { fos.close(); } catch (Throwable ignored) {}
-                            }
-                        }
+                        flushRingTailAtomically();
                     }
                 });
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+                PERSIST_SCHEDULED.set(false);
+            }
+        }
+    }
+
+    private static void flushRingTailAtomically() {
+        FileOutputStream fos = null;
+        File tmp = null;
+        try {
+            PERSIST_SCHEDULED.set(false);
+            final File targetFile;
+            final java.util.ArrayList<String> lines = new java.util.ArrayList<>();
+            synchronized (LOCK) {
+                targetFile = persistFile;
+                if (targetFile == null || RING.isEmpty()) {
+                    return;
+                }
+                int skip = Math.max(0, RING.size() - 40);
+                int idx = 0;
+                for (String entry : RING) {
+                    if (idx++ >= skip) {
+                        lines.add(entry);
+                    }
+                }
+            }
+            // Обрезаем хвост построчно, чтобы суммарный размер в UTF-8 не превышал MAX_PERSIST_BYTES
+            java.nio.charset.Charset utf8 = java.nio.charset.Charset.forName("UTF-8");
+            java.util.ArrayList<String> kept = new java.util.ArrayList<>(lines.size());
+            int totalBytes = 0;
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String item = lines.get(i);
+                int itemBytes = item.getBytes(utf8).length + (kept.isEmpty() ? 0 : 1);
+                if (totalBytes + itemBytes > MAX_PERSIST_BYTES) {
+                    if (kept.isEmpty()) {
+                        byte[] raw = item.getBytes(utf8);
+                        int start = Math.max(0, raw.length - MAX_PERSIST_BYTES);
+                        while (start < raw.length && (raw[start] & 0xC0) == 0x80) start++;
+                        kept.add(new String(raw, start, raw.length - start, utf8));
+                    }
+                    break;
+                }
+                kept.add(item);
+                totalBytes += itemBytes;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = kept.size() - 1; i >= 0; i--) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(kept.get(i));
+            }
+            File parent = targetFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            tmp = new File(parent, DIAG_TAIL_FILE + ".tmp");
+            fos = new FileOutputStream(tmp, false);
+            fos.write(sb.toString().getBytes(utf8));
+            fos.flush();
+            fos.close();
+            fos = null;
+            if (targetFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                targetFile.delete();
+            }
+            if (!tmp.renameTo(targetFile)) {
+                FileOutputStream direct = null;
+                try {
+                    direct = new FileOutputStream(targetFile, false);
+                    direct.write(sb.toString().getBytes(utf8));
+                    direct.flush();
+                } finally {
+                    if (direct != null) { try { direct.close(); } catch (Throwable ignored) {} }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+            if (tmp != null && tmp.exists()) {
+                try { tmp.delete(); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -190,8 +241,19 @@ public final class DiagLogger {
     }
 
     public static void clear() {
+        final File toDelete;
         synchronized (LOCK) {
             RING.clear();
+            toDelete = persistFile;
+        }
+        PERSIST_SCHEDULED.set(false);
+        if (toDelete != null) {
+            try {
+                if (toDelete.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    toDelete.delete();
+                }
+            } catch (Throwable ignored) {}
         }
     }
 

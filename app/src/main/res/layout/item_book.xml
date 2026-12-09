@@ -134,7 +134,7 @@
             android:text="О книге"
             android:textSize="11sp"
             android:textStyle="bold"
-            android:textColor="@color/eink_black"
+            android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:includeFontPadding="false"
             android:singleLine="true"

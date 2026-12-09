@@ -67,6 +67,22 @@ public final class EinkNotice {
         return true;
     }
 
+    public static void dismissForActivity(Activity activity) {
+        if (activity == null) return;
+        Dialog cur = sCurrentDialog;
+        if (cur != null) {
+            try {
+                Context ctx = cur.getContext();
+                if (ctx == activity || (ctx instanceof android.content.ContextWrapper && ((android.content.ContextWrapper) ctx).getBaseContext() == activity)) {
+                    if (cur.isShowing()) {
+                        cur.dismiss();
+                    }
+                    sCurrentDialog = null;
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private static boolean handleNoticeDialogKey(final Dialog dialog, final EinkScrollView scrollView,
                                                  final Runnable onConfirm, final Runnable onCancel,
                                                  int keyCode, KeyEvent event) {
@@ -177,6 +193,17 @@ public final class EinkNotice {
         try {
             final Dialog dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setCanceledOnTouchOutside(false);
+            if (onCancel != null) {
+                dialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override
+                    public void onCancel(DialogInterface d) {
+                        try {
+                            onCancel.run();
+                        } catch (Exception ignored) {}
+                    }
+                });
+            }
 
             Window window = dialog.getWindow();
             if (window != null) {
@@ -363,6 +390,17 @@ public final class EinkNotice {
         try {
             final Dialog dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setCanceledOnTouchOutside(false);
+            if (onDismiss != null) {
+                dialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override
+                    public void onCancel(DialogInterface d) {
+                        try {
+                            onDismiss.run();
+                        } catch (Exception ignored) {}
+                    }
+                });
+            }
 
             Window window = dialog.getWindow();
             if (window != null) {

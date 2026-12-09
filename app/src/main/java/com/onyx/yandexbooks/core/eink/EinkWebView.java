@@ -131,7 +131,8 @@ public class EinkWebView extends WebView {
         if (viewHeight <= 0) return false;
         int step = Math.max(1, (int) (viewHeight * 0.75f));
         int currentY = getScrollY();
-        int targetY = down ? currentY + step : Math.max(0, currentY - step);
+        int maxY = Math.max(0, computeVerticalScrollRange() - computeVerticalScrollExtent());
+        int targetY = down ? Math.min(maxY, currentY + step) : Math.max(0, currentY - step);
         scrollTo(getScrollX(), targetY);
         View root = getRootView();
         if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {

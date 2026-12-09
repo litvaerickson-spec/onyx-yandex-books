@@ -26,7 +26,8 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
     private static final int MAX_CRASH_BYTES = 14 * 1024;
     private static final Charset UTF_8 = Charset.forName("UTF-8");
 
-    private static boolean installed = false;
+    private static final java.util.concurrent.atomic.AtomicBoolean INSTALLED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private final Context appContext;
     private final Thread.UncaughtExceptionHandler previousHandler;
@@ -36,8 +37,8 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
         this.previousHandler = previousHandler;
     }
 
-    public static synchronized void install(Context context) {
-        if (installed || context == null) {
+    public static void install(Context context) {
+        if (INSTALLED.get() || context == null) {
             return;
         }
         try {
@@ -45,13 +46,14 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
         } catch (Throwable ignored) {}
         Thread.UncaughtExceptionHandler current = Thread.getDefaultUncaughtExceptionHandler();
         if (current instanceof CrashHandler) {
-            installed = true;
+            INSTALLED.set(true);
             return;
         }
-        CrashHandler handler = new CrashHandler(context, current);
-        Thread.setDefaultUncaughtExceptionHandler(handler);
-        installed = true;
-        DiagLogger.i(TAG, "CrashHandler installed");
+        if (INSTALLED.compareAndSet(false, true)) {
+            CrashHandler handler = new CrashHandler(context, current);
+            Thread.setDefaultUncaughtExceptionHandler(handler);
+            DiagLogger.i(TAG, "CrashHandler installed");
+        }
     }
 
     @Override
@@ -83,25 +85,45 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
         long usedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
         long maxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
 
-        StringWriter sw = new StringWriter();
-        PrintWriter pw = new PrintWriter(sw);
-        throwable.printStackTrace(pw);
-        pw.flush();
+        String text;
+        if (throwable instanceof OutOfMemoryError) {
+            // Быстрый путь при OOM без выделения крупных буферов кольцевого лога
+            StringBuilder oom = new StringBuilder(512);
+            oom.append("Device: ").append(safe(Build.MANUFACTURER)).append(' ').append(safe(Build.MODEL)).append('\n');
+            oom.append("Android: ").append(safe(Build.VERSION.RELEASE)).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+            oom.append("App: v").append(appVer).append(" (build ").append(verCode).append(")\n");
+            oom.append("Heap: ").append(usedMb).append('/').append(maxMb).append(" MB | Thread: ")
+                    .append(thread != null ? thread.getName() : "unknown").append('\n');
+            oom.append("OutOfMemoryError: ").append(throwable.getMessage() != null ? throwable.getMessage() : "heap exhausted").append('\n');
+            StackTraceElement[] frames = throwable.getStackTrace();
+            if (frames != null) {
+                int lim = Math.min(8, frames.length);
+                for (int i = 0; i < lim; i++) {
+                    oom.append("  at ").append(frames[i].toString()).append('\n');
+                }
+            }
+            text = DiagSanitizer.capLength(DiagSanitizer.sanitize(oom.toString()), 2048);
+        } else {
+            StringWriter sw = new StringWriter();
+            PrintWriter pw = new PrintWriter(sw);
+            throwable.printStackTrace(pw);
+            pw.flush();
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("Device: ").append(safe(Build.MANUFACTURER)).append(" ").append(safe(Build.MODEL))
-                .append(" (").append(safe(Build.DEVICE)).append(" / ").append(safe(Build.CPU_ABI)).append(")\n");
-        sb.append("Android: ").append(safe(Build.VERSION.RELEASE))
-                .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
-        sb.append("App: v").append(appVer).append(" (build ").append(verCode).append(")\n");
-        sb.append(String.format(Locale.US, "Heap: %d/%d MB | Thread: %s\n",
-                usedMb, maxMb, thread != null ? thread.getName() : "unknown"));
-        sb.append("--- STACKTRACE ---\n");
-        sb.append(DiagSanitizer.sanitize(sw.toString()));
-        sb.append("\n--- RECENT LOGS ---\n");
-        sb.append(DiagLogger.dumpFormatted());
+            StringBuilder sb = new StringBuilder();
+            sb.append("Device: ").append(safe(Build.MANUFACTURER)).append(" ").append(safe(Build.MODEL))
+                    .append(" (").append(safe(Build.DEVICE)).append(" / ").append(safe(Build.CPU_ABI)).append(")\n");
+            sb.append("Android: ").append(safe(Build.VERSION.RELEASE))
+                    .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+            sb.append("App: v").append(appVer).append(" (build ").append(verCode).append(")\n");
+            sb.append(String.format(Locale.US, "Heap: %d/%d MB | Thread: %s\n",
+                    usedMb, maxMb, thread != null ? thread.getName() : "unknown"));
+            sb.append("--- STACKTRACE ---\n");
+            sb.append(DiagSanitizer.sanitize(sw.toString()));
+            sb.append("\n--- RECENT LOGS ---\n");
+            sb.append(DiagLogger.dumpFormatted());
 
-        String text = DiagSanitizer.capLength(DiagSanitizer.sanitize(sb.toString()), MAX_CRASH_BYTES);
+            text = DiagSanitizer.capLength(DiagSanitizer.sanitize(sb.toString()), MAX_CRASH_BYTES);
+        }
         File target = getCrashFile(context);
         File tmp = new File(target.getParentFile(), CRASH_FILE_NAME + ".tmp");
         FileOutputStream fos = null;

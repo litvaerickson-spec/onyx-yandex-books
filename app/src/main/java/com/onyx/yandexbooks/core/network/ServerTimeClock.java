@@ -33,6 +33,9 @@ public class ServerTimeClock {
     private volatile String subscriptionCountry = "";
     private volatile boolean loadedFromDb = false;
 
+    private volatile long lastPersistedOffsetMs = Long.MIN_VALUE;
+    private volatile long lastPersistedAtMs = 0L;
+
     public static synchronized ServerTimeClock getInstance() {
         if (instance == null) {
             instance = new ServerTimeClock();
@@ -43,7 +46,7 @@ public class ServerTimeClock {
     private ServerTimeClock() {
     }
 
-    private synchronized void ensureLoadedFromDb() {
+    private void ensureLoadedFromDb() {
         if (loadedFromDb) return;
         try {
             YandexBooksApp app = YandexBooksApp.getInstance();
@@ -52,10 +55,24 @@ public class ServerTimeClock {
             String off = db.getSyncMeta(META_OFFSET, "0");
             String ts = db.getSyncMeta(META_SYNCED_AT, "0");
             String country = db.getSyncMeta(META_COUNTRY, "");
-            try { offsetMs = Long.parseLong(off); } catch (Throwable ignored) {}
-            try { syncedAtSystemMs = Long.parseLong(ts); } catch (Throwable ignored) {}
-            if (country != null) subscriptionCountry = country.trim();
-            loadedFromDb = true;
+            long parsedOff = 0L;
+            long parsedTs = 0L;
+            try { parsedOff = Long.parseLong(off); } catch (Throwable ignored) {}
+            try { parsedTs = Long.parseLong(ts); } catch (Throwable ignored) {}
+            synchronized (this) {
+                if (!loadedFromDb) {
+                    if (syncedAtSystemMs <= 0L && parsedTs > 0L) {
+                        offsetMs = parsedOff;
+                        syncedAtSystemMs = parsedTs;
+                        lastPersistedOffsetMs = parsedOff;
+                        lastPersistedAtMs = parsedTs;
+                    }
+                    if ((subscriptionCountry == null || subscriptionCountry.isEmpty()) && country != null) {
+                        subscriptionCountry = country.trim();
+                    }
+                    loadedFromDb = true;
+                }
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -64,9 +81,11 @@ public class ServerTimeClock {
         this.syncedAtSystemMs = 0L;
         this.subscriptionCountry = "";
         this.loadedFromDb = false;
+        this.lastPersistedOffsetMs = Long.MIN_VALUE;
+        this.lastPersistedAtMs = 0L;
     }
 
-    public synchronized void updateFromHttpDate(String rfc1123DateHeader, long rttMs) {
+    public void updateFromHttpDate(String rfc1123DateHeader, long rttMs) {
         if (rfc1123DateHeader == null || rfc1123DateHeader.trim().isEmpty()) return;
         ensureLoadedFromDb();
         long serverEpochMs = parseRfc1123DateMs(rfc1123DateHeader.trim());
@@ -75,24 +94,43 @@ public class ServerTimeClock {
         updateFromServerEpochMs(serverEpochMs, rttMs, nowSys);
     }
 
-    public synchronized void updateFromServerEpochMs(long serverEpochMs, long rttMs, long currentSystemMs) {
+    public void updateFromServerEpochMs(long serverEpochMs, long rttMs, long currentSystemMs) {
         long safeRtt = Math.max(0L, Math.min(rttMs, 60_000L));
         long estimatedServerNowMs = serverEpochMs + (safeRtt / 2L);
         long newOffset = estimatedServerNowMs - currentSystemMs;
-        if (syncedAtSystemMs > 0L && Math.abs(newOffset - offsetMs) > CLOCK_JUMP_THRESHOLD_MS) {
-            DiagLogger.w(TAG, "System clock jump detected: oldOffset=" + offsetMs + "ms, newOffset=" + newOffset + "ms");
+        boolean persistNow = false;
+        synchronized (this) {
+            if (syncedAtSystemMs > 0L && Math.abs(newOffset - offsetMs) > CLOCK_JUMP_THRESHOLD_MS) {
+                DiagLogger.w(TAG, "System clock jump detected: oldOffset=" + offsetMs + "ms, newOffset=" + newOffset + "ms");
+            }
+            this.offsetMs = newOffset;
+            this.syncedAtSystemMs = currentSystemMs;
+            if (lastPersistedAtMs <= 0L
+                    || Math.abs(newOffset - lastPersistedOffsetMs) >= 2_000L
+                    || Math.abs(currentSystemMs - lastPersistedAtMs) >= 60_000L) {
+                lastPersistedOffsetMs = newOffset;
+                lastPersistedAtMs = currentSystemMs;
+                persistNow = true;
+            }
         }
-        this.offsetMs = newOffset;
-        this.syncedAtSystemMs = currentSystemMs;
-        persistMeta(META_OFFSET, String.valueOf(newOffset));
-        persistMeta(META_SYNCED_AT, String.valueOf(currentSystemMs));
+        // Пишем в SQLite строго вне synchronized(this), исключая AB-BA deadlock с DatabaseHelper
+        if (persistNow) {
+            persistMeta(META_OFFSET, String.valueOf(newOffset));
+            persistMeta(META_SYNCED_AT, String.valueOf(currentSystemMs));
+        }
     }
 
-    public synchronized void setSubscriptionCountry(String country) {
+    public void setSubscriptionCountry(String country) {
         ensureLoadedFromDb();
         String safe = (country != null) ? country.trim().toUpperCase(Locale.US) : "";
-        if (!safe.isEmpty() && !safe.equals(this.subscriptionCountry)) {
-            this.subscriptionCountry = safe;
+        boolean changed = false;
+        synchronized (this) {
+            if (!safe.isEmpty() && !safe.equals(this.subscriptionCountry)) {
+                this.subscriptionCountry = safe;
+                changed = true;
+            }
+        }
+        if (changed) {
             persistMeta(META_COUNTRY, safe);
         }
     }

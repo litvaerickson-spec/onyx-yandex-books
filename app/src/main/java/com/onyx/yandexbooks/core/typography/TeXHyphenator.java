@@ -76,15 +76,25 @@ public class TeXHyphenator {
 
         if (corePoints == null) {
             corePoints = new ArrayList<>();
-            // Запрещаем оставлять или переносить 1 букву: минимум 2 буквы слева (i >= 2) и 2 справа (i <= coreLen - 2)
+            // Запрещаем оставлять или переносить 1 букву внутри каждого буквенного слова/сегмента
             for (int i = 2; i <= coreLen - 2; i++) {
                 char c1 = lowerCore.charAt(i - 1);
                 char c2 = lowerCore.charAt(i);
 
                 // Если в слове уже есть дефис ("кто-то", "по-настоящему"), можно разделить прямо после него,
-                // если обе части содержат хотя бы 2 буквы (или 1-я часть с дефисом и гласной)
+                // только если оба прилегающих буквенных сегмента содержат >= 2 букв и хотя бы 1 гласную
                 if (c1 == '-') {
-                    if (i >= 3 && (coreLen - i) >= 2 && hasVowel(lowerCore, 0, i - 1) && hasVowel(lowerCore, i, coreLen)) {
+                    int prevStart = i - 1;
+                    while (prevStart > 0 && Character.isLetter(lowerCore.charAt(prevStart - 1))) {
+                        prevStart--;
+                    }
+                    int nextEnd = i;
+                    while (nextEnd < coreLen && Character.isLetter(lowerCore.charAt(nextEnd))) {
+                        nextEnd++;
+                    }
+                    if (((i - 1) - prevStart) >= 2 && (nextEnd - i) >= 2
+                            && hasVowel(lowerCore, prevStart, i - 1)
+                            && hasVowel(lowerCore, i, nextEnd)) {
                         corePoints.add(i);
                     }
                     continue;
@@ -96,20 +106,35 @@ public class TeXHyphenator {
                     continue;
                 }
 
+                // Изолируем текущий непрерывный буквенный сегмент [segStart, segEnd),
+                // чтобы неразрывные пробелы (\u00A0), дефисы и тире не маскировали 1 букву на краю слова
+                int segStart = i - 1;
+                while (segStart > 0 && Character.isLetter(lowerCore.charAt(segStart - 1))) {
+                    segStart--;
+                }
+                int segEnd = i + 1;
+                while (segEnd < coreLen && Character.isLetter(lowerCore.charAt(segEnd))) {
+                    segEnd++;
+                }
+                if ((i - segStart) < 2 || (segEnd - i) < 2) {
+                    continue;
+                }
+
                 // Нельзя отделять ь, ъ и й от предшествующей буквы
                 if (SIGNS_RU.indexOf(c2) >= 0 || c2 == 'й') {
                     continue;
                 }
 
                 boolean validBySyllable = false;
-                char c3 = (i + 1 < coreLen) ? lowerCore.charAt(i + 1) : '\0';
+                char c3 = (i + 1 < segEnd) ? lowerCore.charAt(i + 1) : '\0';
 
                 // Правило 1: Гласная + Согласная + Гласная -> перенос перед согласной (мо-ло-ко)
                 if (isVowel(c1) && isConsonant(c2) && c3 != '\0' && isVowel(c3)) {
                     validBySyllable = true;
                 }
                 // Правило 2: Между двумя согласными при гласной до них и после (кар-та)
-                else if (isConsonant(c1) && isConsonant(c2) && c3 != '\0' && isVowel(c3) && isVowel(lowerCore.charAt(i - 2))) {
+                else if (isConsonant(c1) && isConsonant(c2) && c3 != '\0' && isVowel(c3)
+                        && (i - 2) >= segStart && isVowel(lowerCore.charAt(i - 2))) {
                     if (c1 != 'й') {
                         validBySyllable = true;
                     }
@@ -123,13 +148,8 @@ public class TeXHyphenator {
                     continue;
                 }
 
-                // В обеих переносимых частях слова обязана быть хотя бы одна гласная буква
-                if (!hasVowel(lowerCore, 0, i) || !hasVowel(lowerCore, i, coreLen)) {
-                    continue;
-                }
-
-                // Проверяем, что в каждой части не менее 2 букв (с учетом возможного дефиса внутри)
-                if (countLetters(lowerCore, 0, i) < 2 || countLetters(lowerCore, i, coreLen) < 2) {
+                // В обеих переносимых частях этого буквенного сегмента обязана быть хотя бы одна гласная
+                if (!hasVowel(lowerCore, segStart, i) || !hasVowel(lowerCore, i, segEnd)) {
                     continue;
                 }
 

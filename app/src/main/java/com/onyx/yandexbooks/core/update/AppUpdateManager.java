@@ -104,7 +104,130 @@ public class AppUpdateManager {
         public String apkDownloadUrl;// Direct download URL
         public String apkFileName;   // e.g. "yandex-books-lite-v1.3.0.apk"
         public long apkSize;         // bytes
+        public String expectedSha256;// optional SHA-256 hex digest from release/version.json
         public boolean prerelease;   // true для тестовых сборок (pre-release / beta / alpha / rc)
+    }
+
+    public static String sanitizeApkFileName(String rawName, String fallbackTag) {
+        String name = rawName != null ? new File(rawName.trim()).getName() : "";
+        name = name.replaceAll("[^A-Za-z0-9._() -]", "-").trim();
+        while (name.startsWith(".")) {
+            name = name.substring(1);
+        }
+        if (name.isEmpty() || name.contains("..")) {
+            String safeTag = (fallbackTag != null && !fallbackTag.trim().isEmpty())
+                    ? fallbackTag.trim().replaceAll("[^A-Za-z0-9._-]", "-")
+                    : "update";
+            name = "yandex-books-lite-" + safeTag + ".apk";
+        }
+        if (!name.toLowerCase(java.util.Locale.US).endsWith(".apk")) {
+            name = name + ".apk";
+        }
+        return name;
+    }
+
+    public static boolean isTrustedReleaseDownloadUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri uri = Uri.parse(url.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null) return false;
+            String lower = host.toLowerCase(java.util.Locale.US);
+            return lower.equals("github.com")
+                    || lower.endsWith(".github.com")
+                    || lower.equals("githubusercontent.com")
+                    || lower.endsWith(".githubusercontent.com");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String extractSha256FromText(String text) {
+        if (TextUtils.isEmpty(text)) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)(?:sha-?256[^a-f0-9]{0,24})?\\b([a-f0-9]{64})\\b")
+                .matcher(text);
+        if (m.find()) {
+            return m.group(1).toLowerCase(java.util.Locale.US);
+        }
+        return "";
+    }
+
+    private static String computeFileSha256(File file) {
+        if (file == null || !file.exists()) return "";
+        java.io.InputStream fis = null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            fis = new java.io.FileInputStream(file);
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = fis.read(buf)) != -1) {
+                md.update(buf, 0, r);
+            }
+            byte[] dig = md.digest();
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) {
+                sb.append(String.format(java.util.Locale.US, "%02x", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (fis != null) {
+                try { fis.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    public static boolean verifyApkSignatureAndPackage(Context context, File apkFile) {
+        if (context == null || apkFile == null || !apkFile.exists()) return false;
+        try {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            PackageInfo archiveInfo = pm.getPackageArchiveInfo(
+                    apkFile.getAbsolutePath(),
+                    android.content.pm.PackageManager.GET_SIGNATURES);
+            if (archiveInfo == null || !context.getPackageName().equals(archiveInfo.packageName)) {
+                return false;
+            }
+            PackageInfo installedInfo = pm.getPackageInfo(
+                    context.getPackageName(),
+                    android.content.pm.PackageManager.GET_SIGNATURES);
+            if (installedInfo != null && installedInfo.signatures != null && installedInfo.signatures.length > 0) {
+                if (archiveInfo.signatures == null || archiveInfo.signatures.length == 0) {
+                    return false;
+                }
+                for (android.content.pm.Signature archSig : archiveInfo.signatures) {
+                    for (android.content.pm.Signature instSig : installedInfo.signatures) {
+                        if (archSig != null && archSig.equals(instSig)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "APK signature check failed: " + t.getMessage());
+            return false;
+        }
+    }
+
+    public static String verifyDownloadedApkSecurity(Context context, File apkFile, String expectedSha256) {
+        if (!isValidApkArchive(apkFile)) {
+            return "Загруженный файл поврежден и не является корректным APK";
+        }
+        if (!TextUtils.isEmpty(expectedSha256)) {
+            String actualSha = computeFileSha256(apkFile);
+            if (actualSha.isEmpty() || !actualSha.equalsIgnoreCase(expectedSha256.trim())) {
+                return "Контрольная сумма SHA-256 загруженного APK не совпадает";
+            }
+        }
+        if (context != null && !verifyApkSignatureAndPackage(context.getApplicationContext(), apkFile)) {
+            return "Пакет или цифровая подпись загруженного APK не совпадает с приложением";
+        }
+        return null;
     }
 
     public static boolean isPrereleaseTag(String tag) {
@@ -144,6 +267,10 @@ public class AppUpdateManager {
         if (latestTag == null || currentVersion == null) return false;
         String l = latestTag.trim().replaceAll("^[vV]", "");
         String c = currentVersion.trim().replaceAll("^[vV]", "");
+        int lPlus = l.indexOf('+');
+        if (lPlus >= 0) l = l.substring(0, lPlus);
+        int cPlus = c.indexOf('+');
+        if (cPlus >= 0) c = c.substring(0, cPlus);
         if (l.equalsIgnoreCase(c)) return false;
 
         int lDash = l.indexOf('-');
@@ -185,13 +312,37 @@ public class AppUpdateManager {
                 } else if (lNum != cNum) {
                     return !lNum; // по SemVer нечисловые идентификаторы старше числовых
                 } else {
-                    int cmp = li.compareToIgnoreCase(ci);
+                    int cmp = compareAlnumIdentifier(li, ci);
                     if (cmp != 0) return cmp > 0;
                 }
             }
             return lPreIds.length > cPreIds.length;
         }
         return false;
+    }
+
+    private static int compareAlnumIdentifier(String a, String b) {
+        int ia = 0, ib = 0;
+        while (ia < a.length() && ib < b.length()) {
+            char ca = Character.toLowerCase(a.charAt(ia));
+            char cb = Character.toLowerCase(b.charAt(ib));
+            boolean da = ca >= '0' && ca <= '9';
+            boolean db = cb >= '0' && cb <= '9';
+            if (da && db) {
+                int sa = ia;
+                while (ia < a.length() && a.charAt(ia) >= '0' && a.charAt(ia) <= '9') ia++;
+                int sb = ib;
+                while (ib < b.length() && b.charAt(ib) >= '0' && b.charAt(ib) <= '9') ib++;
+                int va = parseIntSafe(a.substring(sa, ia));
+                int vb = parseIntSafe(b.substring(sb, ib));
+                if (va != vb) return va > vb ? 1 : -1;
+            } else {
+                if (ca != cb) return ca > cb ? 1 : -1;
+                ia++;
+                ib++;
+            }
+        }
+        return a.length() == b.length() ? 0 : (a.length() > b.length() ? 1 : -1);
     }
 
     private static boolean isAsciiDigits(String s) {
@@ -244,8 +395,14 @@ public class AppUpdateManager {
         String directApkUrl = json.optString("apkUrl", "");
         if (!TextUtils.isEmpty(directApkUrl)) {
             release.apkDownloadUrl = directApkUrl;
-            release.apkFileName = json.optString("apkFileName", "yandex-books-lite-" + release.tagName + ".apk");
+            release.apkFileName = sanitizeApkFileName(
+                    json.optString("apkFileName", "yandex-books-lite-" + release.tagName + ".apk"),
+                    release.tagName);
             release.apkSize = json.optLong("apkSize", 0);
+            String sha = json.optString("sha256", "");
+            if (TextUtils.isEmpty(sha)) sha = json.optString("apkSha256", "");
+            if (TextUtils.isEmpty(sha)) sha = extractSha256FromText(release.body);
+            release.expectedSha256 = sha;
             return release;
         }
 
@@ -258,8 +415,11 @@ public class AppUpdateManager {
                 String assetName = asset.optString("name", "");
                 if (assetName.endsWith(".apk")) {
                     release.apkDownloadUrl = asset.optString("browser_download_url", "");
-                    release.apkFileName = assetName;
+                    release.apkFileName = sanitizeApkFileName(assetName, release.tagName);
                     release.apkSize = asset.optLong("size", 0);
+                    String sha = asset.optString("sha256", "");
+                    if (TextUtils.isEmpty(sha)) sha = extractSha256FromText(release.body);
+                    release.expectedSha256 = sha;
                     break;
                 }
             }
@@ -345,33 +505,39 @@ public class AppUpdateManager {
                     }
                 }
 
-                // Стратегия 2: Fallback на raw.githubusercontent.com version.json (без лимитов GitHub API)
-                if (foundRelease == null) {
-                    Response response2 = null;
-                    try {
-                        Request request = new Request.Builder()
-                                .url(GITHUB_RAW_VERSION_URL)
-                                .header("User-Agent", "OnyxYandexBooks-App/" + currentVer)
-                                .header("Cache-Control", "no-cache")
-                                .build();
-                        response2 = client.newCall(request).execute();
-                        if (response2.isSuccessful() && response2.body() != null) {
-                            anyHttp200 = true;
-                            String jsonStr = response2.body().string();
-                            JSONObject json = new JSONObject(jsonStr);
-                            syncRemoteConfigFromVersionJson(context, json);
-                            ReleaseInfo candidate = parseReleaseFromJson(json);
+                // Стратегия 2: Запрашиваем version.json на raw.githubusercontent.com для актуализации конфигурации
+                // (reportUrl / supportUrl / expectedSha256) и fallback-метаданных релиза.
+                Response response2 = null;
+                try {
+                    Request request = new Request.Builder()
+                            .url(GITHUB_RAW_VERSION_URL)
+                            .header("User-Agent", "OnyxYandexBooks-App/" + currentVer)
+                            .header("Cache-Control", "no-cache")
+                            .build();
+                    response2 = client.newCall(request).execute();
+                    if (response2.isSuccessful() && response2.body() != null) {
+                        anyHttp200 = true;
+                        String jsonStr = response2.body().string();
+                        JSONObject json = new JSONObject(jsonStr);
+                        syncRemoteConfigFromVersionJson(context, json);
+                        ReleaseInfo candidate = parseReleaseFromJson(json);
+                        if (foundRelease == null) {
                             if (candidate != null && (includePrereleases || !candidate.prerelease)) {
                                 foundRelease = candidate;
                             }
+                        } else if (candidate != null && TextUtils.isEmpty(foundRelease.expectedSha256)
+                                && !TextUtils.isEmpty(candidate.expectedSha256)
+                                && foundRelease.versionName != null
+                                && foundRelease.versionName.equalsIgnoreCase(candidate.versionName)) {
+                            foundRelease.expectedSha256 = candidate.expectedSha256;
                         }
-                    } catch (Exception e) {
-                        Log.w(TAG, "Raw version.json fallback failed", e);
-                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Raw version.json failed: " + e.getMessage());
-                    } finally {
-                        if (response2 != null) {
-                            try { response2.close(); } catch (Throwable ignored) {}
-                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Raw version.json fetch failed", e);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Raw version.json failed: " + e.getMessage());
+                } finally {
+                    if (response2 != null) {
+                        try { response2.close(); } catch (Throwable ignored) {}
                     }
                 }
 
@@ -842,6 +1008,11 @@ public class AppUpdateManager {
      */
     public void downloadAndInstallApk(final Activity activity, final ReleaseInfo release) {
         if (!isActivityAlive(activity) || release == null) return;
+        final Context appCtx = activity.getApplicationContext();
+
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicReference<okhttp3.Call> activeCallRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
         final ProgressDialog progressDialog = new ProgressDialog(activity);
         progressDialog.setTitle("Яндекс Книги");
@@ -849,7 +1020,24 @@ public class AppUpdateManager {
         progressDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         progressDialog.setMax(100);
         progressDialog.setProgress(0);
-        progressDialog.setCancelable(false);
+        progressDialog.setCancelable(true);
+        progressDialog.setCanceledOnTouchOutside(false);
+        progressDialog.setButton(DialogInterface.BUTTON_NEGATIVE, "Отмена", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                cancelled.set(true);
+                okhttp3.Call c = activeCallRef.get();
+                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+            }
+        });
+        progressDialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+            @Override
+            public void onCancel(DialogInterface dialog) {
+                cancelled.set(true);
+                okhttp3.Call c = activeCallRef.get();
+                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+            }
+        });
         if (progressDialog.getWindow() != null) {
             progressDialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
@@ -864,31 +1052,32 @@ public class AppUpdateManager {
                 InputStream in = null;
                 FileOutputStream out = null;
                 try {
-                    // Очищаем все устаревшие установочные APK перед новой загрузкой
-                    final String fname = release.apkFileName != null ? release.apkFileName : "yandex-books-update.apk";
+                    if (!isTrustedReleaseDownloadUrl(release.apkDownloadUrl)) {
+                        throw new Exception("Недопустимый источник загрузки обновления (требуется HTTPS GitHub)");
+                    }
+                    final String fname = sanitizeApkFileName(release.apkFileName, release.tagName);
                     clearPendingDowngrade(activity);
                     cleanupObsoleteApksSync(activity, fname);
 
-                    // Для прямого OTA-обновления сохраняем APK во временный кэш приложения,
-                    // чтобы не захламлять публичную папку /sdcard/Download при подключении по USB.
                     File downloadDir = resolveOtaStagingDir(activity);
-
                     targetFile = new File(downloadDir, fname);
                     tmpFile = new File(downloadDir, fname + ".tmp");
 
                     boolean alreadyDownloaded = targetFile.exists()
                             && release.apkSize > 0
                             && targetFile.length() == release.apkSize
-                            && isValidApkArchive(targetFile);
+                            && verifyDownloadedApkSecurity(appCtx, targetFile, release.expectedSha256) == null;
 
                     if (!alreadyDownloaded) {
-                        OkHttpClient client = HttpClientFactory.getClient();
+                        OkHttpClient client = HttpClientFactory.getDownloadClient();
                         Request request = new Request.Builder()
                                 .url(release.apkDownloadUrl)
-                                .header("User-Agent", "OnyxYandexBooks-App/" + getCurrentVersionName(activity))
+                                .header("User-Agent", "OnyxYandexBooks-App/" + getCurrentVersionName(appCtx))
                                 .build();
 
-                        response = client.newCall(request).execute();
+                        okhttp3.Call call = client.newCall(request);
+                        activeCallRef.set(call);
+                        response = call.execute();
                         if (!response.isSuccessful() || response.body() == null) {
                             throw new Exception("HTTP " + (response != null ? response.code() + " " + response.message() : "null"));
                         }
@@ -902,25 +1091,32 @@ public class AppUpdateManager {
                         out = new FileOutputStream(tmpFile);
                         byte[] buffer = new byte[8192];
                         long totalRead = 0;
+                        int lastUiPct = -1;
+                        long lastUiPostMs = 0L;
                         int read;
 
-                        while ((read = in.read(buffer)) != -1) {
+                        while (!cancelled.get() && (read = in.read(buffer)) != -1) {
                             out.write(buffer, 0, read);
                             totalRead += read;
                             if (contentLength > 0) {
                                 final int pct = Math.min(100, (int) ((totalRead * 100) / contentLength));
-                                final long curBytes = totalRead;
-                                final long totBytes = contentLength;
-                                mainHandler.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (isActivityAlive(activity) && progressDialog.isShowing()) {
-                                            progressDialog.setProgress(pct);
-                                            progressDialog.setMessage(String.format("Скачивание: %d%% (%.1f / %.1f МБ)",
-                                                    pct, curBytes / (1024.0 * 1024.0), totBytes / (1024.0 * 1024.0)));
+                                long nowMs = System.currentTimeMillis();
+                                if (pct != lastUiPct && (nowMs - lastUiPostMs >= 150L || pct == 100)) {
+                                    lastUiPct = pct;
+                                    lastUiPostMs = nowMs;
+                                    final long curBytes = totalRead;
+                                    final long totBytes = contentLength;
+                                    mainHandler.post(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (isActivityAlive(activity) && progressDialog.isShowing()) {
+                                                progressDialog.setProgress(pct);
+                                                progressDialog.setMessage(String.format("Скачивание: %d%% (%.1f / %.1f МБ)",
+                                                        pct, curBytes / (1024.0 * 1024.0), totBytes / (1024.0 * 1024.0)));
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
                         }
 
@@ -932,11 +1128,25 @@ public class AppUpdateManager {
                         response.close();
                         response = null;
 
+                        if (cancelled.get()) {
+                            if (tmpFile.exists()) tmpFile.delete();
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (progressDialog.isShowing()) {
+                                        try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                    }
+                                }
+                            });
+                            return;
+                        }
+
                         if (totalRead <= 0 || (release.apkSize > 0 && totalRead != release.apkSize)) {
                             throw new Exception("Размер загруженного APK не совпадает (" + totalRead + " / " + release.apkSize + ")");
                         }
-                        if (!isValidApkArchive(tmpFile)) {
-                            throw new Exception("Загруженный файл поврежден и не является корректным APK");
+                        String secErr = verifyDownloadedApkSecurity(appCtx, tmpFile, release.expectedSha256);
+                        if (secErr != null) {
+                            throw new Exception(secErr);
                         }
                         if (targetFile.exists()) {
                             targetFile.delete();
@@ -956,7 +1166,7 @@ public class AppUpdateManager {
                             if (progressDialog.isShowing()) {
                                 try { progressDialog.dismiss(); } catch (Exception ignored) {}
                             }
-                            if (isActivityAlive(activity)) {
+                            if (isActivityAlive(activity) && !cancelled.get()) {
                                 installApk(activity, finalFile);
                             }
                         }
@@ -976,12 +1186,13 @@ public class AppUpdateManager {
                             if (progressDialog.isShowing()) {
                                 try { progressDialog.dismiss(); } catch (Exception ignored) {}
                             }
-                            if (isActivityAlive(activity)) {
+                            if (isActivityAlive(activity) && !cancelled.get()) {
                                 EinkNotice.show(activity, "Сбой обновления", "Сбой загрузки обновления:\n" + e.getMessage());
                             }
                         }
                     });
                 } finally {
+                    activeCallRef.set(null);
                     if (out != null) { try { out.close(); } catch (Throwable ignored) {} }
                     if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
                     if (response != null) { try { response.close(); } catch (Throwable ignored) {} }
@@ -1264,8 +1475,7 @@ public class AppUpdateManager {
                 }
                 : new File[]{
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                        new File("/sdcard/Download"),
-                        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        new File("/sdcard/Download")
                 };
         for (File dir : candidates) {
             if (dir == null) continue;
@@ -1639,6 +1849,11 @@ public class AppUpdateManager {
 
     private void downloadAndInstallDowngradeApk(final Activity activity, final ReleaseInfo release) {
         if (!isActivityAlive(activity) || release == null) return;
+        final Context appCtx = activity.getApplicationContext();
+
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicReference<okhttp3.Call> activeCallRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
         final ProgressDialog progressDialog = new ProgressDialog(activity);
         progressDialog.setTitle("Подготовка отката " + release.tagName);
@@ -1646,7 +1861,24 @@ public class AppUpdateManager {
         progressDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         progressDialog.setMax(100);
         progressDialog.setProgress(0);
-        progressDialog.setCancelable(false);
+        progressDialog.setCancelable(true);
+        progressDialog.setCanceledOnTouchOutside(false);
+        progressDialog.setButton(DialogInterface.BUTTON_NEGATIVE, "Отмена", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                cancelled.set(true);
+                okhttp3.Call c = activeCallRef.get();
+                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+            }
+        });
+        progressDialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+            @Override
+            public void onCancel(DialogInterface dialog) {
+                cancelled.set(true);
+                okhttp3.Call c = activeCallRef.get();
+                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+            }
+        });
         if (progressDialog.getWindow() != null) {
             progressDialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
@@ -1657,18 +1889,21 @@ public class AppUpdateManager {
             public void run() {
                 File tmpFile = null;
                 try {
+                    if (!isTrustedReleaseDownloadUrl(release.apkDownloadUrl)) {
+                        throw new Exception("Недопустимый источник загрузки (требуется HTTPS GitHub)");
+                    }
                     final com.onyx.yandexbooks.core.storage.DatabaseHelper.BackupSummary backupSummary =
-                            com.onyx.yandexbooks.core.storage.DatabaseHelper.getInstance(activity)
-                                    .exportBackupWithSummary(activity);
+                            com.onyx.yandexbooks.core.storage.DatabaseHelper.getInstance(appCtx)
+                                    .exportBackupWithSummary(appCtx);
                     if (backupSummary == null || !backupSummary.success) {
                         throw new Exception("Не удалось сохранить резервную копию в /sdcard/Books/YandexBooks/backup/. Проверьте разрешение доступа к памяти в настройках Android.");
                     }
 
-                    File downloadDir = resolveWritableDownloadDir(activity, false);
+                    File downloadDir = resolveWritableDownloadDir(appCtx, false);
                     if (downloadDir == null || !downloadDir.canWrite()) {
                         throw new Exception("Нет прав на запись в папку «Загрузки» (/sdcard/Download). Выдайте разрешение памяти приложению.");
                     }
-                    final String fname = release.apkFileName != null ? release.apkFileName : ("yandex-books-lite-" + release.tagName + ".apk");
+                    final String fname = sanitizeApkFileName(release.apkFileName, release.tagName);
                     // Удаляем все остальные устаревшие APK, оставляя только целевой файл отката
                     cleanupObsoleteApksSync(activity, fname);
                     final File targetFile = new File(downloadDir, fname);
@@ -1677,7 +1912,7 @@ public class AppUpdateManager {
                     boolean alreadyDownloaded = targetFile.exists()
                             && release.apkSize > 0
                             && targetFile.length() == release.apkSize
-                            && isValidApkArchive(targetFile);
+                            && verifyDownloadedApkSecurity(appCtx, targetFile, release.expectedSha256) == null;
 
                     if (!alreadyDownloaded) {
                         mainHandler.post(new Runnable() {
@@ -1689,18 +1924,22 @@ public class AppUpdateManager {
                             }
                         });
 
-                        OkHttpClient client = HttpClientFactory.getClient();
+                        OkHttpClient client = HttpClientFactory.getDownloadClient();
                         Request request = new Request.Builder()
                                 .url(release.apkDownloadUrl)
-                                .header("User-Agent", "OnyxYandexBooks-App/" + getCurrentVersionName(activity))
+                                .header("User-Agent", "OnyxYandexBooks-App/" + getCurrentVersionName(appCtx))
                                 .build();
 
                         Response response = null;
                         InputStream in = null;
                         FileOutputStream out = null;
                         long totalRead = 0;
+                        int lastUiPct = -1;
+                        long lastUiPostMs = 0L;
                         try {
-                            response = client.newCall(request).execute();
+                            okhttp3.Call call = client.newCall(request);
+                            activeCallRef.set(call);
+                            response = call.execute();
                             if (!response.isSuccessful() || response.body() == null) {
                                 throw new Exception("HTTP " + (response != null ? response.code() : "null"));
                             }
@@ -1712,33 +1951,53 @@ public class AppUpdateManager {
                             out = new FileOutputStream(tmpFile);
                             byte[] buffer = new byte[8192];
                             int read;
-                            while ((read = in.read(buffer)) != -1) {
+                            while (!cancelled.get() && (read = in.read(buffer)) != -1) {
                                 out.write(buffer, 0, read);
                                 totalRead += read;
                                 if (contentLength > 0) {
                                     final int pct = Math.min(100, (int) ((totalRead * 100) / contentLength));
-                                    mainHandler.post(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            if (isActivityAlive(activity) && progressDialog.isShowing()) {
-                                                progressDialog.setProgress(pct);
+                                    long nowMs = System.currentTimeMillis();
+                                    if (pct != lastUiPct && (nowMs - lastUiPostMs >= 150L || pct == 100)) {
+                                        lastUiPct = pct;
+                                        lastUiPostMs = nowMs;
+                                        mainHandler.post(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (isActivityAlive(activity) && progressDialog.isShowing()) {
+                                                    progressDialog.setProgress(pct);
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                    }
                                 }
                             }
                             out.flush();
                         } finally {
+                            activeCallRef.set(null);
                             if (out != null) { try { out.close(); } catch (Throwable ignored) {} }
                             if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
                             if (response != null) { try { response.close(); } catch (Throwable ignored) {} }
                         }
 
+                        if (cancelled.get()) {
+                            if (tmpFile.exists()) tmpFile.delete();
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (progressDialog.isShowing()) {
+                                        try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                    }
+                                }
+                            });
+                            return;
+                        }
+
                         if (totalRead <= 0 || (release.apkSize > 0 && totalRead != release.apkSize)) {
                             throw new Exception("Размер загруженного APK не совпадает (" + totalRead + " / " + release.apkSize + ")");
                         }
-                        if (!isValidApkArchive(tmpFile)) {
-                            throw new Exception("Загруженный файл поврежден и не является корректным APK");
+                        String secErr = verifyDownloadedApkSecurity(appCtx, tmpFile, release.expectedSha256);
+                        if (secErr != null) {
+                            throw new Exception(secErr);
                         }
                         if (targetFile.exists()) {
                             targetFile.delete();
@@ -1759,7 +2018,7 @@ public class AppUpdateManager {
                     targetFile.setReadable(true, false);
                     markPendingDowngrade(activity, fname, release.versionName);
 
-                    boolean registeredInDm = registerApkInSystemDownloads(activity, targetFile, release.tagName);
+                    boolean registeredInDm = registerApkInSystemDownloads(appCtx, targetFile, release.tagName);
 
                     final String loginLabel = (backupSummary.userLogin != null && !backupSummary.userLogin.isEmpty())
                             ? backupSummary.userLogin : "сохранена";

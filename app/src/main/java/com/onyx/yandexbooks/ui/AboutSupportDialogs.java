@@ -692,7 +692,6 @@ public final class AboutSupportDialogs {
         formContainer.addView(commentInput, editLp);
 
         // Постоянный блок анонимности и предпросмотра тех-пакета
-        BugReportPayload preview = BugReportPayload.collect(activity, categories[0], "");
         LinearLayout privacyBox = new LinearLayout(activity);
         privacyBox.setOrientation(LinearLayout.VERTICAL);
         privacyBox.setBackgroundDrawable(makeBoxDrawable(
@@ -719,8 +718,8 @@ public final class AboutSupportDialogs {
         tvPrivText.setLayoutParams(privTxtLp);
         privacyBox.addView(tvPrivText);
 
-        TextView tvSpecLine = new TextView(activity);
-        tvSpecLine.setText(preview.previewLine1 + "\n" + preview.previewLine2);
+        final TextView tvSpecLine = new TextView(activity);
+        tvSpecLine.setText("Подготовка технических сведений...");
         tvSpecLine.setTextSize(11.5f);
         tvSpecLine.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvSpecLine.setTextColor(Color.BLACK);
@@ -729,6 +728,20 @@ public final class AboutSupportDialogs {
         tvSpecLine.setPadding((int) (6 * density), (int) (5 * density), (int) (6 * density), (int) (5 * density));
         privacyBox.addView(tvSpecLine, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final BugReportPayload preview = BugReportPayload.collect(activity.getApplicationContext(), categories[0], "");
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isActivityAlive(activity) && dialog.isShowing() && preview != null) {
+                            tvSpecLine.setText(preview.previewLine1 + "\n" + preview.previewLine2);
+                        }
+                    }
+                });
+            }
+        }, "BugReportPreviewThread").start();
 
         formContainer.addView(privacyBox);
         scrollView.addView(formContainer);
@@ -853,54 +866,68 @@ public final class AboutSupportDialogs {
             public void onClick(View v) {
                 btnSend.setEnabled(false);
                 btnCancel.setEnabled(false);
-                btnSend.setText("Отправка...");
+                btnSend.setText("Сбор и отправка...");
 
-                String userComment = commentInput.getText() != null ? commentInput.getText().toString() : "";
-                final BugReportPayload payload = BugReportPayload.collect(activity, selectedCategory[0], userComment);
-
-                BugReportClient.sendReportAsync(activity, payload, new BugReportClient.SendCallback() {
+                final String userComment = commentInput.getText() != null ? commentInput.getText().toString() : "";
+                final String catSnap = selectedCategory[0];
+                new Thread(new Runnable() {
                     @Override
-                    public void onSuccess(String reportId) {
-                        if (!isActivityAlive(activity) || !dialog.isShowing()) return;
-                        CrashHandler.clearPendingCrash(activity);
-                        scrollView.setVisibility(View.GONE);
-                        bottomFormRow.setVisibility(View.GONE);
-                        tvSentId.setText(reportId);
-                        sentContainer.setVisibility(View.VISIBLE);
-                        btnDoneClose.setVisibility(View.VISIBLE);
-                        EpdController.requestFullRefresh(activity, root);
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        if (!isActivityAlive(activity) || !dialog.isShowing()) return;
-                        btnSend.setEnabled(true);
-                        btnCancel.setEnabled(true);
-                        btnSend.setText("Отправить");
-
-                        EinkNotice.showConfirm(
-                                activity,
-                                "Не удалось отправить",
-                                message + "\n\nСохранить тот же очищенный отчёт в файл (без личных данных)?",
-                                "В файл",
-                                "Закрыть",
-                                new Runnable() {
+                    public void run() {
+                        final BugReportPayload payload = BugReportPayload.collect(
+                                activity.getApplicationContext(), catSnap, userComment);
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isActivityAlive(activity) || !dialog.isShowing()) return;
+                                btnSend.setText("Отправка...");
+                                BugReportClient.sendReportAsync(activity, payload, new BugReportClient.SendCallback() {
                                     @Override
-                                    public void run() {
-                                        File saved = BugReportClient.saveReportToFile(activity, payload);
-                                        if (saved != null) {
-                                            EinkNotice.show(activity, "Отчёт сохранён",
-                                                    "Анонимный отчёт " + payload.reportId + " сохранён:\n" + saved.getAbsolutePath());
-                                        } else {
-                                            EinkNotice.show(activity, "Ошибка записи",
-                                                    "Не удалось записать файл отчёта в память устройства.");
-                                        }
+                                    public void onSuccess(String reportId) {
+                                        if (!isActivityAlive(activity) || !dialog.isShowing()) return;
+                                        CrashHandler.clearPendingCrash(activity);
+                                        scrollView.setVisibility(View.GONE);
+                                        bottomFormRow.setVisibility(View.GONE);
+                                        tvSentId.setText(reportId);
+                                        sentContainer.setVisibility(View.VISIBLE);
+                                        btnDoneClose.setVisibility(View.VISIBLE);
+                                        EpdController.requestFullRefresh(activity, root);
                                     }
-                                },
-                                null
-                        );
+
+                                    @Override
+                                    public void onError(String message) {
+                                        if (!isActivityAlive(activity) || !dialog.isShowing()) return;
+                                        btnSend.setEnabled(true);
+                                        btnCancel.setEnabled(true);
+                                        btnSend.setText("Отправить");
+
+                                        EinkNotice.showConfirm(
+                                                activity,
+                                                "Не удалось отправить",
+                                                message + "\n\nСохранить тот же очищенный отчёт в файл (без личных данных)?",
+                                                "В файл",
+                                                "Закрыть",
+                                                new Runnable() {
+                                                    @Override
+                                                    public void run() {
+                                                        File saved = BugReportClient.saveReportToFile(activity, payload);
+                                                        if (saved != null) {
+                                                            CrashHandler.clearPendingCrash(activity);
+                                                            EinkNotice.show(activity, "Отчёт сохранён",
+                                                                    "Анонимный отчёт " + payload.reportId + " сохранён:\n" + saved.getAbsolutePath());
+                                                        } else {
+                                                            EinkNotice.show(activity, "Ошибка записи",
+                                                                    "Не удалось записать файл отчёта в память устройства.");
+                                                        }
+                                                    }
+                                                },
+                                                null
+                                        );
+                                    }
+                                });
+                            }
+                        });
                     }
-                });
+                }, "BugReportCollectThread").start();
             }
         });
 
@@ -1163,48 +1190,64 @@ public final class AboutSupportDialogs {
             public void onClick(View v) {
                 btnSendCrash.setEnabled(false);
                 btnSkip.setEnabled(false);
-                btnSendCrash.setText("Отправка...");
+                btnSendCrash.setText("Сбор и отправка...");
 
-                final BugReportPayload payload = BugReportPayload.collect(activity, "Вылет / зависание", "");
-                BugReportClient.sendReportAsync(activity, payload, new BugReportClient.SendCallback() {
+                new Thread(new Runnable() {
                     @Override
-                    public void onSuccess(String reportId) {
-                        CrashHandler.clearPendingCrash(activity);
-                        if (!isActivityAlive(activity)) return;
-                        try { dialog.dismiss(); } catch (Throwable ignored) {}
-                        EinkNotice.show(activity, "Спасибо, отчёт отправлен",
-                                "Анонимный отчёт о сбое " + reportId + " доставлен разработчику.\nЛичные данные не передавались.");
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        if (!isActivityAlive(activity)) return;
-                        btnSendCrash.setEnabled(true);
-                        btnSkip.setEnabled(true);
-                        btnSendCrash.setText("Отправить");
-
-                        EinkNotice.showConfirm(
-                                activity,
-                                "Не удалось отправить",
-                                message + "\n\nСохранить отчёт в файл или оставить до следующего запуска?",
-                                "В файл",
-                                "Позже",
-                                new Runnable() {
+                    public void run() {
+                        final BugReportPayload payload = BugReportPayload.collect(
+                                activity.getApplicationContext(), "Вылет / зависание", "");
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isActivityAlive(activity)) return;
+                                btnSendCrash.setText("Отправка...");
+                                BugReportClient.sendReportAsync(activity, payload, new BugReportClient.SendCallback() {
                                     @Override
-                                    public void run() {
-                                        File saved = BugReportClient.saveReportToFile(activity, payload);
+                                    public void onSuccess(String reportId) {
                                         CrashHandler.clearPendingCrash(activity);
+                                        if (!isActivityAlive(activity)) return;
                                         try { dialog.dismiss(); } catch (Throwable ignored) {}
-                                        if (saved != null) {
-                                            EinkNotice.show(activity, "Отчёт сохранён",
-                                                    "Анонимный отчёт " + payload.reportId + " сохранён:\n" + saved.getAbsolutePath());
-                                        }
+                                        EinkNotice.show(activity, "Спасибо, отчёт отправлен",
+                                                "Анонимный отчёт о сбое " + reportId + " доставлен разработчику.\nЛичные данные не передавались.");
                                     }
-                                },
-                                null
-                        );
+
+                                    @Override
+                                    public void onError(String message) {
+                                        if (!isActivityAlive(activity)) return;
+                                        btnSendCrash.setEnabled(true);
+                                        btnSkip.setEnabled(true);
+                                        btnSendCrash.setText("Отправить");
+
+                                        EinkNotice.showConfirm(
+                                                activity,
+                                                "Не удалось отправить",
+                                                message + "\n\nСохранить отчёт в файл или оставить до следующего запуска?",
+                                                "В файл",
+                                                "Позже",
+                                                new Runnable() {
+                                                    @Override
+                                                    public void run() {
+                                                        File saved = BugReportClient.saveReportToFile(activity, payload);
+                                                        if (saved != null) {
+                                                            CrashHandler.clearPendingCrash(activity);
+                                                            try { dialog.dismiss(); } catch (Throwable ignored) {}
+                                                            EinkNotice.show(activity, "Отчёт сохранён",
+                                                                    "Анонимный отчёт " + payload.reportId + " сохранён:\n" + saved.getAbsolutePath());
+                                                        } else {
+                                                            EinkNotice.show(activity, "Ошибка записи",
+                                                                    "Не удалось записать файл отчёта в память устройства.");
+                                                        }
+                                                    }
+                                                },
+                                                null
+                                        );
+                                    }
+                                });
+                            }
+                        });
                     }
-                });
+                }, "CrashReportCollectThread").start();
             }
         });
         btnRow.addView(btnSendCrash);

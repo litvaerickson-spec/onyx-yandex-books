@@ -97,7 +97,7 @@ public final class BugReportClient {
                     postError(callback, "Сервер приёма отчётов недоступен или ещё не настроен.");
                     return;
                 }
-                executeSend(endpoint, payload, callback);
+                executeSendWithFailover(context, endpoint, payload, callback);
             }
         }, "BugReportUploadThread").start();
     }
@@ -138,7 +138,40 @@ public final class BugReportClient {
         return "";
     }
 
-    private static void executeSend(String endpoint, final BugReportPayload payload, final SendCallback callback) {
+    private static final class SendOutcome {
+        final boolean delivered;
+        final boolean retryable;
+        final String reportIdOrError;
+
+        SendOutcome(boolean delivered, boolean retryable, String reportIdOrError) {
+            this.delivered = delivered;
+            this.retryable = retryable;
+            this.reportIdOrError = reportIdOrError;
+        }
+    }
+
+    private static void executeSendWithFailover(Context context, String endpoint, BugReportPayload payload, SendCallback callback) {
+        SendOutcome first = executeSendAttempt(endpoint, payload);
+        if (first.delivered) {
+            postSuccess(callback, first.reportIdOrError);
+            return;
+        }
+        if (first.retryable && context != null) {
+            String freshEndpoint = fetchReportUrlFromVersionJson(context);
+            if (!freshEndpoint.isEmpty() && !freshEndpoint.equals(endpoint)) {
+                SendOutcome second = executeSendAttempt(freshEndpoint, payload);
+                if (second.delivered) {
+                    postSuccess(callback, second.reportIdOrError);
+                    return;
+                }
+                postError(callback, second.reportIdOrError);
+                return;
+            }
+        }
+        postError(callback, first.reportIdOrError);
+    }
+
+    private static SendOutcome executeSendAttempt(String endpoint, final BugReportPayload payload) {
         try {
             OkHttpClient baseClient = HttpClientFactory.getClient();
             OkHttpClient shortClient = baseClient.newBuilder()
@@ -170,13 +203,13 @@ public final class BugReportClient {
                         }
                     } catch (Throwable ignored) {}
                     DiagLogger.i(TAG, "Bug report accepted: " + effectiveId);
-                    postSuccess(callback, effectiveId);
+                    return new SendOutcome(true, false, effectiveId);
                 } else if (code == 429) {
                     DiagLogger.w(TAG, "Bug report rate-limited (429)");
-                    postError(callback, "Слишком много отчётов подряд. Попробуйте позже или сохраните файл.");
+                    return new SendOutcome(false, false, "Слишком много отчётов подряд. Попробуйте позже или сохраните файл.");
                 } else {
                     DiagLogger.w(TAG, "Bug report rejected HTTP " + code);
-                    postError(callback, "Сервер вернул код HTTP " + code);
+                    return new SendOutcome(false, code >= 500 || code == 404, "Сервер вернул код HTTP " + code);
                 }
             } finally {
                 if (response != null) {
@@ -185,7 +218,7 @@ public final class BugReportClient {
             }
         } catch (Throwable t) {
             DiagLogger.w(TAG, "Report upload failed: " + t.getMessage());
-            postError(callback, "Не удалось связаться с сервером: " + t.getMessage());
+            return new SendOutcome(false, true, "Не удалось связаться с сервером: " + t.getMessage());
         }
     }
 

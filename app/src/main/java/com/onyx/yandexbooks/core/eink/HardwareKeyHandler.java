@@ -15,6 +15,7 @@ public class HardwareKeyHandler {
     }
 
     private final OnKeyActionListener listener;
+    private boolean longPressRefreshFired = false;
 
     public HardwareKeyHandler(OnKeyActionListener listener) {
         this.listener = listener;
@@ -23,12 +24,18 @@ public class HardwareKeyHandler {
     public boolean handleKeyDown(int keyCode, KeyEvent event) {
         if (listener == null) return false;
 
+        if (event != null && event.getRepeatCount() == 0) {
+            longPressRefreshFired = false;
+        }
+
         // Долгое нажатие клавиши листания -> принудительное полное обновление E-Ink
-        if (event != null && event.isLongPress()) {
-            if (isPageKey(keyCode, event)) {
+        if (event != null && isPageKey(keyCode, event)
+                && (event.isLongPress() || event.getRepeatCount() >= 3)) {
+            if (!longPressRefreshFired) {
+                longPressRefreshFired = true;
                 listener.onLongPressRefresh();
-                return true;
             }
+            return true;
         }
 
         // Подавление аппаратного автоповтора при удерживании кнопки (защита от пролистывания пачками на E-Ink)
@@ -77,6 +84,7 @@ public class HardwareKeyHandler {
     }
 
     public boolean handleKeyUp(int keyCode, KeyEvent event) {
+        longPressRefreshFired = false;
         return isPageKey(keyCode, event);
     }
 

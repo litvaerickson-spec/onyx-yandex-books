@@ -760,7 +760,11 @@ public class EpubFormatting {
                 int sep = richText.indexOf(LINK_SEP, i + 1);
                 int end = richText.indexOf(LINK_END, i + 1);
                 if (sep > i && end > sep) {
-                    count += (end - (sep + 1));
+                    for (int k = sep + 1; k < end; k++) {
+                        char lc = richText.charAt(k);
+                        if (lc >= '\uE010' && lc <= '\uE019') continue;
+                        count++;
+                    }
                     i = end + 1;
                     continue;
                 }
@@ -797,7 +801,11 @@ public class EpubFormatting {
                 int sep = richText.indexOf(LINK_SEP, i + 1);
                 int end = richText.indexOf(LINK_END, i + 1);
                 if (sep > i && end > sep) {
-                    sb.append(richText, sep + 1, end);
+                    for (int k = sep + 1; k < end; k++) {
+                        char lc = richText.charAt(k);
+                        if (lc >= '\uE010' && lc <= '\uE019') continue;
+                        sb.append(lc);
+                    }
                     i = end + 1;
                     continue;
                 }
@@ -1630,16 +1638,12 @@ public class EpubFormatting {
                 }
             }
             boolean matchedPendingBody = false;
-            boolean inChapterTail = lt >= (len / 2);
             if (skipPopupFootnoteBlocks && hiddenDepth <= 0 && pendingFootnoteBodyParagraph
                     && !matchedPopupContainer && !matchedSameChapterBlock && !matchedStandaloneFootnoteAnchor) {
                 if ("p".equals(tagName) || "div".equals(tagName) || "li".equals(tagName)
                         || "dd".equals(tagName) || "blockquote".equals(tagName)) {
                     matchedPendingBody = true;
-                    // В хвостовой части главы многоабзацные сноски продолжаются до следующего несносочного заголовка/секции
-                    if (!inChapterTail) {
-                        pendingFootnoteBodyParagraph = false;
-                    }
+                    pendingFootnoteBodyParagraph = false;
                 } else if (blockTag) {
                     pendingFootnoteBodyParagraph = false;
                 }
@@ -2268,7 +2272,7 @@ public class EpubFormatting {
             return text;
         }
 
-        if (text.indexOf("&nbsp;") >= 0) text = text.replace("&nbsp;", " ");
+        if (text.indexOf("&nbsp;") >= 0) text = text.replace("&nbsp;", "\u00A0");
         if (text.indexOf("&laquo;") >= 0) text = text.replace("&laquo;", "«");
         if (text.indexOf("&raquo;") >= 0) text = text.replace("&raquo;", "»");
         if (text.indexOf("&mdash;") >= 0) text = text.replace("&mdash;", "—");
@@ -2289,6 +2293,7 @@ public class EpubFormatting {
                             ? Integer.parseInt(val.substring(1), 16)
                             : Integer.parseInt(val);
                     if (code == 0xFFFC || code == 0xFFFD || code == 0xFEFF
+                            || code == 0x200B || code == 0x200C || code == 0x200D || code == 0x00AD
                             || (code < 32 && code != 10 && code != 9)
                             || !Character.isValidCodePoint(code)) {
                         matcher.appendReplacement(sb, "");
@@ -2463,12 +2468,13 @@ public class EpubFormatting {
         if (clean.contains("#")) clean = clean.substring(0, clean.indexOf('#'));
         if (clean.contains("?")) clean = clean.substring(0, clean.indexOf('?'));
         try {
-            clean = URLDecoder.decode(clean, "UTF-8");
+            clean = URLDecoder.decode(clean.replace("+", "%2B"), "UTF-8");
         } catch (Exception ignored) {}
         clean = clean.replace("\\", "/");
+        boolean isRootRelative = clean.startsWith("/");
         while (clean.startsWith("/")) clean = clean.substring(1);
 
-        String combined = (baseDir != null && !baseDir.isEmpty()) ? (baseDir + clean) : clean;
+        String combined = (!isRootRelative && baseDir != null && !baseDir.isEmpty()) ? (baseDir + clean) : clean;
         String[] parts = combined.split("/");
         List<String> resolved = new ArrayList<>();
         for (String p : parts) {
@@ -2570,23 +2576,33 @@ public class EpubFormatting {
                 if (!outFile.exists() || outFile.length() == 0) {
                     copyZipEntryToFile(zip, ze, outFile);
                 }
-                if (!outFile.exists() || outFile.length() < 1024) continue;
+                if (!outFile.exists() || outFile.length() < 1024
+                        || !hasValidFontMagicHeader(outFile)) {
+                    try { if (outFile.exists()) outFile.delete(); } catch (Throwable ignored) {}
+                    continue;
+                }
                 saved++;
 
                 String slot = classifyFontSlot(lower);
+                if ("regular".equals(slot) && isDecorativeOrMonoFontName(lower)) {
+                    continue;
+                }
                 if (!result.containsKey(slot)) {
                     result.put(slot, outFile.getAbsolutePath());
                 }
             }
             if (!result.containsKey("regular")) {
-                // Если все шрифты имели суффиксы, берем первый доступный
+                // Если все шрифты имели суффиксы, берем первый валидный не-моно/не-иконочный
                 for (ZipEntry ze : fontEntries) {
+                    String lowerFallback = ze.getName().toLowerCase(Locale.US);
+                    if (isDecorativeOrMonoFontName(lowerFallback)) continue;
                     String baseName = ze.getName().contains("/")
                             ? ze.getName().substring(ze.getName().lastIndexOf('/') + 1)
                             : ze.getName();
                     baseName = baseName.replaceAll("[^a-zA-Z0-9._-]", "_");
                     File f = new File(destFontsDir, baseName);
-                    if (f.exists() && f.length() >= 1024) {
+                    if (f.exists() && f.length() >= 1024
+                            && hasValidFontMagicHeader(f)) {
                         result.put("regular", f.getAbsolutePath());
                         break;
                     }
@@ -2596,6 +2612,33 @@ public class EpubFormatting {
             Log.w(TAG, "Failed extracting EPUB embedded fonts", t);
         }
         return result;
+    }
+
+    private static boolean hasValidFontMagicHeader(File f) {
+        if (f == null || !f.exists() || f.length() < 16) return false;
+        java.io.FileInputStream fis = null;
+        try {
+            fis = new java.io.FileInputStream(f);
+            byte[] hdr = new byte[4];
+            if (fis.read(hdr) != 4) return false;
+            boolean sfnt = (hdr[0] == 0x00 && hdr[1] == 0x01 && hdr[2] == 0x00 && hdr[3] == 0x00);
+            boolean otf = (hdr[0] == 'O' && hdr[1] == 'T' && hdr[2] == 'T' && hdr[3] == 'O');
+            boolean tru = (hdr[0] == 't' && hdr[1] == 'r' && hdr[2] == 'u' && hdr[3] == 'e');
+            boolean typ1 = (hdr[0] == 't' && hdr[1] == 'y' && hdr[2] == 'p' && hdr[3] == '1');
+            return sfnt || otf || tru || typ1;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (fis != null) {
+                try { fis.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static boolean isDecorativeOrMonoFontName(String lowerName) {
+        return lowerName.contains("mono") || lowerName.contains("courier") || lowerName.contains("consol")
+                || lowerName.contains("code") || lowerName.contains("icon") || lowerName.contains("awesome")
+                || lowerName.contains("symbol") || lowerName.contains("dingbat") || lowerName.contains("wingding");
     }
 
     private static String classifyFontSlot(String lowerName) {

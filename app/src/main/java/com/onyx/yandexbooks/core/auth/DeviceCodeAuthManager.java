@@ -29,9 +29,7 @@ public class DeviceCodeAuthManager {
     private static final String DEVICE_CODE_URL = "https://oauth.yandex.ru/device/code";
     private static final String TOKEN_URL = "https://oauth.yandex.ru/token";
 
-    // Официальный Client ID и Secret Яндекс с правами доступа к аккаунту и медиатеке
     private static final String DEFAULT_CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d";
-    private static final String DEFAULT_CLIENT_SECRET = "53bc75238f0c4d08a118e51fe9203300";
 
     public interface DeviceCodeCallback {
         void onSuccess(String deviceCode, String userCode, String verificationUrl, int interval);
@@ -47,6 +45,7 @@ public class DeviceCodeAuthManager {
     private final OkHttpClient httpClient;
     private final TokenStorage tokenStorage;
     private final Handler mainHandler;
+    private final String clientSecret;
     private final java.util.concurrent.atomic.AtomicBoolean isPollingActive =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final java.util.concurrent.atomic.AtomicInteger pollAttempt =
@@ -56,8 +55,13 @@ public class DeviceCodeAuthManager {
     private volatile Call activePollCall;
 
     public DeviceCodeAuthManager(TokenStorage tokenStorage) {
+        this(tokenStorage, "");
+    }
+
+    public DeviceCodeAuthManager(TokenStorage tokenStorage, String clientSecret) {
         this.httpClient = HttpClientFactory.getClient();
         this.tokenStorage = tokenStorage;
+        this.clientSecret = clientSecret != null ? clientSecret : "";
         this.mainHandler = new Handler(Looper.getMainLooper());
     }
 
@@ -144,12 +148,14 @@ public class DeviceCodeAuthManager {
             return;
         }
 
-        RequestBody formBody = new FormBody.Builder()
+        FormBody.Builder formBuilder = new FormBody.Builder()
                 .add("grant_type", "device_code")
                 .add("code", deviceCode)
-                .add("client_id", DEFAULT_CLIENT_ID)
-                .add("client_secret", DEFAULT_CLIENT_SECRET)
-                .build();
+                .add("client_id", DEFAULT_CLIENT_ID);
+        if (!clientSecret.isEmpty()) {
+            formBuilder.add("client_secret", clientSecret);
+        }
+        RequestBody formBody = formBuilder.build();
 
         Request request = new Request.Builder()
                 .url(TOKEN_URL)
@@ -183,12 +189,14 @@ public class DeviceCodeAuthManager {
                     JSONObject json = new JSONObject(body);
 
                     if (response.isSuccessful() && json.has("access_token")) {
+                        if (!isPollingActive.compareAndSet(true, false) || gen != pollGeneration.get()) {
+                            return;
+                        }
                         final String accessToken = json.getString("access_token");
                         final String refreshToken = json.optString("refresh_token", "");
                         final long expiresIn = json.optLong("expires_in", 31536000L);
 
                         tokenStorage.saveTokens(accessToken, refreshToken, expiresIn);
-                        isPollingActive.set(false);
 
                         mainHandler.post(new Runnable() {
                             @Override
@@ -202,6 +210,16 @@ public class DeviceCodeAuthManager {
                     String error = json.optString("error", "");
                     if ("authorization_pending".equals(error) || "slow_down".equals(error)) {
                         final int currentAttempt = pollAttempt.incrementAndGet();
+                        if (currentAttempt > 60) {
+                            isPollingActive.set(false);
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    callback.onError("Время ожидания подтверждения истекло.");
+                                }
+                            });
+                            return;
+                        }
                         mainHandler.post(new Runnable() {
                             @Override
                             public void run() {

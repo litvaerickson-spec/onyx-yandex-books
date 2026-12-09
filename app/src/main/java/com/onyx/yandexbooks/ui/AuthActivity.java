@@ -37,7 +37,7 @@ import com.onyx.yandexbooks.core.ui.UiScaleHelper;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.util.Random;
+import java.security.SecureRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -80,6 +80,10 @@ public class AuthActivity extends Activity {
     private Thread cloudPollThread;
     private volatile Call activeCloudCall;
     private volatile boolean isCloudPolling = false;
+    private volatile boolean cloudRelayOptIn = false;
+    private static final String SESSION_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final long MAX_TOKEN_FILE_BYTES = 64L * 1024L;
 
     private static final String BOOKMATE_CLIENT_ID = "4483e97bab6e486a9822973109a14d05";
     private static final String DIRECT_AUTH_URL = "https://oauth.yandex.ru/authorize?response_type=token&client_id=" + BOOKMATE_CLIENT_ID + "&force_confirm=yes";
@@ -133,17 +137,34 @@ public class AuthActivity extends Activity {
                     requestStoragePermission();
                     return;
                 }
-                if (!tryImportTokenFromFile()) {
-                    showFileNotFoundDialog();
-                }
+                startBackgroundFileImport();
             }
         });
 
         retryButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startAuthorizationFlow();
-                EinkNotice.show(AuthActivity.this, "Сетевой статус", "Сетевой статус обновлен.");
+                if (!cloudRelayOptIn) {
+                    EinkNotice.showConfirm(
+                            AuthActivity.this,
+                            "Облачный мост (4G)",
+                            "Включить авторизацию через внешний шлюз ntfy.sh?\n\nБудет создана случайная 24-символьная сессия, чтобы подтвердить вход со смартфона из любой сети.",
+                            "Включить",
+                            "Отмена",
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    cloudRelayOptIn = true;
+                                    startAuthorizationFlow();
+                                    EinkNotice.show(AuthActivity.this, "Сетевой статус", "Облачный мост включен.");
+                                }
+                            },
+                            null
+                    );
+                } else {
+                    startAuthorizationFlow();
+                    EinkNotice.show(AuthActivity.this, "Сетевой статус", "Сетевой статус обновлен.");
+                }
             }
         });
 
@@ -184,14 +205,46 @@ public class AuthActivity extends Activity {
         localServerStarted = localAuthServer.start();
     }
 
+    private static String generateSecureTopicId() {
+        StringBuilder sb = new StringBuilder(28);
+        sb.append("ybk_");
+        for (int i = 0; i < 24; i++) {
+            sb.append(SESSION_CHARS.charAt(SECURE_RANDOM.nextInt(SESSION_CHARS.length())));
+        }
+        return sb.toString();
+    }
+
     private void startAuthorizationFlow() {
         stopCloudPolling();
 
-        // Генерируем уникальный облачный сессионный топик
-        cloudSessionId = "ybk_" + (100000 + new Random().nextInt(900000));
+        if (!localServerStarted && localAuthServer != null) {
+            localServerStarted = localAuthServer.start();
+        }
+        final String localIp = LocalAuthServer.getLocalIpAddress();
+
+        if (!cloudRelayOptIn) {
+            if (localServerStarted && localIp != null) {
+                String localBridgeUrl = "http://" + localIp + ":" + LocalAuthServer.DEFAULT_PORT;
+                localUrlTextView.setText(localBridgeUrl);
+                statusTextView.setText("Локальный Wi-Fi мост активен (" + localIp + ":8888).\nДля облачного моста 4G (ntfy.sh) нажмите «Повтор».");
+                Bitmap qrBitmap = generateQrBitmap(localBridgeUrl, 240, 240);
+                if (qrBitmap != null) {
+                    qrImageView.setVisibility(View.VISIBLE);
+                    qrImageView.setImageBitmap(qrBitmap);
+                    EpdController.requestFullRefresh(AuthActivity.this, qrImageView);
+                }
+            } else {
+                qrImageView.setVisibility(View.GONE);
+                localUrlTextView.setText("Облачный мост отключен до вашего подтверждения");
+                statusTextView.setText("Нажмите «1. Войти на этом устройстве»,\nили «Повтор» чтобы включить облачный QR (ntfy.sh).");
+            }
+            return;
+        }
+
+        // Генерируем криптостойкий облачный сессионный топик (>= 24 символов)
+        cloudSessionId = generateSecureTopicId();
         final String cloudUrl = "https://ntfy.sh/" + cloudSessionId;
 
-        final String localIp = LocalAuthServer.getLocalIpAddress();
         if (localIp != null) {
             localUrlTextView.setText(cloudUrl);
             if (localServerStarted) {
@@ -207,6 +260,7 @@ public class AuthActivity extends Activity {
         // QR-код ведет на облачный шлюз ntfy.sh, доступный из любой мобильной сети (4G/LTE)
         Bitmap qrBitmap = generateQrBitmap(cloudUrl, 240, 240);
         if (qrBitmap != null) {
+            qrImageView.setVisibility(View.VISIBLE);
             qrImageView.setImageBitmap(qrBitmap);
             EpdController.requestFullRefresh(AuthActivity.this, qrImageView);
         }
@@ -253,7 +307,7 @@ public class AuthActivity extends Activity {
                             response.close();
                         }
                     }
-                    Log.i(TAG, "Posted JSON welcome notice to cloud relay: " + topic);
+                    Log.i(TAG, "Posted JSON welcome notice to cloud relay");
                 } catch (Exception e) {
                     Log.w(TAG, "Failed to post cloud notice: " + e.getMessage());
                 }
@@ -268,7 +322,7 @@ public class AuthActivity extends Activity {
             public void run() {
                 OkHttpClient client = HttpClientFactory.getClient();
                 String pollUrl = "https://ntfy.sh/" + topic + "/raw?poll=1&since=all";
-                Log.i(TAG, "Starting cloud relay poll on " + pollUrl);
+                Log.i(TAG, "Starting cloud relay poll");
 
                 while (isCloudPolling && !Thread.currentThread().isInterrupted()) {
                     Response response = null;
@@ -338,15 +392,38 @@ public class AuthActivity extends Activity {
     }
 
     private void onAuthSuccess(String token, String source) {
+        stopCloudPolling();
+        if (localAuthServer != null) {
+            localAuthServer.stop();
+            localServerStarted = false;
+        }
         tokenStorage.saveTokens(token, "", 31536000L);
         setResult(RESULT_OK);
         finish();
     }
 
-    /**
-     * Поиск и импорт файла yandex_token.txt из корня памяти устройства или папки загрузок.
-     */
-    private boolean tryImportTokenFromFile() {
+    private void startBackgroundFileImport() {
+        EinkNotice.show(AuthActivity.this, "Импорт токена", "Поиск файла yandex_token.txt...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String foundToken = findTokenInExternalFiles();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        if (foundToken != null) {
+                            onAuthSuccess(foundToken, "Файл");
+                        } else {
+                            showFileNotFoundDialog();
+                        }
+                    }
+                });
+            }
+        }, "AuthTokenFileImport").start();
+    }
+
+    private String findTokenInExternalFiles() {
         java.util.List<File> candidates = new java.util.ArrayList<>();
         
         File extDir = android.os.Environment.getExternalStorageDirectory();
@@ -365,23 +442,24 @@ public class AuthActivity extends Activity {
         candidates.add(new File("/mnt/sdcard/Download/yandex_token.txt"));
 
         for (File file : candidates) {
-            if (file.exists() && file.canRead()) {
+            if (file.exists() && file.canRead() && file.length() > 0 && file.length() <= MAX_TOKEN_FILE_BYTES) {
                 BufferedReader br = null;
                 try {
                     br = new BufferedReader(new FileReader(file));
                     StringBuilder sb = new StringBuilder();
                     String line;
-                    while ((line = br.readLine()) != null) {
-                        sb.append(line).append(" ");
+                    int totalRead = 0;
+                    while ((line = br.readLine()) != null && totalRead < MAX_TOKEN_FILE_BYTES) {
+                        sb.append(line).append(' ');
+                        totalRead += line.length() + 1;
                     }
 
                     String token = extractToken(sb.toString());
                     if (token != null) {
-                        onAuthSuccess(token, "Файл: " + file.getName());
-                        return true;
+                        return token;
                     }
                 } catch (Exception e) {
-                    Log.e(TAG, "Failed to read token file: " + file.getAbsolutePath(), e);
+                    Log.e(TAG, "Failed to read token file: " + file.getName(), e);
                 } finally {
                     if (br != null) {
                         try {
@@ -390,6 +468,15 @@ public class AuthActivity extends Activity {
                     }
                 }
             }
+        }
+        return null;
+    }
+
+    private boolean tryImportTokenFromFile() {
+        String token = findTokenInExternalFiles();
+        if (token != null) {
+            onAuthSuccess(token, "Файл");
+            return true;
         }
         return false;
     }
@@ -421,9 +508,7 @@ public class AuthActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         if (requestCode == REQUEST_READ_STORAGE) {
             if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                if (!tryImportTokenFromFile()) {
-                    showFileNotFoundDialog();
-                }
+                startBackgroundFileImport();
             } else {
                 EinkNotice.show(this, "Нет доступа к памяти", "Разрешите доступ к хранилищу, чтобы прочитать yandex_token.txt.");
             }
@@ -503,7 +588,7 @@ public class AuthActivity extends Activity {
         if (m.find()) {
             return m.group();
         }
-        return (text.trim().startsWith("y0_") && text.trim().length() > 15) ? text.trim() : null;
+        return null;
     }
 
     public static Bitmap generateQrBitmap(String text, int width, int height) {
@@ -512,12 +597,15 @@ public class AuthActivity extends Activity {
             java.util.Map<com.google.zxing.EncodeHintType, Object> hints = new java.util.HashMap<>();
             hints.put(com.google.zxing.EncodeHintType.MARGIN, 1);
             BitMatrix bitMatrix = writer.encode(text, BarcodeFormat.QR_CODE, width, height, hints);
-            Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565);
-            for (int x = 0; x < width; x++) {
-                for (int y = 0; y < height; y++) {
-                    bitmap.setPixel(x, y, bitMatrix.get(x, y) ? Color.BLACK : Color.WHITE);
+            int[] pixels = new int[width * height];
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++) {
+                    pixels[rowOffset + x] = bitMatrix.get(x, y) ? Color.BLACK : Color.WHITE;
                 }
             }
+            Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565);
+            bitmap.setPixels(pixels, 0, width, 0, 0, width, height);
             return bitmap;
         } catch (Exception e) {
             return null;
@@ -553,6 +641,12 @@ public class AuthActivity extends Activity {
             return true;
         }
         return super.onKeyUp(keyCode, event);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        stopCloudPolling();
     }
 
     @Override

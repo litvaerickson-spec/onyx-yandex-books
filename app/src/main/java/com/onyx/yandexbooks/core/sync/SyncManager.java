@@ -388,33 +388,44 @@ public class SyncManager {
                 return;
             }
             onCloudSyncStarted();
-            apiClient.updateBookShelfState(moveBook.getUuid(), moveBook.getLibraryCardId(), moveBook.getShelfType(), new YandexBooksApiClient.ApiCallback<Boolean>() {
-                @Override
-                public void onSuccess(Boolean result) {
-                    try {
-                        if (isAuthEpochActive(authEpoch)) {
-                            dbHelper.clearPendingShelfMoveIfMatches(moveBook.getUuid(), moveBook.getShelfType());
-                            syncedCount.incrementAndGet();
+            boolean dispatchedMove = false;
+            try {
+                apiClient.updateBookShelfState(moveBook.getUuid(), moveBook.getLibraryCardId(), moveBook.getShelfType(), new YandexBooksApiClient.ApiCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        try {
+                            if (isAuthEpochActive(authEpoch)) {
+                                dbHelper.clearPendingShelfMoveIfMatches(moveBook.getUuid(), moveBook.getShelfType());
+                                syncedCount.incrementAndGet();
+                            }
+                            if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                                notifyDoneOnce.run();
+                            }
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
-                            notifyDoneOnce.run();
-                        }
-                    } finally {
-                        onCloudSyncFinished();
                     }
-                }
 
-                @Override
-                public void onError(String errorMessage) {
-                    try {
-                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
-                            notifyDoneOnce.run();
+                    @Override
+                    public void onError(String errorMessage) {
+                        try {
+                            if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                                notifyDoneOnce.run();
+                            }
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                    } finally {
-                        onCloudSyncFinished();
+                    }
+                });
+                dispatchedMove = true;
+            } finally {
+                if (!dispatchedMove) {
+                    onCloudSyncFinished();
+                    if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                        notifyDoneOnce.run();
                     }
                 }
-            });
+            }
         }
         for (final ReadingProgress p : queue) {
             if (!isAuthEpochActive(authEpoch)) {
@@ -437,52 +448,63 @@ public class SyncManager {
             }
 
             onCloudSyncStarted();
-            apiClient.sendReadingProgress(p, new YandexBooksApiClient.ApiCallback<Boolean>() {
-                @Override
-                public void onSuccess(Boolean result) {
-                    try {
-                        if (!isAuthEpochActive(authEpoch)) {
+            boolean dispatchedProg = false;
+            try {
+                apiClient.sendReadingProgress(p, new YandexBooksApiClient.ApiCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        try {
+                            if (!isAuthEpochActive(authEpoch)) {
+                                checkDone();
+                                return;
+                            }
+                            if (p.getLibraryCardId() != null && !p.getLibraryCardId().isEmpty()) {
+                                dbHelper.updateBookCardId(p.getBookUuid(), p.getLibraryCardId());
+                            }
+                            if (p.getDocumentUuid() != null && !p.getDocumentUuid().isEmpty()) {
+                                dbHelper.updateBookDocumentUuid(p.getBookUuid(), p.getDocumentUuid());
+                            }
+                            dbHelper.markProgressSynced(p.getBookUuid(), p.getTimestamp());
+                            ReadingProgress latest = dbHelper.getProgress(p.getBookUuid());
+                            if (latest == null || latest.getTimestamp() <= p.getTimestamp()) {
+                                dbHelper.removeFromSyncQueue(p.getBookUuid());
+                            }
+                            syncedCount.incrementAndGet();
                             checkDone();
-                            return;
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                        if (p.getLibraryCardId() != null && !p.getLibraryCardId().isEmpty()) {
-                            dbHelper.updateBookCardId(p.getBookUuid(), p.getLibraryCardId());
-                        }
-                        if (p.getDocumentUuid() != null && !p.getDocumentUuid().isEmpty()) {
-                            dbHelper.updateBookDocumentUuid(p.getBookUuid(), p.getDocumentUuid());
-                        }
-                        dbHelper.markProgressSynced(p.getBookUuid(), p.getTimestamp());
-                        ReadingProgress latest = dbHelper.getProgress(p.getBookUuid());
-                        if (latest == null || latest.getTimestamp() <= p.getTimestamp()) {
-                            dbHelper.removeFromSyncQueue(p.getBookUuid());
-                        }
-                        syncedCount.incrementAndGet();
-                        checkDone();
-                    } finally {
-                        onCloudSyncFinished();
                     }
-                }
 
-                @Override
-                public void onError(String errorMessage) {
-                    try {
-                        Log.w(TAG, "Sync retry failed for book " + p.getBookUuid() + ": " + errorMessage + ". Will retry later.");
-                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Flush item failed: " + errorMessage);
-                        checkDone();
-                    } finally {
-                        onCloudSyncFinished();
-                    }
-                }
-
-                private void checkDone() {
-                    if (processedCount.incrementAndGet() >= total) {
-                        Log.i(TAG, "Flush completed. Successfully synced " + syncedCount.get() + " of " + total + " items.");
-                        if (isAuthEpochActive(authEpoch)) {
-                            notifyDoneOnce.run();
+                    @Override
+                    public void onError(String errorMessage) {
+                        try {
+                            Log.w(TAG, "Sync retry failed: " + errorMessage + ". Will retry later.");
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Flush item failed: " + errorMessage);
+                            checkDone();
+                        } finally {
+                            onCloudSyncFinished();
                         }
                     }
+
+                    private void checkDone() {
+                        if (processedCount.incrementAndGet() >= total) {
+                            Log.i(TAG, "Flush completed. Successfully synced " + syncedCount.get() + " of " + total + " items.");
+                            if (isAuthEpochActive(authEpoch)) {
+                                notifyDoneOnce.run();
+                            }
+                        }
+                    }
+                });
+                dispatchedProg = true;
+            } finally {
+                if (!dispatchedProg) {
+                    onCloudSyncFinished();
+                    if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                        notifyDoneOnce.run();
+                    }
                 }
-            });
+            }
         }
 
         for (final com.onyx.yandexbooks.core.api.models.Book resetBook : pendingResets) {
@@ -490,39 +512,51 @@ public class SyncManager {
                 notifyDoneOnce.run();
                 return;
             }
-            ReadingProgress zeroProg = new ReadingProgress(resetBook.getUuid(), 0.0, 0, 0, 0, System.currentTimeMillis());
+            long resetCalMs = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+            ReadingProgress zeroProg = new ReadingProgress(resetBook.getUuid(), 0.0, 0, 0, 0, resetCalMs);
             zeroProg.setLibraryCardId(resetBook.getLibraryCardId());
             zeroProg.setDocumentUuid(resetBook.getDocumentUuid());
             zeroProg.setCfi("epubcfi(/6/2!/4/2/1:0)");
 
             onCloudSyncStarted();
-            apiClient.sendReadingProgress(zeroProg, "want_to_read", new YandexBooksApiClient.ApiCallback<Boolean>() {
-                @Override
-                public void onSuccess(Boolean result) {
-                    try {
-                        if (isAuthEpochActive(authEpoch)) {
-                            dbHelper.markCloudResetSynced(resetBook.getUuid());
-                            syncedCount.incrementAndGet();
+            boolean dispatchedReset = false;
+            try {
+                apiClient.sendReadingProgress(zeroProg, "want_to_read", new YandexBooksApiClient.ApiCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        try {
+                            if (isAuthEpochActive(authEpoch)) {
+                                dbHelper.markCloudResetSynced(resetBook.getUuid());
+                                syncedCount.incrementAndGet();
+                            }
+                            if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                                notifyDoneOnce.run();
+                            }
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
-                            notifyDoneOnce.run();
-                        }
-                    } finally {
-                        onCloudSyncFinished();
                     }
-                }
 
-                @Override
-                public void onError(String errorMessage) {
-                    try {
-                        if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
-                            notifyDoneOnce.run();
+                    @Override
+                    public void onError(String errorMessage) {
+                        try {
+                            if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                                notifyDoneOnce.run();
+                            }
+                        } finally {
+                            onCloudSyncFinished();
                         }
-                    } finally {
-                        onCloudSyncFinished();
+                    }
+                });
+                dispatchedReset = true;
+            } finally {
+                if (!dispatchedReset) {
+                    onCloudSyncFinished();
+                    if (processedCount.incrementAndGet() >= total && isAuthEpochActive(authEpoch)) {
+                        notifyDoneOnce.run();
                     }
                 }
-            });
+            }
         }
     }
 }

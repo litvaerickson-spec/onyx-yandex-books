@@ -92,7 +92,21 @@ public class HttpClientFactory {
                 .followSslRedirects(true)
                 .connectionPool(new ConnectionPool(10, 2, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
-                .addInterceptor(new ServerTimeInterceptor());
+                .addInterceptor(new ServerTimeInterceptor())
+                .addNetworkInterceptor(new okhttp3.Interceptor() {
+                    @Override
+                    public okhttp3.Response intercept(Chain chain) throws java.io.IOException {
+                        okhttp3.Request req = chain.request();
+                        if (!com.onyx.yandexbooks.core.api.YandexBooksApiClient.isYandexOrBookmateHost(req.url().toString())
+                                && (req.header("Authorization") != null || req.header("Auth-Token") != null)) {
+                            req = req.newBuilder()
+                                    .removeHeader("Authorization")
+                                    .removeHeader("Auth-Token")
+                                    .build();
+                        }
+                        return chain.proceed(req);
+                    }
+                });
 
         try {
             ConnectionSpec modernTlsSpec = new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)

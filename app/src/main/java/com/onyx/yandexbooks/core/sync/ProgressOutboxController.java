@@ -190,7 +190,7 @@ public class ProgressOutboxController {
         if (db == null || bookUuid == null || bookUuid.isEmpty()) return false;
         if (isSavingGateLocked()) {
             markPendingSaveWhileGated();
-            DiagLogger.i(TAG, "SavingGate locked: deferring local progress save for " + bookUuid);
+            DiagLogger.i(TAG, "SavingGate locked: deferring local progress save");
             return false;
         }
         long elapsedNow = SystemClock.elapsedRealtime();
@@ -216,7 +216,7 @@ public class ProgressOutboxController {
 
         ReadingProgress rp = new ReadingProgress(bookUuid, percent, chapterIndex, paragraphIndex, pageIndex, calibratedNowMs);
         rp.setCfi(rawStartCfi);
-        rp.setDocumentUuid(docUuid);
+        rp.setDocumentUuid(row.documentUuid);
         rp.setTimespentMs(timespentMs);
         rp.setSessionId(sessionId);
         rp.setSyncedWithServer(false);
@@ -227,8 +227,7 @@ public class ProgressOutboxController {
         }
 
         SyncManager.markBookSavedRecently(bookUuid);
-        db.insertReadingOutboxAndUpdateProgress(row, rp);
-        return true;
+        return db.insertReadingOutboxAndUpdateProgressChecked(row, rp);
     }
 
     // --- 5. Отправка очереди батчами до 100 шт. с 5xx экспоненциальным троттлингом и cooldown ---
@@ -276,6 +275,7 @@ public class ProgressOutboxController {
     public boolean flushOutboxSync(DatabaseHelper db, YandexBooksApiClient api) {
         if (db == null || api == null) return false;
         synchronized (flushLock) {
+            long startEpoch = com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch();
             long nowElapsed = SystemClock.elapsedRealtime();
             synchronized (trackingLock) {
                 if (throttleMultiplier > 0 && nowElapsed < throttleUntilElapsedMs) {
@@ -283,11 +283,17 @@ public class ProgressOutboxController {
                 }
             }
             while (true) {
+                if (com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                    return false;
+                }
                 List<DatabaseHelper.ReadingOutboxRow> batch = db.getReadingOutboxBatch(OUTBOX_BATCH_SIZE);
                 if (batch == null || batch.isEmpty()) {
                     return true;
                 }
                 YandexBooksApiClient.GqlBatchResult res = api.executeProgressUpdatedBatchSync(batch);
+                if (com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                    return false;
+                }
                 if (res.confirmed) {
                     markBatchSyncedAndDelete(db, batch);
                     long cooldownMs = consumePostRecoveryCooldownMs();
@@ -305,20 +311,26 @@ public class ProgressOutboxController {
                         List<Long> badId = new ArrayList<>(1);
                         badId.add(batch.get(0).id);
                         db.deleteReadingOutboxByIds(badId);
-                        DiagLogger.w(TAG, "Dropped rejected outbox item HTTP " + res.httpCode + " for " + batch.get(0).bookUuid);
+                        DiagLogger.w(TAG, "Dropped rejected outbox item HTTP " + res.httpCode);
                     } else {
                         for (int i = 0; i < batch.size(); i++) {
+                            if (com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                                return false;
+                            }
                             DatabaseHelper.ReadingOutboxRow singleRow = batch.get(i);
                             List<DatabaseHelper.ReadingOutboxRow> singleBatch = new ArrayList<>(1);
                             singleBatch.add(singleRow);
                             YandexBooksApiClient.GqlBatchResult singleRes = api.executeProgressUpdatedBatchSync(singleBatch);
+                            if (com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                                return false;
+                            }
                             if (singleRes.confirmed) {
                                 markBatchSyncedAndDelete(db, singleBatch);
                             } else if (singleRes.isClientRejected) {
                                 List<Long> badId = new ArrayList<>(1);
                                 badId.add(singleRow.id);
                                 db.deleteReadingOutboxByIds(badId);
-                                DiagLogger.w(TAG, "Dropped single rejected outbox item HTTP " + singleRes.httpCode + " for " + singleRow.bookUuid);
+                                DiagLogger.w(TAG, "Dropped single rejected outbox item HTTP " + singleRes.httpCode);
                             } else if (singleRes.isServerOrGqlError) {
                                 onBatchServerErrorAt(SystemClock.elapsedRealtime());
                                 return false;

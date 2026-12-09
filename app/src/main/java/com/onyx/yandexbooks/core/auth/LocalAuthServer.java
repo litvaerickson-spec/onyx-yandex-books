@@ -9,11 +9,15 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
+import java.security.SecureRandom;
 import java.util.Enumeration;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,6 +31,7 @@ public class LocalAuthServer {
     public static final int DEFAULT_PORT = 8888;
     private static final String BOOKMATE_CLIENT_ID = "4483e97bab6e486a9822973109a14d05";
     private static final Pattern TOKEN_PATTERN = Pattern.compile("y0_[A-Za-z0-9_-]{15,}");
+    private static final String NONCE_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
     public interface ServerCallback {
         void onTokenReceived(String token);
@@ -34,10 +39,12 @@ public class LocalAuthServer {
 
     private ServerSocket serverSocket;
     private Thread workerThread;
+    private ExecutorService clientExecutor;
     private volatile boolean isRunning = false;
     private final int port;
     private final ServerCallback callback;
     private final Handler mainHandler;
+    private final String sessionNonce;
 
     public LocalAuthServer(ServerCallback callback) {
         this(DEFAULT_PORT, callback);
@@ -47,12 +54,25 @@ public class LocalAuthServer {
         this.port = port;
         this.callback = callback;
         this.mainHandler = new Handler(Looper.getMainLooper());
+        this.sessionNonce = generateSessionNonce();
+    }
+
+    private static String generateSessionNonce() {
+        SecureRandom rng = new SecureRandom();
+        StringBuilder sb = new StringBuilder(24);
+        for (int i = 0; i < 24; i++) {
+            sb.append(NONCE_CHARS.charAt(rng.nextInt(NONCE_CHARS.length())));
+        }
+        return sb.toString();
     }
 
     public synchronized boolean start() {
         if (isRunning) return true;
         try {
-            serverSocket = new ServerSocket(port);
+            serverSocket = new ServerSocket();
+            serverSocket.setReuseAddress(true);
+            serverSocket.bind(new InetSocketAddress(port));
+            clientExecutor = Executors.newFixedThreadPool(4);
             isRunning = true;
             workerThread = new Thread(new Runnable() {
                 @Override
@@ -78,6 +98,10 @@ public class LocalAuthServer {
             } catch (Exception ignored) {}
             serverSocket = null;
         }
+        if (clientExecutor != null) {
+            clientExecutor.shutdownNow();
+            clientExecutor = null;
+        }
         if (workerThread != null) {
             workerThread.interrupt();
             workerThread = null;
@@ -87,8 +111,18 @@ public class LocalAuthServer {
     private void listenLoop() {
         while (isRunning && serverSocket != null && !serverSocket.isClosed()) {
             try {
-                Socket clientSocket = serverSocket.accept();
-                handleClient(clientSocket);
+                final Socket clientSocket = serverSocket.accept();
+                ExecutorService exec = clientExecutor;
+                if (exec != null && !exec.isShutdown()) {
+                    exec.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            handleClient(clientSocket);
+                        }
+                    });
+                } else {
+                    try { clientSocket.close(); } catch (Exception ignored) {}
+                }
             } catch (Exception e) {
                 if (!isRunning) break;
             }
@@ -138,29 +172,7 @@ public class LocalAuthServer {
                 }
             }
 
-            if (requestLine.startsWith("OPTIONS ")) {
-                sendCorsPreflight(out);
-            } else if (requestLine.startsWith("GET /save")) {
-                int qIdx = requestLine.indexOf('?');
-                String query = (qIdx != -1) ? requestLine.substring(qIdx + 1) : "";
-                int spaceIdx = query.indexOf(' ');
-                if (spaceIdx != -1) query = query.substring(0, spaceIdx);
-
-                String extractedToken = null;
-                if (!query.isEmpty()) {
-                    String decoded;
-                    try {
-                        decoded = URLDecoder.decode(query, "UTF-8");
-                    } catch (IllegalArgumentException ignored) {
-                        decoded = query;
-                    }
-                    Matcher m = TOKEN_PATTERN.matcher(decoded);
-                    if (m.find()) {
-                        extractedToken = m.group();
-                    }
-                }
-                handleExtractedToken(out, extractedToken);
-            } else if (requestLine.startsWith("POST /save")) {
+            if (requestLine.startsWith("POST /save")) {
                 if (contentLength < 0 || contentLength > 65536) {
                     sendHtmlResponse(out, buildErrorHtmlPage());
                 } else {
@@ -173,7 +185,8 @@ public class LocalAuthServer {
                     }
                     String body = new String(bodyBytes, 0, offset, "UTF-8");
                     String extractedToken = null;
-                    if (!body.isEmpty()) {
+                    String submittedNonce = extractFormField(body, "nonce");
+                    if (sessionNonce.equals(submittedNonce) && !body.isEmpty()) {
                         String decoded;
                         try {
                             decoded = URLDecoder.decode(body, "UTF-8");
@@ -187,8 +200,10 @@ public class LocalAuthServer {
                     }
                     handleExtractedToken(out, extractedToken);
                 }
-            } else if (requestLine.startsWith("GET /")) {
+            } else if (requestLine.startsWith("GET /") && !requestLine.startsWith("GET /save")) {
                 sendHtmlResponse(out, buildAuthHtmlPage());
+            } else if (requestLine.startsWith("GET /save") || requestLine.startsWith("OPTIONS ")) {
+                send405Response(out);
             } else {
                 send404Response(out);
             }
@@ -201,9 +216,29 @@ public class LocalAuthServer {
         }
     }
 
+    private static String extractFormField(String formBody, String key) {
+        if (formBody == null || key == null) return null;
+        String[] pairs = formBody.split("&");
+        for (String pair : pairs) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            String k = pair.substring(0, eq);
+            if (key.equals(k)) {
+                try {
+                    return URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                } catch (Exception e) {
+                    return pair.substring(eq + 1);
+                }
+            }
+        }
+        return null;
+    }
+
     private void handleExtractedToken(OutputStream out, String extractedToken) throws Exception {
         if (extractedToken != null) {
             final String token = extractedToken;
+            sendHtmlResponse(out, buildSuccessHtmlPage());
+            stop();
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
@@ -212,17 +247,14 @@ public class LocalAuthServer {
                     }
                 }
             });
-            sendHtmlResponse(out, buildSuccessHtmlPage());
         } else {
             sendHtmlResponse(out, buildErrorHtmlPage());
         }
     }
 
-    private void sendCorsPreflight(OutputStream out) throws Exception {
-        String header = "HTTP/1.1 204 No Content\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
-                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-                "Access-Control-Allow-Headers: Content-Type, Authorization\r\n" +
+    private void send405Response(OutputStream out) throws Exception {
+        String header = "HTTP/1.1 405 Method Not Allowed\r\n" +
+                "Allow: GET, POST\r\n" +
                 "Content-Length: 0\r\n" +
                 "Connection: close\r\n\r\n";
         out.write(header.getBytes("UTF-8"));
@@ -233,7 +265,7 @@ public class LocalAuthServer {
         String header = "HTTP/1.1 200 OK\r\n" +
                 "Content-Type: text/html; charset=UTF-8\r\n" +
                 "Content-Length: " + bytes.length + "\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
+                "Cache-Control: no-store\r\n" +
                 "Connection: close\r\n\r\n";
         out.write(header.getBytes("UTF-8"));
         out.write(bytes);
@@ -276,12 +308,13 @@ public class LocalAuthServer {
                 "    <div class=\"step-box\">\n" +
                 "      <div class=\"step-num\">Шаг 1. Получите доступ в Яндексе</div>\n" +
                 "      <div class=\"note\">Нажмите кнопку ниже. Яндекс откроет страницу подтверждения для вашего аккаунта:</div>\n" +
-                "      <a class=\"btn-yandex\" href=\"" + yandexAuthUrl + "\" target=\"_blank\">1. Открыть подтверждение в Яндекс ID</a>\n" +
+                "      <a class=\"btn-yandex\" href=\"" + yandexAuthUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\">1. Открыть подтверждение в Яндекс ID</a>\n" +
                 "    </div>\n" +
                 "    <div class=\"step-box\">\n" +
                 "      <div class=\"step-num\">Шаг 2. Передайте ключ на устройство</div>\n" +
                 "      <div class=\"note\">После нажатия «Войти» или «Разрешить» скопируйте адрес страницы из браузера (или токен <code>y0_...</code>) и вставьте сюда:</div>\n" +
                 "      <form method=\"POST\" action=\"/save\">\n" +
+                "        <input type=\"hidden\" name=\"nonce\" value=\"" + sessionNonce + "\">\n" +
                 "        <input class=\"input-field\" type=\"text\" name=\"token_input\" id=\"token_input\" placeholder=\"Вставьте скопированный адрес или токен...\" required autofocus>\n" +
                 "        <button class=\"btn-submit\" type=\"submit\">2. Отправить на Onyx Boox</button>\n" +
                 "      </form>\n" +
@@ -347,15 +380,32 @@ public class LocalAuthServer {
      */
     public static String getLocalIpAddress() {
         try {
+            String fallback = null;
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
                 NetworkInterface intf = en.nextElement();
+                if (!intf.isUp() || intf.isLoopback() || intf.isVirtual()) continue;
+                String ifaceName = intf.getName() != null ? intf.getName().toLowerCase() : "";
+                if (ifaceName.startsWith("tun") || ifaceName.startsWith("tap")
+                        || ifaceName.startsWith("ppp") || ifaceName.startsWith("wg")
+                        || ifaceName.startsWith("p2p") || ifaceName.startsWith("rmnet")
+                        || ifaceName.startsWith("ccmni") || ifaceName.startsWith("dummy")) {
+                    continue;
+                }
                 for (Enumeration<InetAddress> enumIpAddr = intf.getInetAddresses(); enumIpAddr.hasMoreElements();) {
                     InetAddress inetAddress = enumIpAddr.nextElement();
-                    if (!inetAddress.isLoopbackAddress() && inetAddress instanceof Inet4Address) {
-                        return inetAddress.getHostAddress();
+                    if (!inetAddress.isLoopbackAddress() && !inetAddress.isLinkLocalAddress()
+                            && inetAddress instanceof Inet4Address) {
+                        String host = inetAddress.getHostAddress();
+                        if (ifaceName.startsWith("wlan") || ifaceName.startsWith("en") || ifaceName.startsWith("eth")) {
+                            return host;
+                        }
+                        if (fallback == null) {
+                            fallback = host;
+                        }
                     }
                 }
             }
+            return fallback;
         } catch (Exception ignored) {}
         return null;
     }

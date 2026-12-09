@@ -62,7 +62,8 @@ public class AuthWebViewActivity extends Activity {
     private static final String AUTH_URL = "https://oauth.yandex.ru/authorize?response_type=token&client_id=" + BOOKMATE_CLIENT_ID + "&lang=ru&force_confirm=yes";
     private static final Pattern TOKEN_PATTERN = Pattern.compile("y0_[A-Za-z0-9_-]{15,}");
     private static final String[] TRUSTED_AUTH_DOMAINS = new String[]{
-            "yandex.ru", "yandex.net", "ya.ru", "bookmate.com", "bookmate.ru"
+            "yandex.ru", "yandex.net", "yandex.com", "ya.ru", "yastatic.net",
+            "bookmate.com", "bookmate.ru"
     };
     private static final int MAX_STYLE_RETRIES = 4;
 
@@ -142,23 +143,38 @@ public class AuthWebViewActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
-    private void clearWebViewSessionCookies() {
+    public static void clearWebViewCookiesAndStorage(Context context) {
+        if (context == null) return;
         try {
-            android.webkit.CookieSyncManager.createInstance(this);
             android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
             if (cm != null) {
-                cm.removeSessionCookie();
-                cm.removeAllCookie();
-                try {
-                    java.lang.reflect.Method flush = cm.getClass().getMethod("flush");
-                    flush.invoke(cm);
-                } catch (Throwable ignored) {}
+                if (Build.VERSION.SDK_INT >= 21) {
+                    try {
+                        cm.getClass().getMethod("removeSessionCookies", android.webkit.ValueCallback.class)
+                                .invoke(cm, new Object[]{null});
+                    } catch (Throwable ignored) {}
+                    try {
+                        cm.getClass().getMethod("removeAllCookies", android.webkit.ValueCallback.class)
+                                .invoke(cm, new Object[]{null});
+                    } catch (Throwable ignored) {}
+                    try {
+                        cm.getClass().getMethod("flush").invoke(cm);
+                    } catch (Throwable ignored) {}
+                } else {
+                    android.webkit.CookieSyncManager.createInstance(context.getApplicationContext());
+                    cm.removeSessionCookie();
+                    cm.removeAllCookie();
+                    android.webkit.CookieSyncManager.getInstance().sync();
+                }
             }
-            android.webkit.CookieSyncManager.getInstance().sync();
         } catch (Throwable ignored) {}
         try {
             android.webkit.WebStorage.getInstance().deleteAllData();
         } catch (Throwable ignored) {}
+    }
+
+    private void clearWebViewSessionCookies() {
+        clearWebViewCookiesAndStorage(this);
         try {
             if (webView != null) {
                 webView.clearCache(true);
@@ -207,12 +223,13 @@ public class AuthWebViewActivity extends Activity {
         final EditText input = new EditText(this);
         input.setHint("логин, телефон или пароль");
         input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         builder.setView(input);
 
         builder.setPositiveButton("Вставить в форму", new DialogInterface.OnClickListener() {
             @Override
             public void onClick(DialogInterface dialog, int which) {
-                String text = input.getText().toString().trim();
+                String text = input.getText().toString();
                 if (!text.isEmpty()) {
                     injectInputValue(text);
                 }
@@ -233,6 +250,14 @@ public class AuthWebViewActivity extends Activity {
 
     private void executeJavascript(WebView view, String js) {
         if (view == null || js == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 19) {
+                java.lang.reflect.Method evalMethod = WebView.class.getMethod(
+                        "evaluateJavascript", String.class, android.webkit.ValueCallback.class);
+                evalMethod.invoke(view, js, null);
+                return;
+            }
+        } catch (Throwable ignored) {}
         try {
             view.loadUrl("javascript:" + js);
         } catch (Throwable ignored) {}
@@ -311,6 +336,12 @@ public class AuthWebViewActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setSaveFormData(false);
+        try { settings.setSavePassword(false); } catch (Throwable ignored) {}
+        try { settings.setAllowFileAccessFromFileURLs(false); } catch (Throwable ignored) {}
+        try { settings.setAllowUniversalAccessFromFileURLs(false); } catch (Throwable ignored) {}
         settings.setSupportZoom(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
@@ -327,7 +358,43 @@ public class AuthWebViewActivity extends Activity {
                 if (checkUrlForToken(url)) {
                     return true;
                 }
+                if (url == null) return true;
+                try {
+                    Uri uri = Uri.parse(url);
+                    String scheme = uri.getScheme();
+                    String host = extractHost(url);
+                    if (!"https".equalsIgnoreCase(scheme) || !isAllowedAuthHost(host)) {
+                        Log.w(TAG, "Blocked untrusted navigation to host: " + (host != null ? host : "unknown"));
+                        return true;
+                    }
+                } catch (Throwable t) {
+                    return true;
+                }
                 return false;
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                if (url != null) {
+                    try {
+                        Uri uri = Uri.parse(url);
+                        String scheme = uri.getScheme();
+                        if (!"data".equalsIgnoreCase(scheme)
+                                && !"blob".equalsIgnoreCase(scheme)
+                                && !"about".equalsIgnoreCase(scheme)) {
+                            String host = extractHost(url);
+                            if (!"https".equalsIgnoreCase(scheme) || !isAllowedAuthHost(host)) {
+                                return new android.webkit.WebResourceResponse(
+                                        "text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        return new android.webkit.WebResourceResponse(
+                                "text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                    }
+                }
+                return super.shouldInterceptRequest(view, url);
             }
 
             @Override
@@ -359,11 +426,13 @@ public class AuthWebViewActivity extends Activity {
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                String safeHost = extractHost(error != null ? error.getUrl() : null);
                 if (Build.VERSION.SDK_INT < 24 && isTrustedSslError(view, error)) {
-                    Log.w(TAG, "Accepted Conscrypt-verified certificate for legacy WebView: " + error.getUrl());
+                    Log.w(TAG, "Accepted Conscrypt-verified certificate for legacy WebView: " + safeHost);
                     handler.proceed();
                 } else {
-                    Log.e(TAG, "Rejected untrusted SSL certificate in WebView: " + (error != null ? error.toString() : "null"));
+                    Log.e(TAG, "Rejected untrusted SSL certificate in WebView: " + safeHost
+                            + " err=" + (error != null ? error.getPrimaryError() : -1));
                     handler.cancel();
                 }
             }
@@ -371,7 +440,7 @@ public class AuthWebViewActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
-                Log.e(TAG, "WebView error " + errorCode + ": " + description + " for " + failingUrl);
+                Log.e(TAG, "WebView error " + errorCode + ": " + description + " host=" + extractHost(failingUrl));
             }
         });
     }
@@ -435,6 +504,9 @@ public class AuthWebViewActivity extends Activity {
 
     private boolean isTrustedSslError(WebView view, SslError error) {
         if (error == null) return false;
+        if (error.getPrimaryError() != SslError.SSL_UNTRUSTED) {
+            return false;
+        }
         String url = error.getUrl();
         if ((url == null || url.trim().isEmpty()) && view != null) {
             url = view.getUrl();
@@ -567,7 +639,7 @@ public class AuthWebViewActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView.canGoBack()) {
+        if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
             super.onBackPressed();

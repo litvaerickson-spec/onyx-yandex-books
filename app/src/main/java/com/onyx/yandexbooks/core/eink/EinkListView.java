@@ -97,11 +97,10 @@ public class EinkListView extends ListView {
 
     @Override
     public void invalidateViews() {
+        super.invalidateViews();
         View root = getRootView();
         if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
             root.invalidate(0, 0, root.getWidth(), root.getHeight());
-        } else {
-            super.invalidateViews();
         }
     }
 

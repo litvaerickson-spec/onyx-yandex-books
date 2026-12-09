@@ -515,12 +515,15 @@ public class TextPaginator {
         }
 
         float availableWidth = Math.max(40f, screenWidth - config.getPaddingLeftPx() - config.getPaddingRightPx() - 2f);
-        float availableHeight = Math.max(40f, screenHeight - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx());
+        float rawAvailableHeight = Math.max(40f, screenHeight - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx());
 
         Paint.FontMetrics fm = paint.getFontMetrics();
         float rawFontHeight = Math.max(10f, fm.bottom - fm.top);
         float effLineMult = Math.max(0.75f, config.getLineSpacingMultiplier());
         float baseLineHeight = Math.max(rawFontHeight * 0.72f, rawFontHeight * effLineMult);
+        // При сжатом межстрочном интервале (< 1.0) последняя строка выступает ниже своего шага сетки на (rawFontHeight - baseLineHeight)
+        float overhangReserve = Math.max(0f, rawFontHeight - baseLineHeight);
+        float availableHeight = Math.max(40f, rawAvailableHeight - overhangReserve);
         StyleMeasurer measurer = (sharedMeasurer != null) ? sharedMeasurer : new StyleMeasurer(paint);
         ImageDimensionProvider dimProvider = this.imageDimensionProvider;
         float densityScale = (config != null && config.getDensityScale() > 0f) ? config.getDensityScale() : 1.0f;
@@ -731,11 +734,12 @@ public class TextPaginator {
                         if (splitFirst != null) {
                             float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                             if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight > availableHeight) {
-                                pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, globalCharOffset));
+                                int splitOffset = (!lineWords.isEmpty() && lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]);
+                                pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                                 if (maxPages > 0 && pages.size() >= maxPages) return pages;
                                 currentLines.clear();
                                 usedHeight = 0f;
-                                pageStartCharOffset = globalCharOffset;
+                                pageStartCharOffset = splitOffset;
                                 topGap = 0f;
                             }
                             lineWords.add(splitFirst);
@@ -748,39 +752,58 @@ public class TextPaginator {
                             lineWords.clear();
                             lineWords.add(splitRest);
                             currentLineWidth = measurer.measureWord(splitRest, fontScale);
-                        } else if (token.pieces.size() == 1 && token.pieces.get(0).text.length() > 1) {
-                            // Принудительный посимвольный перенос сверхдлинного слова/URL, не помещающегося в ширину строки
-                            WordPiece single = token.pieces.get(0);
-                            measurer.prepare(single.style, fontScale);
-                            String remText = single.text;
+                        } else if (canForceCharSplit(token) && token.getPlainText().length() > 1) {
+                            // Принудительный посимвольный перенос сверхдлинного слова/URL без оставления одиноких букв
+                            WordPiece firstPiece = token.pieces.get(0);
+                            int uniformStyle = firstPiece.style & ~STYLE_BOLD;
+                            if (token.pieces.size() == 1) {
+                                uniformStyle = firstPiece.style;
+                            }
+                            measurer.prepare(uniformStyle, fontScale);
+                            String remText = token.getPlainText();
                             int remRawCursor = token.rawStart >= 0 ? token.rawStart : globalCharOffset;
-                            int tokRawEnd = token.rawEnd > remRawCursor ? token.rawEnd : (remRawCursor + single.text.length());
+                            int tokRawEnd = token.rawEnd > remRawCursor ? token.rawEnd : (remRawCursor + remText.length());
                             while (!remText.isEmpty()) {
                                 float maxPartW = Math.max(12f, effectiveAvailableWidth - currentLineWidth);
-                                if (measurer.measureWidth(remText) <= maxPartW) {
+                                if (remText.length() <= 1 || measurer.measureWidth(remText) <= maxPartW) {
                                     WordToken tailTok = new WordToken();
                                     tailTok.rawStart = remRawCursor;
                                     tailTok.rawEnd = tokRawEnd;
-                                    tailTok.addPiece(remText, single.style, single.linkTarget, single.linkLabel);
+                                    tailTok.addPiece(remText, uniformStyle, firstPiece.linkTarget, firstPiece.linkLabel);
+                                    if (token.pieces.size() > 1 && config.isBionicReading()) {
+                                        tailTok = applyBionicToToken(tailTok);
+                                    }
                                     lineWords.add(tailTok);
                                     currentLineWidth += measurer.measureWidth(remText);
                                     break;
                                 }
+                                int minCut = (remText.length() >= 3 && measurer.measureWidth(remText.substring(0, 2)) <= maxPartW) ? 2 : 1;
                                 int cut = remText.length() - 1;
-                                while (cut > 1 && measurer.measureWidth(remText.substring(0, cut)) > maxPartW) {
+                                while (cut > minCut && measurer.measureWidth(remText.substring(0, cut)) > maxPartW) {
                                     cut--;
+                                }
+                                // Не оставляем одинокую 1 букву на следующей строке, если длина позволяет сдвинуться на -1
+                                if (remText.length() - cut == 1 && cut > minCut) {
+                                    cut = remText.length() - 2;
+                                }
+                                if (cut <= 0) {
+                                    cut = 1;
                                 }
                                 WordToken chunkTok = new WordToken();
                                 chunkTok.rawStart = remRawCursor;
                                 chunkTok.rawEnd = Math.min(tokRawEnd, remRawCursor + cut);
-                                chunkTok.addPiece(remText.substring(0, cut), single.style, single.linkTarget, single.linkLabel);
+                                chunkTok.addPiece(remText.substring(0, cut), uniformStyle, firstPiece.linkTarget, firstPiece.linkLabel);
+                                if (token.pieces.size() > 1 && config.isBionicReading()) {
+                                    chunkTok = applyBionicToToken(chunkTok);
+                                }
                                 float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                                 if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight > availableHeight) {
-                                    pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, globalCharOffset));
+                                    int splitOffset = Math.max(globalCharOffset, remRawCursor);
+                                    pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                                     if (maxPages > 0 && pages.size() >= maxPages) return pages;
                                     currentLines.clear();
                                     usedHeight = 0f;
-                                    pageStartCharOffset = globalCharOffset;
+                                    pageStartCharOffset = splitOffset;
                                     topGap = 0f;
                                 }
                                 lineWords.add(chunkTok);
@@ -820,13 +843,14 @@ public class TextPaginator {
 
                         float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                         if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight > availableHeight) {
-                            pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, globalCharOffset));
+                            int splitOffset = (!lineWords.isEmpty() && lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]);
+                            pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                             if (maxPages > 0 && pages.size() >= maxPages) {
                                 return pages;
                             }
                             currentLines.clear();
                             usedHeight = 0f;
-                            pageStartCharOffset = globalCharOffset;
+                            pageStartCharOffset = splitOffset;
                             topGap = 0f;
                         }
 
@@ -839,7 +863,7 @@ public class TextPaginator {
                         isFirstLineOfParagraph = false;
                         lineWords.clear();
                         float remW = measurer.measureWord(remainderWord, fontScale);
-                        if (remW <= effectiveAvailableWidth || remainderWord.pieces.size() != 1 || remainderWord.pieces.get(0).text.length() <= 1) {
+                        if (remW <= effectiveAvailableWidth || !canForceCharSplit(remainderWord) || remainderWord.getPlainText().length() <= 1) {
                             lineWords.add(remainderWord);
                             currentLineWidth = remW;
                         } else {
@@ -855,11 +879,12 @@ public class TextPaginator {
             if (!lineWords.isEmpty()) {
                 float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                 if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight > availableHeight) {
-                    pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, globalCharOffset));
+                    int splitOffset = (lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]);
+                    pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                     if (maxPages > 0 && pages.size() >= maxPages) return pages;
                     currentLines.clear();
                     usedHeight = 0f;
-                    pageStartCharOffset = globalCharOffset;
+                    pageStartCharOffset = splitOffset;
                     topGap = 0f;
                 }
                 Line built = buildLine(lineWords, measurer, effectiveAvailableWidth, alignment, fontScale,
@@ -1258,7 +1283,10 @@ public class TextPaginator {
 
         int baseStart = token.rawStart >= 0 ? token.rawStart : 0;
         int origSpan = Math.max(1, (token.rawEnd > baseStart) ? (token.rawEnd - baseStart) : plain.length());
-        int consumedChars = Math.min(origSpan, Math.max(1, split[0].endsWith("-") ? split[0].length() - 1 : split[0].length()));
+        int splitLen = plain.startsWith(split[0])
+                ? split[0].length()
+                : (split[0].endsWith("-") ? split[0].length() - 1 : split[0].length());
+        int consumedChars = Math.min(origSpan, Math.max(1, splitLen));
 
         WordToken headTok = new WordToken();
         headTok.rawStart = baseStart;
@@ -1274,5 +1302,18 @@ public class TextPaginator {
         restTok.addPiece(split[1], baseStyle, linkTarget, linkLabel);
 
         return new WordToken[]{headTok, restTok};
+    }
+
+    private static boolean canForceCharSplit(WordToken token) {
+        if (token == null || token.pieces.isEmpty()) return false;
+        if (token.pieces.size() == 1) return true;
+        int baseStyle = token.pieces.get(0).style & ~STYLE_BOLD;
+        String target = token.pieces.get(0).linkTarget;
+        for (int i = 1; i < token.pieces.size(); i++) {
+            WordPiece p = token.pieces.get(i);
+            if ((p.style & ~STYLE_BOLD) != baseStyle) return false;
+            if (target == null ? p.linkTarget != null : !target.equals(p.linkTarget)) return false;
+        }
+        return true;
     }
 }

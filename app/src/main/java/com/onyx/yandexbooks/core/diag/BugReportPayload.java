@@ -21,8 +21,9 @@ import java.util.Locale;
 public final class BugReportPayload {
 
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final int MAX_DIAG_LOG_CHARS = 24 * 1024;
+    private static final int MAX_DIAG_LOG_UTF8_BYTES = 36 * 1024;
     private static final int MAX_COMMENT_CHARS = 1500;
+    private static final java.nio.charset.Charset UTF_8 = java.nio.charset.Charset.forName("UTF-8");
 
     public final String reportId;
     public final String category;
@@ -80,8 +81,8 @@ public final class BugReportPayload {
         int sdkInt = Build.VERSION.SDK_INT;
         String androidSummary = androidRelease + " (API " + sdkInt + ")";
 
-        String verName = "2.0.8";
-        int verCode = 71;
+        String verName = "2.1.0";
+        int verCode = 78;
         try {
             PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             if (pi != null) {
@@ -151,25 +152,39 @@ public final class BugReportPayload {
         }
         diag.append("\n=== RING LOG ===\n").append(DiagLogger.dumpFormatted());
 
-        String finalDiag = DiagSanitizer.capLength(DiagSanitizer.sanitize(diag.toString()), MAX_DIAG_LOG_CHARS);
+        String finalDiag = capUtf8Bytes(DiagSanitizer.sanitize(diag.toString()), MAX_DIAG_LOG_UTF8_BYTES);
         String line1 = DiagSanitizer.sanitize(manufacturer + " " + model + " · Android " + androidSummary);
         String line2 = String.format(Locale.US, "Lite v%s · RAM %d/%d MB · %s",
                 verName, usedMb, maxMb, hasCrash ? "Лог сбоя" : "Лог работы");
 
         return new BugReportPayload(
                 id,
-                safeCategory,
-                safeComment,
-                appVersionStr,
+                capUtf8Bytes(safeCategory, 64),
+                capUtf8Bytes(safeComment, 2000),
+                capUtf8Bytes(appVersionStr, 64),
                 verCode,
-                deviceLabel,
-                androidSummary,
+                capUtf8Bytes(deviceLabel, 120),
+                capUtf8Bytes(androidSummary, 64),
                 sdkInt,
                 line1,
                 line2,
                 finalDiag,
                 hasCrash
         );
+    }
+
+    public static String capUtf8Bytes(String value, int maxBytes) {
+        if (value == null) return "";
+        if (maxBytes <= 0) return "";
+        byte[] utf8 = value.getBytes(UTF_8);
+        if (utf8.length <= maxBytes) return value;
+        String suffix = "...[truncated]";
+        byte[] sfxBytes = suffix.getBytes(UTF_8);
+        int limit = Math.max(0, maxBytes - sfxBytes.length);
+        while (limit > 0 && (utf8[limit] & 0xC0) == 0x80) {
+            limit--;
+        }
+        return new String(utf8, 0, limit, UTF_8) + suffix;
     }
 
     public JSONObject toJson() {
