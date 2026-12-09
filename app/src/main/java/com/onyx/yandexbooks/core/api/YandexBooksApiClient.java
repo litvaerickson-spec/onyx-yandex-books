@@ -4139,7 +4139,15 @@ public class YandexBooksApiClient {
                                 if ("Series".equals(type)) {
                                     String sUuid = item.optString("uuid", "").trim();
                                     String sName = item.optString("name", "").trim();
-                                    if (!sUuid.isEmpty() && !sName.isEmpty()) {
+                                    JSONObject coverObj = item.optJSONObject("cover");
+                                    String coverUrl = coverObj != null ? coverObj.optString("url", "") : "";
+                                    double coverRatio = coverObj != null ? coverObj.optDouble("ratio", 0.0) : 0.0;
+                                    String lowerCover = coverUrl.toLowerCase(Locale.US);
+                                    boolean isNonTextSeries = lowerCover.contains("audiobooks-covers")
+                                            || lowerCover.contains("comics-covers")
+                                            || lowerCover.contains("podcasts-covers")
+                                            || (coverRatio >= 0.92 && coverRatio <= 1.08);
+                                    if (!isNonTextSeries && !sUuid.isEmpty() && !sName.isEmpty()) {
                                         Book seriesEntry = new Book();
                                         seriesEntry.setEntryType("series");
                                         seriesEntry.setUuid("series:" + sUuid);
@@ -4151,9 +4159,8 @@ public class YandexBooksApiClient {
                                         if (itemsObj != null) {
                                             seriesEntry.setSeriesTotal(itemsObj.optInt("total", 0));
                                         }
-                                        JSONObject coverObj = item.optJSONObject("cover");
-                                        if (coverObj != null) {
-                                            seriesEntry.setCoverUrl(coverObj.optString("url", ""));
+                                        if (!coverUrl.isEmpty()) {
+                                            seriesEntry.setCoverUrl(coverUrl);
                                         }
                                         seriesEntry.setShelfType("search");
                                         extraEntities.add(seriesEntry);
@@ -5221,6 +5228,18 @@ public class YandexBooksApiClient {
         if (s == null) return null;
         String uuid = s.optString("uuid", "").trim();
         if (uuid.isEmpty() || "null".equalsIgnoreCase(uuid)) return null;
+        JSONArray kinds = s.optJSONArray("kinds");
+        if (kinds != null && kinds.length() > 0) {
+            boolean hasText = false;
+            for (int i = 0; i < kinds.length(); i++) {
+                String k = kinds.optString(i, "").trim().toLowerCase(Locale.US);
+                if ("books".equals(k) || "book".equals(k) || "text".equals(k) || "texts".equals(k)) {
+                    hasText = true;
+                    break;
+                }
+            }
+            if (!hasText) return null;
+        }
         SeriesDetails d = new SeriesDetails();
         d.uuid = uuid;
         d.title = s.optString("title", s.optString("name", "Серия")).trim();

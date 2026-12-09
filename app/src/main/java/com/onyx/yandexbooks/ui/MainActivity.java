@@ -2740,7 +2740,7 @@ public class MainActivity extends Activity {
                     && firstChild != null && firstChild.getTop() >= listTop
                     && lastChild != null && lastChild.getBottom() <= listBottom);
 
-            if (allFitOnSinglePage) {
+            if (allFitOnSinglePage || totalItems <= 1) {
                 shelfPageIndicator.setText(" 1/1 ");
             } else {
                 int perPage = 3;
@@ -2766,6 +2766,16 @@ public class MainActivity extends Activity {
                     currentPage = Math.min(totalPages, Math.max(1, (effFirst / perPage) + 1));
                 }
                 shelfPageIndicator.setText(" " + currentPage + "/" + totalPages + " ");
+            }
+            if (childCount == 0) {
+                booksListView.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isActivityAlive() && booksListView != null && booksListView.getChildCount() > 0) {
+                            updateShelfFooter();
+                        }
+                    }
+                });
             }
         }
     }

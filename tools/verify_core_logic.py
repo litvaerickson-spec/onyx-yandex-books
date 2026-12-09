@@ -6367,6 +6367,7 @@ def test_v214_stage3_series_and_authors():
     for m in ("extractSeriesAndAuthorMeta(", "getBookSeriesInfo(", "getSeriesFull(", "getFollowedSeries(", "setSeriesFollowing(", "getAuthorBooks("):
         assert m in api_src, f"Отсутствует метод серий/авторов в ApiClient: {m}"
     assert '"Series".equals(type)' in api_src and '"Person".equals(type)' in api_src
+    assert "audiobooks-covers" in api_src and "isNonTextSeries" in api_src and "hasText" in api_src
     for ui in ("showSeriesHubDialog(", "showSeriesDetailDialog(", "showAuthorBooksDialog(", "showAddToBookshelfDialog(", '"Вся серия →"', '"Все книги →"'):
         assert ui in main_src, f"Отсутствует UI-метод серий/авторов в MainActivity: {ui}"
     for r in ("prefetchBookSeriesCacheAsync(", "findNextBookInSeriesFromCache(", "openNextBookInSeries(", '"Читать следующую →"'):
