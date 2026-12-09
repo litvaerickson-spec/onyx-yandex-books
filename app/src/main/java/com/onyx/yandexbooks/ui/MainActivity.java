@@ -1511,6 +1511,10 @@ public class MainActivity extends Activity {
     }
 
     private void showBatchDownloadDialog(final List<Book> allShelfBooks) {
+        showBatchDownloadDialog(allShelfBooks, null);
+    }
+
+    private void showBatchDownloadDialog(final List<Book> allShelfBooks, final String customLabel) {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -1524,15 +1528,17 @@ public class MainActivity extends Activity {
         final DisplayMetrics dm = getResources().getDisplayMetrics();
         final int targetW = (int) (dm.widthPixels * 0.90);
 
-        String shelfName = "«Читаю»";
+        String shelfName = (customLabel != null && !customLabel.isEmpty()) ? customLabel : "«Читаю»";
         String queryKey = getDbShelfKeyForCurrentView();
-        if ("all".equals(queryKey)) shelfName = "«Все книги»";
-        else if ("all_reading".equals(queryKey)) shelfName = "«Все — Читаю»";
-        else if ("all_to_read".equals(queryKey) || "to_read".equals(queryKey)) shelfName = "«Неначатые»";
-        else if ("all_done".equals(queryKey) || "done".equals(queryKey)) shelfName = "«Законченные»";
-        else if ("downloaded".equals(queryKey)) shelfName = "«На устройстве»";
-        else if ("user_books".equals(queryKey)) shelfName = "«Мои файлы»";
-        else if ("custom_shelf".equals(currentShelf)) shelfName = "«" + activeCustomShelfTitle + "»";
+        if (customLabel == null || customLabel.isEmpty()) {
+            if ("all".equals(queryKey)) shelfName = "«Все книги»";
+            else if ("all_reading".equals(queryKey)) shelfName = "«Все — Читаю»";
+            else if ("all_to_read".equals(queryKey) || "to_read".equals(queryKey)) shelfName = "«Неначатые»";
+            else if ("all_done".equals(queryKey) || "done".equals(queryKey)) shelfName = "«Законченные»";
+            else if ("downloaded".equals(queryKey)) shelfName = "«На устройстве»";
+            else if ("user_books".equals(queryKey)) shelfName = "«Мои файлы»";
+            else if ("custom_shelf".equals(currentShelf)) shelfName = "«" + activeCustomShelfTitle + "»";
+        }
 
         final int totalOnShelf = allShelfBooks.size();
         final List<Book> neededToDownload = new ArrayList<>();
@@ -6188,16 +6194,9 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 final YandexBooksApiClient.SeriesDetails sd = currentSeriesRef[0];
                 if (sd == null || sd.parts == null || sd.parts.isEmpty()) return;
-                for (Book b : sd.parts) {
-                    if (b != null && dbHelper.getBookByUuid(b.getUuid()) == null) {
-                        dbHelper.saveBooks(java.util.Collections.singletonList(b), "to_read");
-                    }
-                }
-                List<Book> prev = currentBooks;
-                currentBooks = new ArrayList<>(sd.parts);
+                String sLabel = (sd.title != null && !sd.title.isEmpty()) ? ("серии «" + sd.title + "»") : "серии";
                 dialog.dismiss();
-                startBatchDownloadCurrentShelf();
-                currentBooks = prev;
+                showBatchDownloadDialog(new ArrayList<>(sd.parts), sLabel);
             }
         });
 

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.1.1] - 2026-12-09
+
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 79`):** Полировка сквозного чтения больших серий книг по сценарию «следующая книга по завершении без поиска» (автозагрузка ещё не сохранённого следующего тома, пропуск уже прочитанных томов, исправление 1-индексации GraphQL `SeriesParts` и пакетной загрузки серии).
+
+### Fixed
+- **Сквозной переход к следующему тому серии (`ReaderActivity`)**:
+  - В `openNextBookInSeries` добавлена автоматическая загрузка и подготовка EPUB через `CacheManager.ensureBookReady` (если следующий том ещё не скачан на ридер) с оверлеем прогресса и сохранением метаданных серии (`launchNextSeriesReaderActivity`).
+  - `findNextBookInSeriesFromCache` теперь пропускает уже законченные части (`done` / `>= 99.5%`) при выборе следующей книги, а `markBookCompletedAtEnd` предлагает «Читать следующую →» даже при достижении конца повторно открытого завершённого тома.
+- **Точная нумерация и загрузка больших серий (`YandexBooksApiClient`, `MainActivity`)**:
+  - В `fetchSeriesPartsGraphQlSync` исправлен 1-индекс `position` в ответах GraphQL `SeriesParts` (`pos > 0 ? pos : ...`, устранён сдвиг номеров `+1`).
+  - Кнопка пакетной загрузки в диалоге серии (`showSeriesDetailDialog`) переведена на прямой вызов `showBatchDownloadDialog(sd.parts, ...)` без зависимости от текущей вкладки и без засорения `to_read` неначатыми книгами.
+
 ## [v2.1.0] - 2026-12-09
 
 **ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 78`):** Переход на официальный протокол синхронизации Яндекс Книг v6.89 (`sync_state`, `ProgressUpdated` + очередь `books_reading`, калибровка времени `ServerTimeClock`, `SavingGate` на возврате из фона), SQLite v13, полка «Ещё не читаю», «Подписки на авторов» и сортировка библиотеки.

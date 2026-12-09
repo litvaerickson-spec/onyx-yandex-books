@@ -6533,8 +6533,8 @@ public class YandexBooksApiClient {
                     if (item == null || !"TextBook".equals(item.optString("__typename", ""))) continue;
                     Book parsed = parseGraphQlTextBookSnippet(item);
                     if (parsed == null || parsed.getUuid() == null || !seenBookUuids.add(parsed.getUuid())) continue;
-                    int pos = entry.optInt("position", details.parts.size());
-                    int order = pos >= 0 ? (pos + 1) : (details.parts.size() + 1);
+                    int pos = entry.optInt("position", details.parts.size() + 1);
+                    int order = pos > 0 ? pos : (details.parts.size() + 1);
                     parsed.setSeriesUuid(seriesUuid);
                     parsed.setSeriesTitle(details.title);
                     parsed.setSeriesOrder(order);

@@ -1,14 +1,14 @@
 {
-  "versionName": "2.1.0",
-  "versionCode": 78,
-  "tagName": "v2.1.0",
+  "versionName": "2.1.1",
+  "versionCode": 79,
+  "tagName": "v2.1.1",
   "prerelease": true,
-  "title": "v2.1.0 (Pre-release): Официальный протокол синхронизации Яндекс Книг, SQLite v13, полка «Ещё не читаю» и подписки на авторов",
-  "apkUrl": "https://github.com/litvaerickson-spec/onyx-yandex-books/releases/download/v2.1.0/yandex-books-lite-v2.1.0.apk",
-  "apkFileName": "yandex-books-lite-v2.1.0.apk",
+  "title": "v2.1.1 (Pre-release): Автозагрузка следующего тома серии, точная нумерация GraphQL SeriesParts и пакетная загрузка серий",
+  "apkUrl": "https://github.com/litvaerickson-spec/onyx-yandex-books/releases/download/v2.1.1/yandex-books-lite-v2.1.1.apk",
+  "apkFileName": "yandex-books-lite-v2.1.1.apk",
   "apkSize": 6131897,
-  "sha256": "11b295a1d305b47517a940e698b485d9a9072ed408958eb2bd9ce0dd5e11fedb",
+  "sha256": "79a65b147635a3ea07e82bee3e9e5126869415f2adcb8aee3586d8de108e57fd",
   "supportUrl": "https://pay.cloudtips.ru/p/e9104d63",
   "reportUrl": "https://functions.yandexcloud.net/d4edrj1nusj5icj144c6",
-  "changelog": "Пре-релиз v2.1.0 (100 автотестов, SQLite v13, проверено на 5 эмуляторах Android 4.2.2–9.0 и стенде ART/Dalvik; при откате на 1.6.0 кэш книг сбрасывается ОС). Главные изменения:\n• Синхронизация по протоколу официального приложения v6.89: ServerTimeClock с компенсацией RTT/2 по HTTP Date, инкрементальная и полная дельта /profile/sync_state с трёхуровневым слиянием и самолечением 422/404, надёжная очередь прогресса (books_reading + books_progress, GraphQL ProgressUpdated пакетами до 100 записей, таймер elapsedRealtime()), SyncOrchestrator с триггерами при старте, выходе из книги и появлении Wi-Fi.\n• Защита от конфликтов при возврате в книгу после паузы от 15 минут (таймаут 3 с и SavingGate), все 4 автоперехода статуса, 28-дневный офлайн-доступ с флагом вручную удалённых книг и автореакция на 401 / TOKEN_EXPIRED.\n• Полный набор из 10 разделов в «Мои книги»: добавлены «Ещё не читаю», «Подписки на авторов» (GraphQL ProfileSubscriptions / PersonV2 + Subscribe/Unsubscribe), кнопка сортировки («Посл. чтение» / «По добавлению»), переименование личных полок, исправлен URL удаления книги с полки (DELETE /api/v5/posts/{postUuid}) и серии через GraphQL SeriesParts."
+  "changelog": "Пре-релиз v2.1.1 (101 автотест, SQLite v13, проверено на 5 эмуляторах Android 4.2.2–9.0 и стенде ART/Dalvik; при откате на 1.6.0 кэш книг сбрасывается ОС). Главные изменения:\n• Надёжное чтение больших серий подряд (включая детские серии из 70+ книг): при нажатии «Читать следующую →» ещё не скачанный следующий том сначала автоматически загружается и разбирается через CacheManager перед открытием модуля чтения.\n• Поиск следующего тома пропускает уже завершённые части серии и работает при повторном прочтении уже законченной книги; исправлена 1-индексация томов из GraphQL SeriesParts и пакетная кнопка «Скачать серию» со всех вкладок.\n• Включает весь протокол синхронизации v2.1.0 (sync_state, ProgressUpdated, ServerTimeClock, SavingGate, 10 разделов «Мои книги» и сортировка)."
 }

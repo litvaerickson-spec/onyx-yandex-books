@@ -6829,7 +6829,28 @@ public class ReaderActivity extends Activity {
                     EinkNotice.show(this, "Книга завершена", "Достигнут конец книги: отмечено 100% и перенесено на полку «Законченные».");
                 }
             } else {
-                EinkNotice.show(this, "Чтение", "Конец книги.");
+                Book nextInSeries = findNextBookInSeriesFromCache(bookUuid);
+                if (nextInSeries != null) {
+                    final Book targetNext = nextInSeries;
+                    String serLabel = (targetNext.getSeriesTitle() != null && !targetNext.getSeriesTitle().isEmpty())
+                            ? ("«" + targetNext.getSeriesTitle() + "»") : "серии";
+                    EinkNotice.showConfirm(
+                            this,
+                            "Конец книги",
+                            "Достигнут конец книги.\n\nСледующая книга " + serLabel + ":\n" + targetNext.getTitle(),
+                            "Читать следующую →",
+                            "Закрыть",
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    openNextBookInSeries(targetNext);
+                                }
+                            },
+                            null
+                    );
+                } else {
+                    EinkNotice.show(this, "Чтение", "Конец книги.");
+                }
             }
         } catch (Throwable t) {
             Log.e(TAG, "Error in markBookCompletedAtEnd", t);
@@ -6896,10 +6917,27 @@ public class ReaderActivity extends Activity {
             Book p = details.parts.get(i);
             if (p != null && currentBookUuid.equals(p.getUuid())) {
                 if (i + 1 < details.parts.size()) {
-                    Book nxt = details.parts.get(i + 1);
-                    if (nxt != null) {
-                        nxt.setSeriesTitle(details.title);
-                        return nxt;
+                    Book chosen = null;
+                    for (int j = i + 1; j < details.parts.size(); j++) {
+                        Book cand = details.parts.get(j);
+                        if (cand == null || cand.getUuid() == null) continue;
+                        Book inDb = dbHelper.getBookByUuid(cand.getUuid());
+                        String st = inDb != null ? inDb.getShelfType() : cand.getShelfType();
+                        double pct = inDb != null ? inDb.getPercent() : cand.getPercent();
+                        if (!"done".equalsIgnoreCase(st) && pct < 99.5) {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+                    if (chosen == null) {
+                        chosen = details.parts.get(i + 1);
+                    }
+                    if (chosen != null) {
+                        chosen.setSeriesUuid(cur.getSeriesUuid());
+                        if (details.title != null && !details.title.isEmpty()) {
+                            chosen.setSeriesTitle(details.title);
+                        }
+                        return chosen;
                     }
                 }
                 break;
@@ -6911,36 +6949,74 @@ public class ReaderActivity extends Activity {
     private void openNextBookInSeries(final Book nextBook) {
         if (nextBook == null || nextBook.getUuid() == null || nextBook.getUuid().isEmpty()) return;
         try {
-            if (dbHelper != null) {
-                Book existing = dbHelper.getBookByUuid(nextBook.getUuid());
-                if (existing == null) {
-                    dbHelper.saveBooks(java.util.Collections.singletonList(nextBook), "reading");
-                } else {
-                    dbHelper.updateBookShelf(nextBook.getUuid(), "reading");
-                }
-                dbHelper.enqueuePendingShelfMove(nextBook.getUuid(), nextBook.getLibraryCardId(), "reading");
+            if (cacheManager != null && cacheManager.isBookDownloaded(nextBook.getUuid())) {
+                launchNextSeriesReaderActivity(nextBook);
+                return;
             }
-            if (apiClient != null) {
-                apiClient.updateBookShelfState(nextBook.getUuid(), nextBook.getLibraryCardId(), "reading",
-                        new YandexBooksApiClient.ApiCallback<Boolean>() {
-                            @Override
-                            public void onSuccess(Boolean res) {
-                                if (Boolean.TRUE.equals(res) && dbHelper != null) {
-                                    dbHelper.clearPendingShelfMoveIfMatches(nextBook.getUuid(), "reading");
-                                }
-                            }
-                            @Override
-                            public void onError(String errorMessage) {}
-                        });
+            if (!isNetworkAvailable()) {
+                EinkNotice.show(this, "Следующая книга",
+                        "Книга «" + nextBook.getTitle() + "» ещё не сохранена в памяти ридера.\nПодключите Wi-Fi или скачайте всю серию заранее через «Вся серия →».");
+                return;
+            }
+            if (cacheManager == null) {
+                EinkNotice.show(this, "Ошибка книги", "Менеджер кэша недоступен.");
+                return;
+            }
+            showLoadingOverlay("Загрузка следующего тома:\n" + (nextBook.getTitle() != null ? nextBook.getTitle() : ""));
+            cacheManager.ensureBookReady(nextBook.getUuid(), nextBook.getTitle(), new CacheManager.BookReadyCallback() {
+                @Override
+                public void onReady(List<Chapter> loadedChapters) {
+                    hideLoadingOverlay();
+                    if (isFinishing()) return;
+                    launchNextSeriesReaderActivity(nextBook);
+                }
+
+                @Override
+                public void onError(String message) {
+                    hideLoadingOverlay();
+                    if (!isFinishing()) {
+                        EinkNotice.show(ReaderActivity.this, "Ошибка загрузки",
+                                "Не удалось загрузить следующий том серии: " + (message != null ? message : "проверьте соединение"));
+                    }
+                }
+            }, new CacheManager.PrepStageListener() {
+                @Override
+                public void onStageChanged(String stageMessage) {
+                    if (!isFinishing() && stageMessage != null) {
+                        showLoadingOverlay(stageMessage);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            hideLoadingOverlay();
+            Log.e(TAG, "Error opening next book in series", t);
+        }
+    }
+
+    private void launchNextSeriesReaderActivity(final Book nextBook) {
+        if (nextBook == null || nextBook.getUuid() == null || nextBook.getUuid().isEmpty()) return;
+        try {
+            nextBook.setDownloaded(true);
+            if (dbHelper != null) {
+                dbHelper.upsertPendingBookToLibrary(nextBook, "reading");
+                if (nextBook.getSeriesUuid() != null && !nextBook.getSeriesUuid().isEmpty()) {
+                    dbHelper.updateBookSeriesAndAuthorMeta(
+                            nextBook.getUuid(), nextBook.getSeriesUuid(), nextBook.getSeriesTitle(),
+                            nextBook.getSeriesOrder(), nextBook.getSeriesOrderLabel(),
+                            nextBook.getSeriesTotal(), nextBook.getAuthorUuids());
+                }
+                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("open_next_series_book");
             }
             Intent intent = new Intent(ReaderActivity.this, ReaderActivity.class);
             intent.putExtra("book_uuid", nextBook.getUuid());
             intent.putExtra("book_title", nextBook.getTitle() != null ? nextBook.getTitle() : "");
+            if (nextBook.getAuthor() != null) intent.putExtra("book_author", nextBook.getAuthor());
+            if (nextBook.getCoverUrl() != null) intent.putExtra("book_cover", nextBook.getCoverUrl());
             intent.putExtra(EXTRA_LOCAL_ONLY_BOOK, false);
             startActivity(intent);
             finish();
         } catch (Throwable t) {
-            Log.e(TAG, "Error opening next book in series", t);
+            Log.e(TAG, "Error launching next book in series", t);
         }
     }
 
