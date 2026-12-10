@@ -35,6 +35,7 @@ public class YandexBooksApp extends Application {
 
         // 1. Активация современного TLS 1.2 / TLS 1.3 через Conscrypt
         boolean securityInitialized = SecurityProvider.initializeSecurityProvider();
+        com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("APP", "onCreate conscrypt=" + securityInitialized);
         if (securityInitialized) {
             Log.i(TAG, "Conscrypt security provider successfully installed. TLS 1.2/1.3 active.");
         } else {
@@ -62,6 +63,7 @@ public class YandexBooksApp extends Application {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_MODERATE || level == TRIM_MEMORY_UI_HIDDEN) {
             boolean aggressive = (level >= TRIM_MEMORY_RUNNING_LOW);
+            com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MEM", "onTrimMemory level=" + level + " aggressive=" + aggressive);
             com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(aggressive);
             if (aggressive) {
                 com.onyx.yandexbooks.core.ui.CoverLoader.clearAllCaches(this);

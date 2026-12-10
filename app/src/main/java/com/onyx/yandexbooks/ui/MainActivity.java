@@ -348,10 +348,12 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         boolean bypassSafeMode = getIntent() != null && getIntent().getBooleanExtra(SafeModeActivity.EXTRA_BYPASS_AUTO_OPEN, false);
         if (!bypassSafeMode && com.onyx.yandexbooks.core.diag.CrashLoopGuard.shouldEnterSafeMode(this)) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MAIN", "enter SafeMode");
             startActivity(new Intent(this, SafeModeActivity.class));
             finish();
             return;
         }
+        com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MAIN", "onCreate restored=" + (savedInstanceState != null));
         if (savedInstanceState != null) {
             String savedShelf = savedInstanceState.getString("state_current_shelf");
             if (savedShelf != null && !savedShelf.isEmpty()) {

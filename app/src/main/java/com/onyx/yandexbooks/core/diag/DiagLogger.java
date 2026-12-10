@@ -74,6 +74,37 @@ public final class DiagLogger {
         append("I", tag, message, false);
     }
 
+    /**
+     * Записывает компактный структурный breadcrumb-маркер жизненного цикла в кольцевой буфер.
+     */
+    public static void breadcrumb(String category, String event) {
+        String safeCat = (category != null && !category.trim().isEmpty()) ? category.trim() : "APP";
+        String safeEv = event != null ? event : "";
+        append("B", safeCat, safeEv, false);
+    }
+
+    /**
+     * Возвращает однострочный срез памяти JVM и числа открытых файловых дескрипторов (/proc/self/fd).
+     */
+    public static String formatRuntimeSnapshot() {
+        Runtime rt = Runtime.getRuntime();
+        long maxMb = rt.maxMemory() / (1024L * 1024L);
+        long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L);
+        int fdCount = -1;
+        try {
+            File fdDir = new File("/proc/self/fd");
+            if (fdDir.exists() && fdDir.isDirectory()) {
+                String[] list = fdDir.list();
+                if (list != null) {
+                    fdCount = list.length;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return String.format(Locale.US, "heap=%d/%dMB openFd=%d diagEntries=%d ioErr=%d",
+                usedMb, maxMb, fdCount, getEntryCount(), ioFailureCount);
+    }
+
     public static void w(String tag, String message) {
         append("W", tag, message, true);
     }

@@ -1083,6 +1083,7 @@ public class AppUpdateManager {
                             && verifyDownloadedApkSecurity(appCtx, targetFile, release.expectedSha256) == null;
 
                     if (!alreadyDownloaded) {
+                        ensureStorageAvailableOrThrow(downloadDir, release.apkSize);
                         OkHttpClient client = HttpClientFactory.getDownloadClient();
                         Request request = new Request.Builder()
                                 .url(release.apkDownloadUrl)
@@ -1476,6 +1477,50 @@ public class AppUpdateManager {
             if (c != null) {
                 com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
+        }
+    }
+
+    public static boolean hasSufficientStorageBytes(long availableBytes, long apkSizeBytes) {
+        if (availableBytes < 0L) {
+            return true;
+        }
+        long safeApkSize = apkSizeBytes > 0L ? apkSizeBytes : (20L * 1024L * 1024L);
+        long requiredBytes = Math.max(50L * 1024L * 1024L, safeApkSize * 3L);
+        return availableBytes >= requiredBytes;
+    }
+
+    public static long queryAvailableStorageBytes(@org.jspecify.annotations.Nullable File dir) {
+        if (dir == null) return -1L;
+        try {
+            File target = dir;
+            while (!target.exists() && target.getParentFile() != null) {
+                target = target.getParentFile();
+            }
+            if (!target.exists()) return -1L;
+            long usable = target.getUsableSpace();
+            if (android.os.Build.VERSION.SDK_INT >= 18) {
+                android.os.StatFs statFs = new android.os.StatFs(target.getAbsolutePath());
+                long statAvail = statFs.getAvailableBytes();
+                if (statAvail > 0L) {
+                    return usable > 0L ? Math.min(statAvail, usable) : statAvail;
+                }
+            }
+            return usable > 0L ? usable : -1L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private static void ensureStorageAvailableOrThrow(File dir, long apkSizeBytes) throws Exception {
+        long availableBytes = queryAvailableStorageBytes(dir);
+        if (!hasSufficientStorageBytes(availableBytes, apkSizeBytes)) {
+            long safeApkSize = apkSizeBytes > 0L ? apkSizeBytes : (20L * 1024L * 1024L);
+            long requiredMb = Math.max(50L, (safeApkSize * 3L + 1024L * 1024L - 1L) / (1024L * 1024L));
+            long availMb = Math.max(0L, availableBytes / (1024L * 1024L));
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG,
+                    "OTA blocked due to low storage: availMB=" + availMb + " reqMB=" + requiredMb);
+            throw new Exception("Недостаточно свободной памяти (" + availMb + " МБ доступно, требуется минимум "
+                    + requiredMb + " МБ). Освободите место и повторите попытку.");
         }
     }
 
@@ -1932,6 +1977,7 @@ public class AppUpdateManager {
                             && verifyDownloadedApkSecurity(appCtx, targetFile, release.expectedSha256) == null;
 
                     if (!alreadyDownloaded) {
+                        ensureStorageAvailableOrThrow(downloadDir, release.apkSize);
                         mainHandler.post(new Runnable() {
                             @Override
                             public void run() {

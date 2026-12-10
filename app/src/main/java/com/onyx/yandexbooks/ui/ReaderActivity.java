@@ -374,6 +374,7 @@ public class ReaderActivity extends Activity {
         isLocalOnlyBook = getIntent().getBooleanExtra(EXTRA_LOCAL_ONLY_BOOK, false)
                 || (savedInstanceState != null && savedInstanceState.getBoolean("state_local_only", false))
                 || LOCAL_USER_GUIDE_UUID.equals(bookUuid);
+        com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("READER", "onCreate local=" + isLocalOnlyBook + " restored=" + (savedInstanceState != null));
         String intentAudioUuid = getIntent().getStringExtra("linked_audio_uuid");
         if (intentAudioUuid != null && !intentAudioUuid.trim().isEmpty()) {
             hasLinkedAudio = true;
