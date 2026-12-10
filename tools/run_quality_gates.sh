@@ -54,6 +54,12 @@ if [ "$MODE" = "--full" ] || [ "$MODE" = "--release" ]; then
 
     echo "[Gate 5b] Multi-AVD Docker Emulator E2E Matrix (API 17..28)..."
     bash "$PROJECT_DIR/tools/emulator/run_all_emulators.sh" "$APK_NAME"
+
+    echo "[Gate 5c] Visual Golden E-Ink Screenshot SSIM Regression..."
+    python3 "$PROJECT_DIR/tools/emulator/verify_visual_golden.py" \
+        --artifacts-dir "$PROJECT_DIR/docs/emulator_verify" \
+        --golden-dir "$PROJECT_DIR/tools/emulator/golden" \
+        --min-ssim 0.995
 fi
 
 if [ "$MODE" = "--release" ]; then

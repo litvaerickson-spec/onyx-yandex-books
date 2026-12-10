@@ -4227,6 +4227,7 @@ public class FeedbackEpubProbe {
                 javac_bin, "-cp", kxml_jar, "-d", cls_dir, log_stub,
                 os.path.join(PROJECT_DIR, jb + "core/diag/DiagSanitizer.java"),
                 os.path.join(PROJECT_DIR, jb + "core/diag/DiagLogger.java"),
+                os.path.join(PROJECT_DIR, jb + "core/epub/ArchiveSafetyGuard.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubFormatting.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubParser.java"),
                 probe_java
@@ -4495,6 +4496,7 @@ public class VignettePaginationProbe {
                 os.path.join(tmp_dir, "Paint.java"),
                 os.path.join(PROJECT_DIR, jb + "core/diag/DiagSanitizer.java"),
                 os.path.join(PROJECT_DIR, jb + "core/diag/DiagLogger.java"),
+                os.path.join(PROJECT_DIR, jb + "core/epub/ArchiveSafetyGuard.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubFormatting.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubParser.java"),
                 os.path.join(PROJECT_DIR, jb + "core/typography/TypographyConfig.java"),
@@ -4637,6 +4639,7 @@ public class EpigraphNormalProbe {
                 os.path.join(tmp_dir, "Paint.java"),
                 os.path.join(PROJECT_DIR, jb + "core/diag/DiagSanitizer.java"),
                 os.path.join(PROJECT_DIR, jb + "core/diag/DiagLogger.java"),
+                os.path.join(PROJECT_DIR, jb + "core/epub/ArchiveSafetyGuard.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubFormatting.java"),
                 os.path.join(PROJECT_DIR, jb + "core/epub/EpubParser.java"),
                 os.path.join(PROJECT_DIR, jb + "core/typography/TypographyConfig.java"),
@@ -4842,6 +4845,7 @@ public class DomCfiProbe {
         cmd_javac = [javac_bin, "-encoding", "UTF-8", "-cp", kxml_jar, "-d", cls_dir, log_stub,
                      os.path.join(PROJECT_DIR, jb, "core/diag/DiagSanitizer.java"),
                      os.path.join(PROJECT_DIR, jb, "core/diag/DiagLogger.java"),
+                     os.path.join(PROJECT_DIR, jb, "core/epub/ArchiveSafetyGuard.java"),
                      os.path.join(PROJECT_DIR, jb, "core/epub/EpubFormatting.java"),
                      os.path.join(PROJECT_DIR, jb, "core/epub/EpubParser.java"), probe_java]
         subprocess.run(cmd_javac, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -6311,8 +6315,9 @@ public class TwoPhaseProbe {
         ef_java = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/epub/EpubFormatting.java")
         dl_java = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/diag/DiagLogger.java")
         ds_java = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/diag/DiagSanitizer.java")
+        asg_java = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/epub/ArchiveSafetyGuard.java")
         kxml_jar = "/opt/android-sdk/cmdline-tools/latest/lib/external/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar"
-        subprocess.check_call(["javac", "-cp", kxml_jar, "-d", classes_dir, os.path.join(tmp_dir, "Log.java"), ds_java, dl_java, ef_java, ep_java, probe_java])
+        subprocess.check_call(["javac", "-cp", kxml_jar, "-d", classes_dir, os.path.join(tmp_dir, "Log.java"), ds_java, dl_java, asg_java, ef_java, ep_java, probe_java])
         out = subprocess.check_output(["java", "-cp", f"{classes_dir}:{kxml_jar}", "TwoPhaseProbe", synth_epub], text=True)
         assert "TWO_PHASE_OK" in out, out
         print(" - " + out.strip())

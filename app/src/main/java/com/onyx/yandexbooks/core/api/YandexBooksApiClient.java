@@ -53,6 +53,10 @@ import okhttp3.Response;
  */
 public class YandexBooksApiClient {
 
+    private static final Pattern P_CFI_SPINE_STEP = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?");
+    private static final Pattern P_CFI_ELEM_DIGIT = Pattern.compile("/(\\d+)");
+    private static final Pattern P_FRAG_DOC = Pattern.compile("(?:^|&)d=([A-Za-z0-9_-]+)");
+
     private static final String TAG = "YandexBooksApi";
     private static final ExecutorService PROGRESS_SYNC_EXECUTOR =
             com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().sync();
@@ -871,7 +875,7 @@ public class YandexBooksApiClient {
 
         int chapterIndex = 0;
         String opfItemId = "";
-        Matcher mSpine = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?").matcher(spinePart);
+        Matcher mSpine = P_CFI_SPINE_STEP.matcher(spinePart);
         int lastSpineNum = -1;
         while (mSpine.find()) {
             try {
@@ -910,7 +914,7 @@ public class YandexBooksApiClient {
                     } catch (Exception ignored) {}
                 }
             }
-            Matcher mElem = Pattern.compile("/(\\d+)").matcher(elemPath);
+            Matcher mElem = P_CFI_ELEM_DIGIT.matcher(elemPath);
             List<Integer> rawSteps = new ArrayList<>();
             while (mElem.find()) {
                 try {
@@ -1383,7 +1387,7 @@ public class YandexBooksApiClient {
                 String frag = obj.optString("fragment", "").trim();
                 if (!frag.isEmpty() && !"null".equalsIgnoreCase(frag)) {
                     if (result.documentUuid.isEmpty()) {
-                        Matcher dm = Pattern.compile("(?:^|&)d=([A-Za-z0-9_-]+)").matcher(frag);
+                        Matcher dm = P_FRAG_DOC.matcher(frag);
                         if (dm.find()) {
                             result.documentUuid = dm.group(1);
                         }

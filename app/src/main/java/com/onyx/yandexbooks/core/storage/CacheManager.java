@@ -1959,6 +1959,7 @@ public class CacheManager {
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
+            com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.validateZipArchive(zip);
             Enumeration<? extends ZipEntry> en = zip.entries();
             BitmapFactory.Options opts = new BitmapFactory.Options();
             while (en.hasMoreElements()) {
@@ -2083,6 +2084,7 @@ public class CacheManager {
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
+            com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.validateZipArchive(zip);
             ZipEntry entry = zip.getEntry(zipPath.trim());
             if (entry == null) {
                 // Fallback: регистронезависимый поиск или поиск по имени файла
@@ -2099,7 +2101,10 @@ public class CacheManager {
                 }
             }
 
-            if (entry == null) return null;
+            if (entry == null || !com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(
+                    entry, com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.MAX_IMAGE_ENTRY_BYTES)) {
+                return null;
+            }
 
             // 1. Быстрый замер размеров изображения без аллокации пикселей
             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -2118,13 +2123,22 @@ public class CacheManager {
             }
 
             // 2. Расчет коэффициента дискретизации и декодирование в RGB_565 для экономии RAM на Onyx
-            opts.inSampleSize = calculateInSampleSize(opts, Math.max(100, reqWidth), Math.max(100, reqHeight));
+            int safeReqW = Math.min(1600, Math.max(100, reqWidth));
+            int safeReqH = Math.min(1600, Math.max(100, reqHeight));
+            opts.inSampleSize = calculateInSampleSize(opts, safeReqW, safeReqH);
             opts.inJustDecodeBounds = false;
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
 
             Bitmap bmp;
             InputStream is2 = null;
             try {
+                is2 = zip.getInputStream(entry);
+                bmp = BitmapFactory.decodeStream(is2, null, opts);
+            } catch (OutOfMemoryError oom) {
+                opts.inSampleSize = Math.max(4, opts.inSampleSize * 2);
+                if (is2 != null) {
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(is2);
+                }
                 is2 = zip.getInputStream(entry);
                 bmp = BitmapFactory.decodeStream(is2, null, opts);
             } finally {

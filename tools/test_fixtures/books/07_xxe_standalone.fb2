@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FictionBook [<!ENTITY secret SYSTEM "file:///etc/passwd">]>
+<FictionBook><description><title-info><book-title>XXE Book</book-title></title-info></description><body><section><title><p>Глава 1</p></title><p>Текст без утечки: &secret;</p></section></body></FictionBook>

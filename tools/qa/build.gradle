@@ -49,6 +49,7 @@ dependencies {
     spotbugsPlugins 'com.h3xstream.findsecbugs:findsecbugs-plugin:1.13.0'
 
     testImplementation files(
+        '/opt/android-sdk/cmdline-tools/latest/lib/external/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar',
         new File(rootProj, 'libs/json.jar'),
         new File(rootProj, 'libs/okhttp-3.12.13.jar'),
         new File(rootProj, 'libs/okio-1.15.0.jar'),

@@ -21,6 +21,7 @@ PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAX_NEW_THREAD = 0
 MAX_EMPTY_CATCH = 270
 MAX_SYNCMANAGER_REFS = 0
+MAX_NON_STATIC_PATTERN_COMPILE = 0
 MAX_DEX_METHODS = 40000
 BANNED_SUBSTRING = "читалк"
 
@@ -65,15 +66,17 @@ def check_code_ratchets():
             new_thread_cnt += len(re_new_thread.findall(txt))
         empty_catch_cnt += len(re_empty_catch.findall(txt))
         sync_mgr_cnt += len(re_sync_mgr.findall(txt))
-        for line in txt.splitlines():
+        for i, line in enumerate(lines := txt.splitlines()):
             if "Pattern.compile(" in line and "private static final Pattern" not in line and "Pattern.quote" not in line:
-                pattern_compile_in_methods += 1
+                prev_line = lines[i - 1] if i > 0 else ""
+                if "private static final Pattern" not in prev_line:
+                    pattern_compile_in_methods += 1
 
     print(
         f"[ARCH-METRICS] newThread={new_thread_cnt}/{MAX_NEW_THREAD} "
         f"emptyCatch={empty_catch_cnt}/{MAX_EMPTY_CATCH} "
         f"syncManagerRefs={sync_mgr_cnt}/{MAX_SYNCMANAGER_REFS} "
-        f"nonStaticPatternCompile={pattern_compile_in_methods}"
+        f"nonStaticPatternCompile={pattern_compile_in_methods}/{MAX_NON_STATIC_PATTERN_COMPILE}"
     )
 
     errors = []
@@ -83,6 +86,8 @@ def check_code_ratchets():
         errors.append(f"empty catch count {empty_catch_cnt} exceeded ratchet {MAX_EMPTY_CATCH}")
     if sync_mgr_cnt > MAX_SYNCMANAGER_REFS:
         errors.append(f"SyncManager refs {sync_mgr_cnt} exceeded ratchet {MAX_SYNCMANAGER_REFS}")
+    if pattern_compile_in_methods > MAX_NON_STATIC_PATTERN_COMPILE:
+        errors.append(f"non-static Pattern.compile {pattern_compile_in_methods} exceeded ratchet {MAX_NON_STATIC_PATTERN_COMPILE}")
     return errors
 
 

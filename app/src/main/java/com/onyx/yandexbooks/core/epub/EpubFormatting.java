@@ -551,12 +551,9 @@ public class EpubFormatting {
         }
     }
 
-    private static final Pattern LINK_STYLE_HREF_PATTERN =
-            Pattern.compile("(?is)<link\\b[^>]*?rel\\s*=\\s*[\"'][^\"']*stylesheet[^\"']*[\"'][^>]*?>");
-    private static final Pattern HREF_ATTR_PATTERN =
-            Pattern.compile("(?is)\\bhref\\s*=\\s*[\"']([^\"']+)[\"']");
-    private static final Pattern INLINE_STYLE_BLOCK_PATTERN =
-            Pattern.compile("(?is)<style\\b[^>]*>(.*?)</style>");
+    private static final Pattern LINK_STYLE_HREF_PATTERN = Pattern.compile("(?is)<link\\b[^>]*?rel\\s*=\\s*[\"'][^\"']*stylesheet[^\"']*[\"'][^>]*?>");
+    private static final Pattern HREF_ATTR_PATTERN = Pattern.compile("(?is)\\bhref\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern INLINE_STYLE_BLOCK_PATTERN = Pattern.compile("(?is)<style\\b[^>]*>(.*?)</style>");
 
     /**
      * Загружает стили из подключенных .css файлов в EPUB и встроенных блоков &lt;style&gt;.
@@ -2350,7 +2347,17 @@ public class EpubFormatting {
             }
             int nameEnd = i;
             while (i < len && attrsStr.charAt(i) <= ' ') i++;
-            if (i >= len || attrsStr.charAt(i) != '=') {
+            if (i >= len) break;
+            if (attrsStr.charAt(i) != '=') {
+                // Ensure forward progress even on stray characters such as '>' or empty name tokens.
+                if (i == nameStart) {
+                    i++;
+                }
+                continue;
+            }
+            if (nameEnd == nameStart) {
+                // Stray '=' with no attribute name: skip past '=' and avoid infinite spin.
+                i++;
                 continue;
             }
             i++; // skip '='
@@ -2414,7 +2421,17 @@ public class EpubFormatting {
             }
             int nameEnd = i;
             while (i < len && attrsStr.charAt(i) <= ' ') i++;
-            if (i >= len || attrsStr.charAt(i) != '=') {
+            if (i >= len) break;
+            if (attrsStr.charAt(i) != '=') {
+                // Ensure forward progress even on stray characters such as '>' or empty name tokens.
+                if (i == nameStart) {
+                    i++;
+                }
+                continue;
+            }
+            if (nameEnd == nameStart) {
+                // Stray '=' with no attribute name: skip past '=' and avoid infinite spin.
+                i++;
                 continue;
             }
             i++; // skip '='
@@ -2507,16 +2524,12 @@ public class EpubFormatting {
                     }
                 }
             }
-            if (entry == null) return null;
+            if (entry == null || !ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(entry, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES)) {
+                return null;
+            }
             InputStream is = zip.getInputStream(entry);
             try {
-                BufferedReader r = new BufferedReader(new InputStreamReader(is, "UTF-8"));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = r.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-                return sb.toString();
+                return ArchiveSafetyGuard.readStreamToStringBounded(is, 4 * 1024 * 1024);
             } finally {
                 is.close();
             }
@@ -2572,9 +2585,9 @@ public class EpubFormatting {
                         ? ze.getName().substring(ze.getName().lastIndexOf('/') + 1)
                         : ze.getName();
                 baseName = baseName.replaceAll("[^a-zA-Z0-9._-]", "_");
-                File outFile = new File(destFontsDir, baseName);
+                File outFile = ArchiveSafetyGuard.resolveSafeChildFile(destFontsDir, baseName);
                 if (!outFile.exists() || outFile.length() == 0) {
-                    copyZipEntryToFile(zip, ze, outFile);
+                    ArchiveSafetyGuard.copyEntryToFileBounded(zip, ze, destFontsDir, outFile, ArchiveSafetyGuard.MAX_FONT_ENTRY_BYTES);
                 }
                 if (!outFile.exists() || outFile.length() < 1024
                         || !hasValidFontMagicHeader(outFile)) {
@@ -2651,24 +2664,6 @@ public class EpubFormatting {
         return "regular";
     }
 
-    private static void copyZipEntryToFile(ZipFile zip, ZipEntry ze, File outFile) throws Exception {
-        InputStream is = zip.getInputStream(ze);
-        FileOutputStream fos = new FileOutputStream(outFile);
-        try {
-            byte[] buf = new byte[8192];
-            int r;
-            long total = 0;
-            while ((r = is.read(buf)) > 0) {
-                total += r;
-                if (total > 6L * 1024L * 1024L) break;
-                fos.write(buf, 0, r);
-            }
-        } finally {
-            EpubParser.closeQuietly(fos);
-            EpubParser.closeQuietly(is);
-        }
-    }
-
     /**
      * Извлекает текст по внутренней EPUB-ссылке (file.xhtml#anchor или file.xhtml)
      * для отображения во всплывающем окне без перехода с текущей страницы.
@@ -2680,6 +2675,7 @@ public class EpubFormatting {
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
+            ArchiveSafetyGuard.validateZipArchive(zip);
             String target = internalTarget.trim();
             int hashIdx = target.indexOf('#');
             String filePart = (hashIdx >= 0) ? target.substring(0, hashIdx).trim() : target;

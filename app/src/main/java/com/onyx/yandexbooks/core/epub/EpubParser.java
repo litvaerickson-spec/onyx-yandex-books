@@ -42,6 +42,22 @@ public class EpubParser {
 
     private static final String TAG = "EpubParser";
 
+    private static final Pattern P_SPLIT_HEADING = Pattern.compile("<(h[1-2])[^>]*>(.*?)</\\1>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_CONTAINER_OPF = Pattern.compile("full-path\\s*=\\s*[\"']([^\"']+\\.opf)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_OPF_ITEM = Pattern.compile("<item\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern P_OPF_ITEMREF = Pattern.compile("<itemref\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern P_OPF_META = Pattern.compile("<meta\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern P_H1_TAG = Pattern.compile("<h1[^>]*>(.*?)</h1>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_H2_TAG = Pattern.compile("<h2[^>]*>(.*?)</h2>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_TITLE_TAG = Pattern.compile("<title[^>]*>(.*?)</title>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_IMG_TAG = Pattern.compile("<img\\s+[^>]*?src\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SVG_IMAGE_TAG = Pattern.compile("<image\\s+[^>]*?(?:xlink:href|href)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_NUMERIC_ENTITY = Pattern.compile("&#(x[0-9a-fA-F]+|[0-9]+);");
+    private static final Pattern P_BODY_OPEN = Pattern.compile("(?is)<body\\b[^>]*>");
+    private static final Pattern P_BODY_CLOSE = Pattern.compile("(?is)</body>");
+    private static final Pattern P_CFI_STEP = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?");
+    private static final Pattern P_XML_ENCODING = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']");
+
     public static class ChapterData {
         public String id;
         public String title;
@@ -178,6 +194,7 @@ public class EpubParser {
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
+            ArchiveSafetyGuard.validateZipArchive(zip);
 
             // 1. Поиск пути к OPF манифесту в META-INF/container.xml
             String opfPath = findOpfPath(zip);
@@ -664,8 +681,7 @@ public class EpubParser {
         int baseOpfIdx = singleMeta != null ? singleMeta.originalOpfSpineIndex : 0;
         String baseOpfId = (singleMeta != null && singleMeta.idref != null) ? singleMeta.idref : "";
 
-        Pattern p = Pattern.compile("<(h[1-2])[^>]*>(.*?)</\\1>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-        Matcher m = p.matcher(rawHtml);
+        Matcher m = P_SPLIT_HEADING.matcher(rawHtml);
 
         class HeadingPos {
             int start;
@@ -927,6 +943,9 @@ public class EpubParser {
         if (entry == null) return null;
         InputStream is = null;
         try {
+            if (!ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(entry, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES)) {
+                return null;
+            }
             is = zip.getInputStream(entry);
             return readStreamToString(is);
         } catch (Exception e) {
@@ -982,10 +1001,12 @@ public class EpubParser {
         if (containerEntry != null) {
             InputStream is = null;
             try {
+                if (!ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(containerEntry, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES)) {
+                    return findAnyEntryByExtension(zip, ".opf");
+                }
                 is = zip.getInputStream(containerEntry);
-                String xml = readStreamToString(is);
-                Pattern pattern = Pattern.compile("full-path\\s*=\\s*[\"']([^\"']+\\.opf)[\"']", Pattern.CASE_INSENSITIVE);
-                Matcher matcher = pattern.matcher(xml);
+                String xml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
+                Matcher matcher = P_CONTAINER_OPF.matcher(xml);
                 if (matcher.find()) {
                     return matcher.group(1);
                 }
@@ -1027,11 +1048,10 @@ public class EpubParser {
         InputStream is = null;
         try {
             is = zip.getInputStream(opfEntry);
-            String opfXml = readStreamToString(is);
+            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
 
             // Сопоставление id -> href из <manifest> независимо от порядка атрибутов
-            Pattern itemTagPattern = Pattern.compile("<item\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-            Matcher m = itemTagPattern.matcher(opfXml);
+            Matcher m = P_OPF_ITEM.matcher(opfXml);
             while (m.find()) {
                 String attrs = m.group(1);
                 String id = extractXmlTagAttr(attrs, "id");
@@ -1042,8 +1062,7 @@ public class EpubParser {
             }
 
             // Порядок чтения из <spine> с сохранением точного 0-based индекса <itemref> и opfItemId
-            Pattern itemrefPattern = Pattern.compile("<itemref\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-            Matcher mSpine = itemrefPattern.matcher(opfXml);
+            Matcher mSpine = P_OPF_ITEMREF.matcher(opfXml);
             int opfIdx = 0;
             while (mSpine.find()) {
                 String idref = extractXmlTagAttr(mSpine.group(1), "idref");
@@ -1081,9 +1100,8 @@ public class EpubParser {
         InputStream is = null;
         try {
             is = zip.getInputStream(opfEntry);
-            String opfXml = readStreamToString(is);
-            Pattern itemTagPattern = Pattern.compile("<item\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-            Matcher m = itemTagPattern.matcher(opfXml);
+            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
+            Matcher m = P_OPF_ITEM.matcher(opfXml);
             String fallbackNcxHref = null;
             while (m.find()) {
                 String attrs = m.group(1);
@@ -1115,9 +1133,8 @@ public class EpubParser {
         InputStream is = null;
         try {
             is = zip.getInputStream(opfEntry);
-            String opfXml = readStreamToString(is);
-            Pattern itemTagPattern = Pattern.compile("<item\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-            Matcher m = itemTagPattern.matcher(opfXml);
+            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
+            Matcher m = P_OPF_ITEM.matcher(opfXml);
             while (m.find()) {
                 String attrs = m.group(1);
                 String props = extractXmlTagAttr(attrs, "properties");
@@ -1143,12 +1160,11 @@ public class EpubParser {
         InputStream is = null;
         try {
             is = zip.getInputStream(opfEntry);
-            String opfXml = readStreamToString(is);
+            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
             Map<String, String> idToHref = new HashMap<>();
             String coverPropHref = null;
             String coverIdHref = null;
-            Pattern itemTagPattern = Pattern.compile("<item\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-            Matcher im = itemTagPattern.matcher(opfXml);
+            Matcher im = P_OPF_ITEM.matcher(opfXml);
             while (im.find()) {
                 String attrs = im.group(1);
                 String id = extractXmlTagAttr(attrs, "id");
@@ -1169,8 +1185,7 @@ public class EpubParser {
             }
 
             // 1. EPUB 2: <meta name="cover" content="id"/> (независимо от порядка атрибутов)
-            Pattern metaPattern = Pattern.compile("<meta\\b([^>]*)>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-            Matcher metaM = metaPattern.matcher(opfXml);
+            Matcher metaM = P_OPF_META.matcher(opfXml);
             while (metaM.find()) {
                 String mAttrs = metaM.group(1);
                 if ("cover".equalsIgnoreCase(extractXmlTagAttr(mAttrs, "name"))) {
@@ -1214,11 +1229,15 @@ public class EpubParser {
 
         InputStream is = null;
         try {
+            if (!ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(entry, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES)) {
+                return roots;
+            }
             is = zip.getInputStream(entry);
+            String ncxXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
             XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
-            factory.setNamespaceAware(false);
             XmlPullParser parser = factory.newPullParser();
-            parser.setInput(is, "UTF-8");
+            ArchiveSafetyGuard.configureSafeXmlPullParser(factory, parser);
+            parser.setInput(new java.io.StringReader(ncxXml));
 
             Stack<TocNode> stack = new Stack<>();
             int eventType = parser.getEventType();
@@ -1314,11 +1333,15 @@ public class EpubParser {
 
         InputStream is = null;
         try {
+            if (!ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(entry, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES)) {
+                return tocNavRoots;
+            }
             is = zip.getInputStream(entry);
+            String navXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
             XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
-            factory.setNamespaceAware(false);
             XmlPullParser parser = factory.newPullParser();
-            parser.setInput(is, "UTF-8");
+            ArchiveSafetyGuard.configureSafeXmlPullParser(factory, parser);
+            parser.setInput(new java.io.StringReader(navXml));
 
             Stack<TocNode> stack = new Stack<>();
             int eventType = parser.getEventType();
@@ -1461,8 +1484,9 @@ public class EpubParser {
 
     private static ZipEntry findZipEntry(ZipFile zip, String name) {
         if (zip == null || name == null) return null;
+        if (!ArchiveSafetyGuard.isSafeEntryName(name)) return null;
         String cleanName = resolveZipPath("", name);
-        if (!cleanName.isEmpty()) {
+        if (!cleanName.isEmpty() && ArchiveSafetyGuard.isSafeEntryName(cleanName)) {
             ZipEntry cleanEntry = zip.getEntry(cleanName);
             if (cleanEntry != null) return cleanEntry;
         }
@@ -1490,22 +1514,19 @@ public class EpubParser {
     static String extractTitle(String html, String defaultTitle) {
         if (html == null || html.isEmpty()) return defaultTitle;
         try {
-            Pattern p1 = Pattern.compile("<h1[^>]*>(.*?)</h1>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Matcher m1 = p1.matcher(html);
+            Matcher m1 = P_H1_TAG.matcher(html);
             if (m1.find()) {
                 String clean = cleanHtmlText(m1.group(1)).replaceAll("\\s+", " ").trim();
                 if (!clean.isEmpty() && clean.length() < 120) return clean;
             }
 
-            Pattern p2 = Pattern.compile("<h2[^>]*>(.*?)</h2>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Matcher m2 = p2.matcher(html);
+            Matcher m2 = P_H2_TAG.matcher(html);
             if (m2.find()) {
                 String clean = cleanHtmlText(m2.group(1)).replaceAll("\\s+", " ").trim();
                 if (!clean.isEmpty() && clean.length() < 120) return clean;
             }
 
-            Pattern pt = Pattern.compile("<title[^>]*>(.*?)</title>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Matcher mt = pt.matcher(html);
+            Matcher mt = P_TITLE_TAG.matcher(html);
             if (mt.find()) {
                 String clean = cleanHtmlText(mt.group(1)).replaceAll("\\s+", " ").trim();
                 if (!clean.isEmpty() && clean.length() < 120) return clean;
@@ -1584,8 +1605,7 @@ public class EpubParser {
             String text = html.replaceAll("(?is)<(script|style|head).*?>.*?</\\1>", "");
 
             // 1.1 Преобразование тегов изображений <img> и <image> (SVG) в маркеры
-            Pattern imgPattern = Pattern.compile("<img\\s+[^>]*?src\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?>", Pattern.CASE_INSENSITIVE);
-            Matcher mImg = imgPattern.matcher(text);
+            Matcher mImg = P_IMG_TAG.matcher(text);
             StringBuffer sbImg = new StringBuffer();
             while (mImg.find()) {
                 String rawSrc = mImg.group(1);
@@ -1599,8 +1619,7 @@ public class EpubParser {
             mImg.appendTail(sbImg);
             text = sbImg.toString();
 
-            Pattern svgImgPattern = Pattern.compile("<image\\s+[^>]*?(?:xlink:href|href)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?>", Pattern.CASE_INSENSITIVE);
-            Matcher mSvg = svgImgPattern.matcher(text);
+            Matcher mSvg = P_SVG_IMAGE_TAG.matcher(text);
             StringBuffer sbSvg = new StringBuffer();
             while (mSvg.find()) {
                 String rawSrc = mSvg.group(1);
@@ -1707,8 +1726,7 @@ public class EpubParser {
     }
 
     private static String decodeNumericEntities(String str) {
-        Pattern pattern = Pattern.compile("&#(x[0-9a-fA-F]+|[0-9]+);");
-        Matcher matcher = pattern.matcher(str);
+        Matcher matcher = P_NUMERIC_ENTITY.matcher(str);
         StringBuffer sb = new StringBuffer();
         while (matcher.find()) {
             String val = matcher.group(1);
@@ -1975,6 +1993,7 @@ public class EpubParser {
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
+            ArchiveSafetyGuard.validateZipArchive(zip);
             if (outFootnotes != null && chapters != null && !chapters.isEmpty()) {
                 extractFootnotes(zip, chapters, null, null, outFootnotes, cancelFlag);
             }
@@ -2379,13 +2398,13 @@ public class EpubParser {
     }
 
     private static int findBodyInnerStart(String html) {
-        Matcher m = Pattern.compile("(?is)<body\\b[^>]*>").matcher(html);
+        Matcher m = P_BODY_OPEN.matcher(html);
         if (m.find()) return m.end();
         return -1;
     }
 
     private static int findBodyInnerEnd(String html, int bodyStart) {
-        Matcher m = Pattern.compile("(?is)</body>").matcher(html);
+        Matcher m = P_BODY_CLOSE.matcher(html);
         if (m.find(Math.max(0, bodyStart))) return m.start();
         return html.length();
     }
@@ -2466,7 +2485,7 @@ public class EpubParser {
 
             int spineIndex = -1;
             String opfItemId = "";
-            Matcher mSpine = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?").matcher(spinePart);
+            Matcher mSpine = P_CFI_STEP.matcher(spinePart);
             int lastSpineNum = -1;
             while (mSpine.find()) {
                 try {
@@ -2481,6 +2500,7 @@ public class EpubParser {
             if (spineIndex < 0 && opfItemId.isEmpty()) return null;
 
             zip = new ZipFile(epubFile);
+            ArchiveSafetyGuard.validateZipArchive(zip);
             String opfPath = findOpfPath(zip);
             if (opfPath == null || opfPath.isEmpty()) return null;
             String baseDir = opfPath.contains("/") ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : "";
@@ -2546,7 +2566,7 @@ public class EpubParser {
             int lastIdElementStepIdx = -1;
             List<Integer> parsedStepNums = new ArrayList<>();
             List<String> parsedStepIds = new ArrayList<>();
-            Matcher mStep = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?").matcher(elemPath);
+            Matcher mStep = P_CFI_STEP.matcher(elemPath);
             while (mStep.find()) {
                 parsedStepNums.add(Integer.parseInt(mStep.group(1)));
                 String sid = mStep.group(2);
@@ -2765,6 +2785,7 @@ public class EpubParser {
         ZipFile zip = null;
         try {
             zip = new ZipFile(epubFile);
+            ArchiveSafetyGuard.validateZipArchive(zip);
             String opfPath = findOpfPath(zip);
             if (opfPath == null || opfPath.isEmpty()) return blocks;
             String baseDir = opfPath.contains("/") ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : "";
@@ -2970,13 +2991,7 @@ public class EpubParser {
     }
 
     private static String readStreamToString(InputStream is) throws Exception {
-        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(8192);
-        byte[] buf = new byte[16384];
-        int n;
-        while ((n = is.read(buf)) > 0) {
-            baos.write(buf, 0, n);
-        }
-        return new String(baos.toByteArray(), "UTF-8");
+        return ArchiveSafetyGuard.readStreamToStringBounded(is, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES);
     }
 
     public static boolean hasZipSignature(File file) {
@@ -3003,7 +3018,14 @@ public class EpubParser {
             byte[] head = new byte[1024];
             int r = fis.read(head);
             if (r <= 0) return false;
-            String s = new String(head, 0, r, "ISO-8859-1");
+            String s;
+            if (r >= 2 && ((head[0] == (byte) 0xFF && head[1] == (byte) 0xFE)
+                    || (head[0] == (byte) 0xFE && head[1] == (byte) 0xFF))) {
+                String enc = (head[0] == (byte) 0xFE) ? "UTF-16BE" : "UTF-16LE";
+                s = new String(head, 2, r - 2, enc);
+            } else {
+                s = new String(head, 0, r, "ISO-8859-1");
+            }
             return s.contains("<FictionBook") || s.contains("<fictionbook")
                     || (s.contains("<?xml") && (s.contains("fictionbook") || s.contains("FictionBook")));
         } catch (Throwable ignored) {
@@ -3028,24 +3050,23 @@ public class EpubParser {
     static ParseResult parseFb2Stream(InputStream rawStream, java.util.concurrent.atomic.AtomicBoolean cancelFlag) throws Exception {
         ParseResult result = new ParseResult();
         if (rawStream == null || (cancelFlag != null && cancelFlag.get())) return result;
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(32768);
-        byte[] buf = new byte[16384];
-        int n;
-        while ((n = rawStream.read(buf)) > 0) {
-            baos.write(buf, 0, n);
-        }
-        byte[] bytes = baos.toByteArray();
+        byte[] bytes = ArchiveSafetyGuard.readStreamBounded(rawStream, ArchiveSafetyGuard.MAX_FB2_STREAM_BYTES);
         if (bytes.length < 32) return result;
 
         String encoding = "UTF-8";
+        int bomOffset = 0;
         if ((bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
             encoding = "UTF-16BE";
+            bomOffset = 2;
         } else if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
             encoding = "UTF-16LE";
+            bomOffset = 2;
+        } else if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
+            bomOffset = 3;
         } else {
             int probeLen = Math.min(bytes.length, 300);
             String prolog = new String(bytes, 0, probeLen, "ISO-8859-1");
-            Matcher encM = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']").matcher(prolog);
+            Matcher encM = P_XML_ENCODING.matcher(prolog);
             if (encM.find()) {
                 String enc = encM.group(1).trim();
                 if (!enc.isEmpty()) {
@@ -3055,12 +3076,18 @@ public class EpubParser {
         }
 
         XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
-        factory.setNamespaceAware(false);
         XmlPullParser parser = factory.newPullParser();
+        ArchiveSafetyGuard.configureSafeXmlPullParser(factory, parser);
         try {
-            parser.setInput(new ByteArrayInputStream(bytes), encoding);
+            String decoded = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(
+                    new String(bytes, bomOffset, bytes.length - bomOffset, encoding));
+            if (decoded.startsWith("\uFEFF")) decoded = decoded.substring(1);
+            parser.setInput(new java.io.StringReader(decoded));
         } catch (Throwable ignored) {
-            parser.setInput(new ByteArrayInputStream(bytes), "UTF-8");
+            String decoded = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(
+                    new String(bytes, bomOffset, bytes.length - bomOffset, "UTF-8"));
+            if (decoded.startsWith("\uFEFF")) decoded = decoded.substring(1);
+            parser.setInput(new java.io.StringReader(decoded));
         }
 
         List<ChapterData> chapters = new ArrayList<>();
