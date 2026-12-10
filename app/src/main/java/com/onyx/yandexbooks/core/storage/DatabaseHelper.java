@@ -4079,30 +4079,65 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return md.digest(seed.getBytes("UTF-8"));
     }
 
+    private static final java.security.SecureRandom BACKUP_RNG = new java.security.SecureRandom();
+
+    private static java.security.spec.AlgorithmParameterSpec buildGcmSpec(byte[] iv) {
+        if (android.os.Build.VERSION.SDK_INT >= 19) {
+            return new javax.crypto.spec.GCMParameterSpec(128, iv);
+        }
+        return new javax.crypto.spec.IvParameterSpec(iv);
+    }
+
     private static String encryptBackupSecret(Context context, String plaintext) {
         if (context == null || plaintext == null || plaintext.isEmpty()) return null;
         try {
             byte[] keyBytes = deriveBackupAesKey(context);
-            byte[] iv = new byte[16];
-            new java.security.SecureRandom().nextBytes(iv);
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+            byte[] iv = new byte[12];
+            BACKUP_RNG.nextBytes(iv);
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
                     new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
-                    new javax.crypto.spec.IvParameterSpec(iv));
+                    buildGcmSpec(iv));
             byte[] ct = cipher.doFinal(plaintext.getBytes("UTF-8"));
             byte[] out = new byte[iv.length + ct.length];
             System.arraycopy(iv, 0, out, 0, iv.length);
             System.arraycopy(ct, 0, out, iv.length, ct.length);
-            return android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP);
+            return "v2:" + android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP);
         } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "encryptBackupSecret failed: " + t.getMessage());
             return null;
         }
     }
 
     private static String decryptBackupSecret(Context context, String encoded) {
         if (context == null || encoded == null || encoded.trim().isEmpty()) return "";
+        String trimmed = encoded.trim();
+        if (trimmed.startsWith("v2:")) {
+            try {
+                byte[] raw = android.util.Base64.decode(trimmed.substring(3), android.util.Base64.DEFAULT);
+                if (raw == null || raw.length <= 12) return "";
+                byte[] iv = new byte[12];
+                byte[] ct = new byte[raw.length - 12];
+                System.arraycopy(raw, 0, iv, 0, 12);
+                System.arraycopy(raw, 12, ct, 0, ct.length);
+                byte[] keyBytes = deriveBackupAesKey(context);
+                javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+                        new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                        buildGcmSpec(iv));
+                byte[] pt = cipher.doFinal(ct);
+                return new String(pt, "UTF-8");
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "decryptBackupSecret v2 failed: " + t.getMessage());
+                return "";
+            }
+        }
+        return decryptLegacyBackupSecretV1(context, trimmed);
+    }
+
+    private static String decryptLegacyBackupSecretV1(Context context, String encoded) {
         try {
-            byte[] raw = android.util.Base64.decode(encoded.trim(), android.util.Base64.DEFAULT);
+            byte[] raw = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
             if (raw == null || raw.length <= 16) return "";
             byte[] iv = new byte[16];
             byte[] ct = new byte[raw.length - 16];

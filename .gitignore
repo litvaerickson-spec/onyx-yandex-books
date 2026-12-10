@@ -57,6 +57,14 @@ RELEASE_NOTES_v*.md
 docs/icon_proposals/
 
 
+# === QA Toolchain (Gradle / Static Analysis / JUnit / Fuzz Caches) ===
+tools/qa/.gradle-dist/
+tools/qa/.gradle-home/
+tools/qa/.gradle/
+tools/qa/build/
+tools/qa/libs/
+tools/fuzz/.corpus_work/
+
 # === Antigravity Security Vault Rules ===
 .env
 .env.*

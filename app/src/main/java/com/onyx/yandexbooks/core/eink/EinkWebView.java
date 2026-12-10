@@ -17,7 +17,7 @@ import android.webkit.WebView;
  * только верхнего левого угла при прокрутке WebView (mScrollY > 0 / mScrollX > 0)
  * в режиме android:hardwareAccelerated="false" (WebViewClassic software tile rendering).
  */
-public class EinkWebView extends WebView {
+public final class EinkWebView extends WebView {
 
     private static final long EPD_REFRESH_DEBOUNCE_MS = 220L;
 

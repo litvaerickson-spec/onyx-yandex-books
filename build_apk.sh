@@ -74,25 +74,34 @@ rm -f app/src/main/assets/user_guide.pdf
   -o build/unaligned.apk \
   build/res_compiled.zip
 
-echo "[2/6] Компиляция Java исходников..."
-"$JAVA_HOME/bin/javac" \
-  -source 8 -target 8 \
-  -bootclasspath "$PLATFORM" \
-  -cp "libs/okhttp-3.12.13.jar:libs/okio-1.15.0.jar:libs/zxing-core-3.4.1.jar:libs/conscrypt.jar" \
-  -d build/classes \
-  $(find app/src/main/java -name "*.java")
+  echo "[2/6] Компиляция Java исходников (strict -Xlint)..."
+  EXTRA_CP=""
+  if [ -d "libs/compile_only" ]; then
+    for j in libs/compile_only/*.jar; do
+      [ -f "$j" ] && EXTRA_CP="${EXTRA_CP}:$j"
+    done
+  fi
+  "$JAVA_HOME/bin/javac" \
+    -Xlint:all,-options -Werror \
+    -source 8 -target 8 \
+    -bootclasspath "$PLATFORM" \
+    -cp "libs/okhttp-3.12.13.jar:libs/okio-1.15.0.jar:libs/zxing-core-3.4.1.jar:libs/conscrypt.jar${EXTRA_CP}" \
+    -d build/classes \
+    $(find app/src/main/java -name "*.java")
 
-echo "[2.5/6] Нормализация байткода Java 21 для совместимости с D8..."
-python3 -c "
+  echo "[2.5/6] Безопасная нормализация MethodParameters в constant pool для D8..."
+  python3 -c "
 import os
+TAG_OLD = b'\x01\x00\x10MethodParameters'
+TAG_NEW = b'\x01\x00\x10XethodParameters'
 for root, dirs, files in os.walk('build/classes'):
     for f in files:
         if f.endswith('.class'):
             p = os.path.join(root, f)
             with open(p, 'rb') as fp:
                 d = fp.read()
-            if b'MethodParameters' in d:
-                d = d.replace(b'MethodParameters', b'XethodParameters')
+            if TAG_OLD in d:
+                d = d.replace(TAG_OLD, TAG_NEW)
                 with open(p, 'wb') as fp:
                     fp.write(d)
 "

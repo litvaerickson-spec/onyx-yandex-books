@@ -339,7 +339,7 @@ public class AuthWebViewActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setSaveFormData(false);
-        try { settings.setSavePassword(false); } catch (Throwable ignored) {}
+        disableSavePasswordLegacy(settings);
         try { settings.setAllowFileAccessFromFileURLs(false); } catch (Throwable ignored) {}
         try { settings.setAllowUniversalAccessFromFileURLs(false); } catch (Throwable ignored) {}
         settings.setSupportZoom(true);
@@ -667,5 +667,12 @@ public class AuthWebViewActivity extends Activity {
             webView = null;
         }
         super.onDestroy();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void disableSavePasswordLegacy(WebSettings settings) {
+        try {
+            settings.setSavePassword(false);
+        } catch (Throwable ignored) {}
     }
 }

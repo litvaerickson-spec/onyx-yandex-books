@@ -18,6 +18,7 @@ public class TeXHyphenator {
     private static TeXHyphenator instance;
 
     private static class HyphenLruCache<K, V> extends java.util.LinkedHashMap<K, V> {
+        private static final long serialVersionUID = 1L;
         private final int maxEntries;
 
         HyphenLruCache(int initialCapacity, float loadFactor, int maxEntries) {

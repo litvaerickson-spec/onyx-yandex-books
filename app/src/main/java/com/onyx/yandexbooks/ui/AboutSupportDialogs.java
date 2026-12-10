@@ -231,7 +231,7 @@ public final class AboutSupportDialogs {
         // 1. Верхний блок «О программе» + «Руководство читателя (EPUB)»
         LinearLayout infoCard = new LinearLayout(activity);
         infoCard.setOrientation(LinearLayout.VERTICAL);
-        infoCard.setBackgroundDrawable(makeBoxDrawable(
+        infoCard.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
         int cardPad = (int) (10 * density);
@@ -285,7 +285,7 @@ public final class AboutSupportDialogs {
         // 2. Блок «Поделиться и поддержать»: QR слева + 3 полнотекстовые кнопки справа
         LinearLayout qrCard = new LinearLayout(activity);
         qrCard.setOrientation(LinearLayout.VERTICAL);
-        qrCard.setBackgroundDrawable(makeBoxDrawable(
+        qrCard.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
         qrCard.setPadding(cardPad, cardPad, cardPad, cardPad);
@@ -298,7 +298,7 @@ public final class AboutSupportDialogs {
                 Math.min((int) (122 * density), (int) (targetW * 0.34f)));
         final ImageView qrImageView = new ImageView(activity);
         qrImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        qrImageView.setBackgroundDrawable(makeBoxDrawable(Color.WHITE, Color.BLACK, 1, 0));
+        qrImageView.setBackground(makeBoxDrawable(Color.WHITE, Color.BLACK, 1, 0));
         int qrPad = Math.max(2, (int) (3 * density));
         qrImageView.setPadding(qrPad, qrPad, qrPad, qrPad);
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(qrSizePx, qrSizePx);
@@ -327,7 +327,7 @@ public final class AboutSupportDialogs {
         tvUrl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvUrl.setTextColor(Color.BLACK);
         tvUrl.setGravity(Gravity.CENTER);
-        tvUrl.setBackgroundDrawable(makeBoxDrawable(
+        tvUrl.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(1.5f * density)), Math.round(2 * density)));
         tvUrl.setPadding((int) (6 * density), (int) (6 * density), (int) (6 * density), (int) (6 * density));
@@ -667,7 +667,7 @@ public final class AboutSupportDialogs {
         commentInput.setMaxLines(4);
         commentInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
         commentInput.setGravity(Gravity.TOP | Gravity.LEFT);
-        commentInput.setBackgroundDrawable(makeBoxDrawable(
+        commentInput.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK, Math.max(2, Math.round(2 * density)), Math.round(2 * density)));
         commentInput.setPadding((int) (8 * density), (int) (6 * density), (int) (8 * density), (int) (6 * density));
         commentInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
@@ -694,7 +694,7 @@ public final class AboutSupportDialogs {
         // Постоянный блок анонимности и предпросмотра тех-пакета
         LinearLayout privacyBox = new LinearLayout(activity);
         privacyBox.setOrientation(LinearLayout.VERTICAL);
-        privacyBox.setBackgroundDrawable(makeBoxDrawable(
+        privacyBox.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
         int pPad = (int) (9 * density);
@@ -723,7 +723,7 @@ public final class AboutSupportDialogs {
         tvSpecLine.setTextSize(11.5f);
         tvSpecLine.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvSpecLine.setTextColor(Color.BLACK);
-        tvSpecLine.setBackgroundDrawable(makeBoxDrawable(
+        tvSpecLine.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK, Math.max(2, Math.round(1.5f * density)), 0));
         tvSpecLine.setPadding((int) (6 * density), (int) (5 * density), (int) (6 * density), (int) (5 * density));
         privacyBox.addView(tvSpecLine, new LinearLayout.LayoutParams(
@@ -760,7 +760,7 @@ public final class AboutSupportDialogs {
         LinearLayout sentCard = new LinearLayout(activity);
         sentCard.setOrientation(LinearLayout.VERTICAL);
         sentCard.setGravity(Gravity.CENTER);
-        sentCard.setBackgroundDrawable(makeBoxDrawable(
+        sentCard.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK,
                 Math.max(2, Math.round(2 * density)), Math.round(3 * density)));
         sentCard.setPadding((int) (14 * density), (int) (14 * density), (int) (14 * density), (int) (14 * density));
@@ -779,7 +779,7 @@ public final class AboutSupportDialogs {
         tvSentId.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvSentId.setTextColor(Color.BLACK);
         tvSentId.setGravity(Gravity.CENTER);
-        tvSentId.setBackgroundDrawable(makeBoxDrawable(
+        tvSentId.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK, Math.max(2, Math.round(2 * density)), 0));
         tvSentId.setPadding((int) (12 * density), (int) (5 * density), (int) (12 * density), (int) (5 * density));
         LinearLayout.LayoutParams idLp = new LinearLayout.LayoutParams(
@@ -831,7 +831,7 @@ public final class AboutSupportDialogs {
         btnSend.setTextSize(12);
         btnSend.setTypeface(null, Typeface.BOLD);
         btnSend.setTextColor(Color.WHITE);
-        btnSend.setBackgroundDrawable(makeBoxDrawable(
+        btnSend.setBackground(makeBoxDrawable(
                 Color.BLACK, Color.BLACK, Math.max(2, Math.round(2 * density)), Math.round(2 * density)));
         btnSend.setMinHeight((int) (38 * density));
         LinearLayout.LayoutParams lpSend = new LinearLayout.LayoutParams(
@@ -1006,12 +1006,7 @@ public final class AboutSupportDialogs {
                     try {
                         ViewTreeObserver vto = activityDecor.getViewTreeObserver();
                         if (vto.isAlive()) {
-                            if (Build.VERSION.SDK_INT >= 16) {
-                                vto.removeOnGlobalLayoutListener(imeResizeListener);
-                            } else {
-                                //noinspection deprecation
-                                vto.removeGlobalOnLayoutListener(imeResizeListener);
-                            }
+                            vto.removeOnGlobalLayoutListener(imeResizeListener);
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -1076,11 +1071,11 @@ public final class AboutSupportDialogs {
             if (b == null) continue;
             boolean active = (i == activeIdx);
             if (active) {
-                b.setBackgroundDrawable(makeBoxDrawable(Color.BLACK, Color.BLACK, strokeActive, radius));
+                b.setBackground(makeBoxDrawable(Color.BLACK, Color.BLACK, strokeActive, radius));
                 b.setTextColor(Color.WHITE);
                 b.setTypeface(null, Typeface.BOLD);
             } else {
-                b.setBackgroundDrawable(makeBoxDrawable(Color.WHITE, Color.BLACK, strokeInactive, radius));
+                b.setBackground(makeBoxDrawable(Color.WHITE, Color.BLACK, strokeInactive, radius));
                 b.setTextColor(Color.BLACK);
                 b.setTypeface(null, Typeface.BOLD);
             }
@@ -1131,7 +1126,7 @@ public final class AboutSupportDialogs {
         tvCrashBox.setTextSize(11.5f);
         tvCrashBox.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvCrashBox.setTextColor(Color.BLACK);
-        tvCrashBox.setBackgroundDrawable(makeBoxDrawable(
+        tvCrashBox.setBackground(makeBoxDrawable(
                 Color.WHITE, Color.BLACK, Math.max(2, Math.round(1.5f * density)), 0));
         tvCrashBox.setPadding((int) (8 * density), (int) (7 * density), (int) (8 * density), (int) (7 * density));
         root.addView(tvCrashBox, new LinearLayout.LayoutParams(
@@ -1176,7 +1171,7 @@ public final class AboutSupportDialogs {
         btnSendCrash.setTextSize(12);
         btnSendCrash.setTypeface(null, Typeface.BOLD);
         btnSendCrash.setTextColor(Color.WHITE);
-        btnSendCrash.setBackgroundDrawable(makeBoxDrawable(
+        btnSendCrash.setBackground(makeBoxDrawable(
                 Color.BLACK, Color.BLACK, Math.max(2, Math.round(2 * density)), Math.round(2 * density)));
         btnSendCrash.setMinHeight((int) (38 * density));
         btnSendCrash.setSingleLine(false);

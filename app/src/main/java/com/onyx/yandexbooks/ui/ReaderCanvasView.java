@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
  * Высокопроизводительный нативный компонент отрисовки книги на E-Ink дисплее.
  * Отрисовывает страницы напрямую на Canvas в software-режиме для глубокого черного контраста.
  */
-public class ReaderCanvasView extends View {
+public final class ReaderCanvasView extends View {
 
     public interface OnReaderInteractionListener {
         void onPageForward();
@@ -607,7 +607,7 @@ public class ReaderCanvasView extends View {
                 }
                 titleText += "…";
             }
-            canvas.drawText(titleText, Math.round(config.getPaddingLeftPx()), Math.round(headerY), headerPaint);
+            canvas.drawText(titleText, config.getPaddingLeftPx(), Math.round(headerY), headerPaint);
         }
 
         boolean isImagePage = false;
@@ -657,7 +657,7 @@ public class ReaderCanvasView extends View {
                 canvas.drawText(label, textX, textY, textPaint);
             }
         } else if (currentPage.lines == null || currentPage.lines.isEmpty()) {
-            Bitmap coverBmp = (imageLoader != null && globalPageIndex <= 1) ? imageLoader.loadCover((int) (getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx()), (int) (getHeight() - config.getPaddingTopPx() - config.getPaddingBottomPx())) : null;
+            Bitmap coverBmp = (imageLoader != null && globalPageIndex <= 1) ? imageLoader.loadCover(getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx(), getHeight() - config.getPaddingTopPx() - config.getPaddingBottomPx()) : null;
             if (coverBmp != null && !coverBmp.isRecycled()) {
                 float availW = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
                 float availH = getHeight() - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx();
@@ -688,7 +688,7 @@ public class ReaderCanvasView extends View {
             float currentY = config.getPaddingTopPx() + config.getHeaderReservedHeightPx() - fm.top;
             float maxAllowedX = getWidth() - config.getPaddingRightPx();
             Paint.FontMetrics ffm = footerPaint.getFontMetrics();
-            int offsetDp = (config != null) ? config.getFooterBottomOffsetDp() : 16;
+            int offsetDp = config.getFooterBottomOffsetDp();
             float bottomSafePx = Math.max(dpToPx(offsetDp), config.getPaddingBottomPx());
             float footerY = getHeight() - bottomSafePx - Math.max(0f, ffm.bottom);
             float footerTopLimitY = footerY + ffm.top - dpToPx(6f);
@@ -888,14 +888,14 @@ public class ReaderCanvasView extends View {
         int drawFooterY = Math.round(footerY);
 
         String leftStatus = getStatusTimeAndBattery();
-        if (leftStatus != null && !leftStatus.isEmpty()) {
-            canvas.drawText(leftStatus, Math.round(config.getPaddingLeftPx()), drawFooterY, footerPaint);
+        if (!leftStatus.isEmpty()) {
+            canvas.drawText(leftStatus, config.getPaddingLeftPx(), drawFooterY, footerPaint);
         }
 
         String pageInfo = "Стр. " + globalPageIndex + " из " + totalBookPages
                 + String.format(java.util.Locale.getDefault(), " (%.0f%%)", globalPercent);
         float pageInfoWidth = footerPaint.measureText(pageInfo);
-        float leftWidth = (leftStatus != null ? footerPaint.measureText(leftStatus) : 0f);
+        float leftWidth = footerPaint.measureText(leftStatus);
         float availFooterW = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
         if (leftWidth + pageInfoWidth + 16f > availFooterW) {
             // Компактный формат для крупных шрифтов или узких экранов

@@ -14,12 +14,16 @@ import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 public class YandexBooksApp extends Application {
 
     private static final String TAG = "YandexBooksApp";
-    private static YandexBooksApp instance;
+    private static volatile YandexBooksApp instance;
+
+    private static void setInstance(YandexBooksApp app) {
+        instance = app;
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
-        instance = this;
+        setInstance(this);
 
         // 0. Установка перехватчика падений и кольцевого диагностического буфера
         com.onyx.yandexbooks.core.diag.CrashHandler.install(this);

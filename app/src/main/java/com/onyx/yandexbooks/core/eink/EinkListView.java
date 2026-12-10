@@ -26,7 +26,7 @@ import android.widget.ListView;
  *    и при остановке прокрутки.
  * 4. Поддержку дискретного постраничного листания по аппаратным клавишам без промежуточных кадров.
  */
-public class EinkListView extends ListView {
+public final class EinkListView extends ListView {
 
     private static final long EPD_REFRESH_DEBOUNCE_MS = 160L;
 

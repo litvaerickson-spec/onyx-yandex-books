@@ -35,16 +35,19 @@ public class EinkScrollView extends ScrollView {
         }
     };
 
+    @SuppressWarnings("this-escape")
     public EinkScrollView(Context context) {
         super(context);
         init();
     }
 
+    @SuppressWarnings("this-escape")
     public EinkScrollView(Context context, AttributeSet attrs) {
         super(context, attrs);
         init();
     }
 
+    @SuppressWarnings("this-escape")
     public EinkScrollView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         init();

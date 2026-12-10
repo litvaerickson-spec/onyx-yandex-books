@@ -67,6 +67,7 @@ public class EpubParser {
     }
 
     public static class TocNode implements Serializable {
+        private static final long serialVersionUID = 1L;
         public String id;
         public String title;
         public String rawHref;     // Полная ссылка (например: text/part1.xhtml#part4)
@@ -78,7 +79,7 @@ public class EpubParser {
         public int pageNumber = 1; // Номер страницы в книге
         public boolean hasChildren;
         public boolean isExpanded;
-        public List<TocNode> children = new ArrayList<>();
+        public ArrayList<TocNode> children = new ArrayList<>();
 
         public TocNode() {}
 

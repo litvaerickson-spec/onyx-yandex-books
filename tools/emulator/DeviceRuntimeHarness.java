@@ -966,6 +966,68 @@ public class DeviceRuntimeHarness {
         }
     }
 
+    private static void testV210ProtocolRuntimeFixes() throws Exception {
+        // 1. ServerTimeClock: RTT/2 calibration + API-17-safe ISO-8601 round-trip
+        com.onyx.yandexbooks.core.network.ServerTimeClock clk = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance();
+        clk.resetForLogout();
+        long localSysMs = 1_700_000_000_000L;
+        long serverEpochMs = localSysMs + 900_000L; // +15 min server clock
+        clk.updateFromServerEpochMs(serverEpochMs, 200L, localSysMs);
+        long calibrated = clk.calibratedFromSystemMs(localSysMs);
+        check(calibrated == serverEpochMs + 100L,
+                "ServerTimeClock must apply RTT/2 (+100ms), got " + (calibrated - serverEpochMs));
+        String iso = com.onyx.yandexbooks.core.network.ServerTimeClock.formatIso8601WithOffset(
+                1_700_000_000_000L, java.util.TimeZone.getTimeZone("Europe/Moscow"));
+        check(iso.startsWith("2023-11-15T01:13:20.000+03:00"), "ISO-8601 format mismatch on Dalvik: " + iso);
+        long parsedIso = com.onyx.yandexbooks.core.network.ServerTimeClock.parseIso8601ToEpochMs(iso);
+        check(parsedIso == 1_700_000_000_000L, "ISO-8601 round-trip failed: " + parsedIso);
+
+        // 2. ProgressOutboxController: pause/resume tracking, SavingGate, session reset
+        com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
+                com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
+        outbox.resetBookSessionCounters();
+        outbox.resumeTrackingAt(1_000L);
+        outbox.pauseTrackingAt(6_500L);
+        outbox.resumeTrackingAt(10_000L);
+        outbox.pauseTrackingAt(12_500L);
+        long timespent = outbox.getAndResetTimespentMsAt(12_500L);
+        check(timespent == 8_000L, "ProgressOutboxController must sum active segments (5500+2500=8000), got " + timespent);
+        check(outbox.getAndResetTimespentMsAt(12_500L) == 0L, "Secondary getAndResetTimespentMsAt must be 0");
+
+        outbox.acquireSavingGate();
+        check(outbox.isSavingGateLocked(), "SavingGate must be locked");
+        outbox.markPendingSaveWhileGated();
+        outbox.releaseSavingGate();
+        check(!outbox.isSavingGateLocked() && outbox.consumePendingSaveWhileGated(),
+                "SavingGate pending save flag mismatch");
+
+        // 3. TeXHyphenator: zero single-letter fragments across NBSP & hyphens on Dalvik
+        TeXHyphenator hyp = TeXHyphenator.getInstance();
+        String[] tricky = new String[]{"и\u00A0она", "в\u00A0океан", "по-иному", "а-ля"};
+        for (String word : tricky) {
+            List<Integer> pts = hyp.getHyphenationPoints(word);
+            int prev = 0;
+            for (int pt : pts) {
+                String frag = word.substring(prev, pt);
+                int letters = 0;
+                for (int i = 0; i < frag.length(); i++) {
+                    if (Character.isLetter(frag.charAt(i))) letters++;
+                }
+                check(letters >= 2, "Hyphenation left 1 letter in '" + word + "': " + frag);
+                prev = pt;
+            }
+            if (!pts.isEmpty()) {
+                String tail = word.substring(pts.get(pts.size() - 1));
+                int letters = 0;
+                for (int i = 0; i < tail.length(); i++) {
+                    if (Character.isLetter(tail.charAt(i))) letters++;
+                }
+                check(letters >= 2, "Hyphenation left 1 letter tail in '" + word + "': " + tail);
+            }
+        }
+        System.out.println("[harness] v2.1.0 ServerTimeClock, ProgressOutboxController & TeXHyphenator Dalvik/ART: OK");
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("=== DeviceRuntimeHarness on Real Android Runtime ===");
         if (Looper.getMainLooper() == null) {
@@ -985,6 +1047,7 @@ public class DeviceRuntimeHarness {
                     testV210RuntimeFixes();
                     testV211RuntimeFixes();
                     testV212RuntimeFixes();
+                    testV210ProtocolRuntimeFixes();
                     System.out.println("=== ALL DEVICE RUNTIME HARNESS TESTS PASSED ===");
                 } catch (Throwable t) {
                     failure.set(t);

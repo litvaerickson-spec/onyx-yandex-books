@@ -731,7 +731,7 @@ public class YandexBooksApiClient {
                     Log.e(TAG, "Error parsing library page " + page, t);
                     com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Library page " + page + " parse error", t);
                     if (t instanceof OutOfMemoryError) {
-                        try { System.gc(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "OOM while parsing library page " + page);
                     }
                     if (isCompleteSnapshot != null) isCompleteSnapshot.set(false);
                     if (!accumulated.isEmpty()) {
@@ -2306,11 +2306,11 @@ public class YandexBooksApiClient {
                 }
             } catch (Throwable t) {
                 if (t instanceof OutOfMemoryError) {
-                    try { System.gc(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "OOM in fetchPaginatedUserBooksSync");
                 }
                 return anyOk;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                if (resp != null) try { resp.close(); } catch (Throwable ignored) {}
             }
         }
         return anyOk;
@@ -3509,10 +3509,10 @@ public class YandexBooksApiClient {
                         progress.setCfi(startCfi);
                     } else if (startCfi.startsWith("epubcfi(")) {
                         CfiPosition parsedStart = parseCfiPosition(startCfi);
-                        int cIdx = (parsedStart != null && parsedStart.chapterIndex >= 0) ? parsedStart.chapterIndex : progress.getChapterIndex();
-                        String itemId = (parsedStart != null) ? parsedStart.opfItemId : "";
-                        int pIdx = (parsedStart != null) ? parsedStart.paragraphIndex : progress.getParagraphIndex();
-                        int chOff = (parsedStart != null) ? parsedStart.charOffset : 0;
+                        int cIdx = (parsedStart.chapterIndex >= 0) ? parsedStart.chapterIndex : progress.getChapterIndex();
+                        String itemId = parsedStart.opfItemId;
+                        int pIdx = parsedStart.paragraphIndex;
+                        int chOff = parsedStart.charOffset;
                         endCfi = buildCanonicalCfiEndFromStart(startCfi, cIdx, itemId, pIdx, chOff);
                     } else {
                         endCfi = generateCfiEnd(progress.getChapterIndex(), progress.getParagraphIndex());
@@ -4065,9 +4065,10 @@ public class YandexBooksApiClient {
                             }
                         }
                     }
-                } catch (Exception ignored) {
+                } catch (Throwable t) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Catalog categories parse skipped: " + t.getClass().getSimpleName());
                 } finally {
-                    if (catResp != null) try { catResp.close(); } catch (Exception ignored) {}
+                    if (catResp != null) try { catResp.close(); } catch (Throwable ignored) {}
                 }
 
                 // 5. Резервные проверенные полки API v5 на случай недоступности сети/части эндпоинтов
@@ -4154,7 +4155,7 @@ public class YandexBooksApiClient {
                     postSuccess(callback, books);
                 } catch (Throwable t) {
                     if (t instanceof OutOfMemoryError) {
-                        try { System.gc(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "OOM loading topic shelf");
                     }
                     loadTopicFirstBookshelfFallback(topicUuid, callback);
                 } finally {
@@ -4305,7 +4306,7 @@ public class YandexBooksApiClient {
                     postSuccess(callback, books);
                 } catch (Throwable t) {
                     if (t instanceof OutOfMemoryError) {
-                        try { System.gc(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "OOM loading catalog shelf");
                     }
                     postError(callback, "Ошибка парсинга каталога: " + t.getMessage());
                 } finally {
@@ -6450,10 +6451,11 @@ public class YandexBooksApiClient {
                     break;
                 }
                 cursor = maxPageChanges;
-            } catch (Exception e) {
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Library delta sync failed: " + t.getMessage());
                 return false;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                if (resp != null) try { resp.close(); } catch (Throwable ignored) {}
             }
         }
         if (completedCleanly && maxSeenChanges > startChangesCount) {

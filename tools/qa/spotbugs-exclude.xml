@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!-- Generated AAPT2 resource IDs -->
+    <Match>
+        <Class name="com.onyx.yandexbooks.R" />
+    </Match>
+    <Match>
+        <Class name="~com\.onyx\.yandexbooks\.R\$.*" />
+    </Match>
+
+    <!-- Local HTTP loopback auth server and intentional TLS setup on API 17-19 are audited manually -->
+    <Match>
+        <Class name="com.onyx.yandexbooks.core.auth.LocalAuthServer" />
+        <Bug pattern="UNENCRYPTED_SERVER_SOCKET,WEAK_FILENAMEUTILS" />
+    </Match>
+
+    <!-- Backward-compatibility reader only for legacy pre-v2.1.0 encrypted backups (new writes use AES/GCM/NoPadding) -->
+    <Match>
+        <Class name="com.onyx.yandexbooks.core.storage.DatabaseHelper" />
+        <Method name="decryptLegacyBackupSecretV1" />
+        <Bug pattern="CIPHER_INTEGRITY,PADDING_ORACLE" />
+    </Match>
+
+    <!-- PHASE 2 RATCHET: audit & eliminate remaining DE_MIGHT_IGNORE catches during empty-catch cleanup -->
+    <Match>
+        <Bug pattern="DE_MIGHT_IGNORE" />
+    </Match>
+
+    <!-- Legacy representation exposure during transition; clean value objects will replace mutable fields in Phase 4 -->
+    <Match>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2" />
+    </Match>
+</FindBugsFilter>

@@ -1,0 +1,118 @@
+plugins {
+    id 'java'
+    id 'net.ltgt.errorprone' version '4.1.0'
+    id 'com.github.spotbugs' version '6.0.26'
+}
+
+import net.ltgt.gradle.errorprone.CheckSeverity
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+def rootProj = file('../..')
+def androidJar = file('/opt/android-sdk/platforms/android-19/android.jar')
+if (!androidJar.exists()) {
+    throw new GradleException("Android platform jar not found at: " + androidJar)
+}
+
+sourceSets {
+    main {
+        java.srcDirs = [new File(rootProj, 'app/src/main/java')]
+        resources.srcDirs = []
+    }
+    test {
+        java.srcDirs = [new File(rootProj, 'app/src/test/java')]
+        resources.srcDirs = [new File(rootProj, 'app/src/test/resources')]
+    }
+}
+
+dependencies {
+    compileOnly files(androidJar)
+    compileOnly 'org.jspecify:jspecify:1.0.0'
+
+    implementation files(
+        new File(rootProj, 'libs/okhttp-3.12.13.jar'),
+        new File(rootProj, 'libs/okio-1.15.0.jar'),
+        new File(rootProj, 'libs/zxing-core-3.4.1.jar'),
+        new File(rootProj, 'libs/conscrypt.jar')
+    )
+
+    errorprone 'com.google.errorprone:error_prone_core:2.36.0'
+    errorprone 'com.uber.nullaway:nullaway:0.12.3'
+
+    spotbugsPlugins 'com.h3xstream.findsecbugs:findsecbugs-plugin:1.13.0'
+
+    testImplementation files(
+        new File(rootProj, 'libs/json.jar'),
+        new File(rootProj, 'libs/okhttp-3.12.13.jar'),
+        new File(rootProj, 'libs/okio-1.15.0.jar'),
+        new File(rootProj, 'libs/zxing-core-3.4.1.jar'),
+        new File(rootProj, 'libs/conscrypt.jar'),
+        androidJar
+    )
+    testImplementation 'org.jspecify:jspecify:1.0.0'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'net.jqwik:jqwik:1.9.2'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:3.12.13'
+    testImplementation 'org.xerial:sqlite-jdbc:3.47.1.0'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all,-options', '-Xmaxwarns', '500']
+    options.errorprone {
+        disableWarningsInGeneratedCode = true
+        excludedPaths = '.*/R\\.java$'
+        // NullAway: ERROR for null-marked packages, progressively expanded across Phases 1-4
+        check('NullAway', CheckSeverity.WARN)
+        option('NullAway:AnnotatedPackages', 'com.onyx.yandexbooks')
+        option('NullAway:JSpecifyMode', 'true')
+        option('NullAway:TreatGeneratedAsUnannotated', 'true')
+    }
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.bootstrapClasspath = files(androidJar)
+}
+
+tasks.named('compileTestJava', JavaCompile) {
+    options.compilerArgs -= '-Xlint:all,-options'
+    options.compilerArgs += ['-Xlint:none']
+    options.errorprone.enabled = false
+}
+
+spotbugs {
+    ignoreFailures = false
+    effort = com.github.spotbugs.snom.Effort.valueOf('DEFAULT')
+    reportLevel = com.github.spotbugs.snom.Confidence.valueOf('HIGH')
+    excludeFilter = file('spotbugs-exclude.xml')
+}
+
+spotbugsMain {
+    reports {
+        xml.required = false
+        html.required = true
+        text.required = true
+    }
+}
+
+spotbugsTest.enabled = false
+
+test {
+    useJUnitPlatform {
+        includeEngines 'junit-jupiter', 'jqwik'
+    }
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat = 'full'
+        showStandardStreams = false
+    }
+}

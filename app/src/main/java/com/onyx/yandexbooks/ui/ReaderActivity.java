@@ -2175,7 +2175,7 @@ public class ReaderActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(Color.WHITE);
         bg.setStroke((int) Math.max(2, 2 * density), Color.BLACK);
-        root.setBackgroundDrawable(bg);
+        root.setBackground(bg);
 
         TextView titleView = new TextView(this);
         titleView.setText("Зоны касания экрана");
@@ -2344,7 +2344,7 @@ public class ReaderActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(Color.WHITE);
         bg.setStroke((int) Math.max(2, 2 * density), Color.BLACK);
-        root.setBackgroundDrawable(bg);
+        root.setBackground(bg);
 
         TextView titleView = new TextView(this);
         titleView.setText("Кастомная сетка тапов (3×3)");
@@ -4930,7 +4930,7 @@ public class ReaderActivity extends Activity {
     private void resolveInitialPositionAndOpen() {
         calculateChapterLengths();
 
-        ReadingProgress p = dbHelper.getProgress(bookUuid);
+        ReadingProgress p = (dbHelper != null) ? dbHelper.getProgress(bookUuid) : null;
         long resetOverrideTs = (dbHelper != null) ? dbHelper.getBookResetOverrideTimestamp(bookUuid) : 0L;
         // Если пользователь только что сбросил прогресс книги (запись в progress удалена, а флаг сброса активен),
         // открываем строго с самого начала (Глава 1, стр. 1), игнорируя устаревшие intent/CFI с прошлого прочтения.

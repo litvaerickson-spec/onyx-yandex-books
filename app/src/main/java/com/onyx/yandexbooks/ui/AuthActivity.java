@@ -445,7 +445,8 @@ public class AuthActivity extends Activity {
             if (file.exists() && file.canRead() && file.length() > 0 && file.length() <= MAX_TOKEN_FILE_BYTES) {
                 BufferedReader br = null;
                 try {
-                    br = new BufferedReader(new FileReader(file));
+                    br = new BufferedReader(new java.io.InputStreamReader(
+                            new java.io.FileInputStream(file), java.nio.charset.Charset.forName("UTF-8")));
                     StringBuilder sb = new StringBuilder();
                     String line;
                     int totalRead = 0;

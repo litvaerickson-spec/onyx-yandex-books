@@ -342,9 +342,9 @@ public class EpdController {
     }
 
     private static boolean writeIntToFile(java.io.File file, int value) {
-        java.io.FileWriter fw = null;
+        java.io.Writer fw = null;
         try {
-            fw = new java.io.FileWriter(file);
+            fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(file), java.nio.charset.Charset.forName("UTF-8"));
             fw.write(String.valueOf(value));
             fw.flush();
             return true;
