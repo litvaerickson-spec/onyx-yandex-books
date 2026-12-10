@@ -38,7 +38,7 @@ public class LocalAuthServer {
     }
 
     private ServerSocket serverSocket;
-    private Thread workerThread;
+    private java.util.concurrent.Future<?> workerFuture;
     private ExecutorService clientExecutor;
     private volatile boolean isRunning = false;
     private final int port;
@@ -72,16 +72,14 @@ public class LocalAuthServer {
             serverSocket = new ServerSocket();
             serverSocket.setReuseAddress(true);
             serverSocket.bind(new InetSocketAddress(port));
-            clientExecutor = Executors.newFixedThreadPool(4);
+            clientExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network();
             isRunning = true;
-            workerThread = new Thread(new Runnable() {
+            workerFuture = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().submit(new Runnable() {
                 @Override
                 public void run() {
                     listenLoop();
                 }
-            }, "LocalAuthServerThread");
-            workerThread.setDaemon(true);
-            workerThread.start();
+            });
             Log.i(TAG, "Local auth server started on port " + port);
             return true;
         } catch (Exception e) {
@@ -93,18 +91,15 @@ public class LocalAuthServer {
     public synchronized void stop() {
         isRunning = false;
         if (serverSocket != null) {
-            try {
-                serverSocket.close();
-            } catch (Exception ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.close(serverSocket);
             serverSocket = null;
         }
         if (clientExecutor != null) {
-            clientExecutor.shutdownNow();
             clientExecutor = null;
         }
-        if (workerThread != null) {
-            workerThread.interrupt();
-            workerThread = null;
+        if (workerFuture != null) {
+            workerFuture.cancel(true);
+            workerFuture = null;
         }
     }
 
@@ -121,7 +116,7 @@ public class LocalAuthServer {
                         }
                     });
                 } else {
-                    try { clientSocket.close(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(clientSocket);
                 }
             } catch (Exception e) {
                 if (!isRunning) break;
@@ -212,7 +207,7 @@ public class LocalAuthServer {
         } catch (Exception e) {
             Log.e(TAG, "Error handling client request", e);
         } finally {
-            try { socket.close(); } catch (Exception ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.close(socket);
         }
     }
 

@@ -85,7 +85,7 @@ public final class BugReportClient {
             postError(callback, "Пустой отчёт");
             return;
         }
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
             @Override
             public void run() {
                 String endpoint = resolveReportUrl(context);
@@ -99,7 +99,7 @@ public final class BugReportClient {
                 }
                 executeSendWithFailover(context, endpoint, payload, callback);
             }
-        }, "BugReportUploadThread").start();
+        });
     }
 
     private static String fetchReportUrlFromVersionJson(Context context) {
@@ -132,7 +132,7 @@ public final class BugReportClient {
         } catch (Throwable ignored) {
         } finally {
             if (resp != null) {
-                try { resp.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return "";
@@ -213,7 +213,7 @@ public final class BugReportClient {
                 }
             } finally {
                 if (response != null) {
-                    try { response.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(response);
                 }
             }
         } catch (Throwable t) {
@@ -257,7 +257,7 @@ public final class BugReportClient {
             } catch (Throwable ignored) {
             } finally {
                 if (fos != null) {
-                    try { fos.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
                 }
             }
         }

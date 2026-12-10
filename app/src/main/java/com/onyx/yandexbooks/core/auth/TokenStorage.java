@@ -18,9 +18,25 @@ public class TokenStorage {
             new java.util.concurrent.atomic.AtomicLong(1L);
 
     private final SharedPreferences prefs;
+    private String inMemoryAccessToken;
+    private String inMemoryRefreshToken;
+    private long inMemoryExpiresAt;
+    private String inMemoryUserLogin = "";
 
     public TokenStorage(Context context) {
         this.prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+    }
+
+    private TokenStorage(String inMemoryAccessToken, String inMemoryUserLogin) {
+        this.prefs = null;
+        this.inMemoryAccessToken = inMemoryAccessToken;
+        this.inMemoryRefreshToken = "";
+        this.inMemoryExpiresAt = 0L;
+        this.inMemoryUserLogin = inMemoryUserLogin != null ? inMemoryUserLogin : "";
+    }
+
+    public static TokenStorage createInMemoryForTest(String accessToken, String userLogin) {
+        return new TokenStorage(accessToken, userLogin);
     }
 
     public static long getCurrentAuthEpoch() {
@@ -30,28 +46,34 @@ public class TokenStorage {
     public synchronized void saveTokens(String accessToken, String refreshToken, long expiresInSeconds) {
         long safeExpires = expiresInSeconds > 0L ? expiresInSeconds : 31536000L;
         long expiresAt = System.currentTimeMillis() + (safeExpires * 1000L);
-        prefs.edit()
-                .putString(KEY_ACCESS_TOKEN, accessToken)
-                .putString(KEY_REFRESH_TOKEN, refreshToken)
-                .putLong(KEY_EXPIRES_AT, expiresAt)
-                .commit();
+        if (prefs == null) {
+            this.inMemoryAccessToken = accessToken;
+            this.inMemoryRefreshToken = refreshToken;
+            this.inMemoryExpiresAt = expiresAt;
+        } else {
+            prefs.edit()
+                    .putString(KEY_ACCESS_TOKEN, accessToken)
+                    .putString(KEY_REFRESH_TOKEN, refreshToken)
+                    .putLong(KEY_EXPIRES_AT, expiresAt)
+                    .commit();
+        }
         AUTH_SESSION_EPOCH.incrementAndGet();
     }
 
     public synchronized String getAccessToken() {
-        return prefs.getString(KEY_ACCESS_TOKEN, null);
+        return prefs != null ? prefs.getString(KEY_ACCESS_TOKEN, null) : inMemoryAccessToken;
     }
 
     public synchronized String getRefreshToken() {
-        return prefs.getString(KEY_REFRESH_TOKEN, null);
+        return prefs != null ? prefs.getString(KEY_REFRESH_TOKEN, null) : inMemoryRefreshToken;
     }
 
     public synchronized long getExpiresAt() {
-        return prefs.getLong(KEY_EXPIRES_AT, 0L);
+        return prefs != null ? prefs.getLong(KEY_EXPIRES_AT, 0L) : inMemoryExpiresAt;
     }
 
     public synchronized boolean isTokenExpired() {
-        long exp = prefs.getLong(KEY_EXPIRES_AT, 0L);
+        long exp = getExpiresAt();
         return exp > 0L && System.currentTimeMillis() >= exp;
     }
 
@@ -62,14 +84,25 @@ public class TokenStorage {
 
     public synchronized void clear() {
         AUTH_SESSION_EPOCH.incrementAndGet();
-        prefs.edit().clear().commit();
+        if (prefs == null) {
+            inMemoryAccessToken = null;
+            inMemoryRefreshToken = null;
+            inMemoryExpiresAt = 0L;
+            inMemoryUserLogin = "";
+        } else {
+            prefs.edit().clear().commit();
+        }
     }
 
     public synchronized void setUserLogin(String login) {
-        prefs.edit().putString(KEY_USER_LOGIN, login).apply();
+        if (prefs == null) {
+            inMemoryUserLogin = login != null ? login : "";
+        } else {
+            prefs.edit().putString(KEY_USER_LOGIN, login).apply();
+        }
     }
 
     public synchronized String getUserLogin() {
-        return prefs.getString(KEY_USER_LOGIN, "");
+        return prefs != null ? prefs.getString(KEY_USER_LOGIN, "") : inMemoryUserLogin;
     }
 }

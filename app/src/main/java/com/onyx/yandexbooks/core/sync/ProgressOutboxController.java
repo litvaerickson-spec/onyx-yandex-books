@@ -226,7 +226,7 @@ public class ProgressOutboxController {
             rp.setLibraryCardId(existing.getLibraryCardId());
         }
 
-        SyncManager.markBookSavedRecently(bookUuid);
+        SyncOrchestrator.markBookSavedRecently(bookUuid);
         return db.insertReadingOutboxAndUpdateProgressChecked(row, rp);
     }
 

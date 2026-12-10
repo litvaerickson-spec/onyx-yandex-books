@@ -62,7 +62,7 @@ import com.onyx.yandexbooks.core.epub.EpubFormatting;
 import com.onyx.yandexbooks.core.epub.EpubParser;
 import com.onyx.yandexbooks.core.storage.CacheManager;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
-import com.onyx.yandexbooks.core.sync.SyncManager;
+import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
 import com.onyx.yandexbooks.core.typography.FontHelper;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
 import com.onyx.yandexbooks.core.typography.TextPaginator;
@@ -198,8 +198,8 @@ public class ReaderActivity extends Activity {
     private double avgCharsPerPage = 750.0;
 
     // Фоновый исполнитель пагинации: полностью исключает блокировку UI-потока и ANR
-    private final ExecutorService paginationExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService prepaginationExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService paginationExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.newSingleDaemonExecutor("ybooks-reader-pag");
+    private final ExecutorService prepaginationExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.newSingleDaemonExecutor("ybooks-reader-prepag");
     private final AtomicLong paginationTaskId = new AtomicLong(0);
     private final AtomicLong prepaginationTaskId = new AtomicLong(0);
 
@@ -236,15 +236,14 @@ public class ReaderActivity extends Activity {
     private TextPaginator paginator;
     private HardwareKeyHandler keyHandler;
     private CacheManager cacheManager;
-    private SyncManager syncManager;
     private DatabaseHelper dbHelper;
     private YandexBooksApiClient apiClient;
     private com.onyx.yandexbooks.core.storage.AppSettings appSettings;
 
     // Debounced автосохранение позиции чтения (1000 мс) и периодический сброс очереди (60 с)
     private final Handler autoSaveHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService foregroundSyncExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService quickSyncExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService foregroundSyncExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.newSingleDaemonExecutor("ybooks-reader-fgsync");
+    private final ExecutorService quickSyncExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.newSingleDaemonExecutor("ybooks-reader-qsync");
     private final List<Dialog> activeDialogs = new ArrayList<>();
     private volatile boolean interactedDuringForegroundSync = false;
     private volatile long lastBackgroundElapsedMs = 0L;
@@ -504,7 +503,6 @@ public class ReaderActivity extends Activity {
         cacheManager = new CacheManager(this, apiClient);
         dbHelper = DatabaseHelper.getInstance(this);
         dbHelper.purgeLegacyCloudQuotesIfNeeded(appSettings);
-        syncManager = new SyncManager(this, apiClient);
 
         if (readerCanvas != null && bookUuid != null) {
             readerCanvas.setEpubFontPaths(cacheManager.loadBookEpubFonts(bookUuid));
@@ -730,8 +728,8 @@ public class ReaderActivity extends Activity {
                     autoSaveHandler.removeCallbacks(autoSaveRunnable);
                     if (userHasInteracted && !isPaginating) {
                         saveProgress();
-                        if (!isLocalOnlyBook && isNetworkAvailable() && syncManager != null) {
-                            syncManager.flushOfflineQueue();
+                        if (!isLocalOnlyBook && isNetworkAvailable()) {
+                            SyncOrchestrator.getInstance(ReaderActivity.this).flushOfflineQueue();
                         }
                     }
                     finish();
@@ -3853,7 +3851,7 @@ public class ReaderActivity extends Activity {
                                                         new Runnable() {
                                                             @Override
                                                             public void run() {
-                                                                try { dialog.dismiss(); } catch (Throwable ignored) {}
+                                                                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                                                                 navigateToResolvedProgress(cloud, finalCloudCh, finalCloudPar, finalCloudPct, resolvedCharOff);
                                                             }
                                                         },
@@ -3882,7 +3880,7 @@ public class ReaderActivity extends Activity {
                             public void run() {
                                 if (isFinishing()) return;
                                 saveProgress();
-                                syncManager.flushOfflineQueue();
+                                SyncOrchestrator.getInstance(ReaderActivity.this).flushOfflineQueue();
                                 btnSyncNow.setEnabled(true);
                                 btnSyncNow.setText("Повторить синхронизацию");
                                 EinkNotice.show(ReaderActivity.this, "Синхронизация (офлайн)",
@@ -3966,13 +3964,7 @@ public class ReaderActivity extends Activity {
         final ReadingProgress progress = buildCurrentProgressSnapshot(displayPct, nowCal);
         attachReadingSessionStats(progress, true);
         lastSavedCloudSignature = "";
-        if (syncManager == null) {
-            saveLocalProgressOnly();
-            btnSyncNow.setEnabled(true);
-            btnSyncNow.setText("Повторить синхронизацию");
-            return;
-        }
-        syncManager.saveAndSyncProgress(progress, true, null, new YandexBooksApiClient.ApiCallback<Boolean>() {
+        SyncOrchestrator.getInstance(ReaderActivity.this).saveAndSyncProgress(progress, true, null, new YandexBooksApiClient.ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean result) {
                 if (dbHelper != null) {
@@ -4696,11 +4688,7 @@ public class ReaderActivity extends Activity {
                 });
             }
         };
-        if (syncManager != null) {
-            syncManager.runWhenIdle(fetchCloudProgressTask);
-        } else {
-            fetchCloudProgressTask.run();
-        }
+        SyncOrchestrator.getInstance(ReaderActivity.this).runWhenIdle(fetchCloudProgressTask);
     }
 
     private void dispatchCloudProgressSync(final ReadingProgress cloudProgress) {
@@ -5034,7 +5022,7 @@ public class ReaderActivity extends Activity {
                 || p.getChapterIndex() > 0
                 || p.getParagraphIndex() > 0
         );
-        boolean savedRecently = SyncManager.wasBookSavedRecently(bookUuid, 60000L);
+        boolean savedRecently = SyncOrchestrator.wasBookSavedRecently(bookUuid, 60000L);
         boolean allowIntentOverride = !savedRecently && (p == null || !localHasExactPos
                 || (p.isSyncedWithServer() && (intentPercent > percent + 3.5 || intentChapter > 0 || intentParagraph > 0)));
         boolean intentOverrideApplied = false;
@@ -5301,7 +5289,7 @@ public class ReaderActivity extends Activity {
         }
         // Если прогресс книги был недавно сохранён локально (в пределах 30с) или сброшен вручную,
         // устаревший/безвременный ответ сервера не имеет права откатывать или перезаписывать позицию
-        if (SyncManager.wasBookSavedRecently(bookUuid, 30000L) && local != null && localTs > 0L
+        if (SyncOrchestrator.wasBookSavedRecently(bookUuid, 30000L) && local != null && localTs > 0L
                 && (cloudTs <= 0L || cloudTs <= localTs + 2000L)) {
             return;
         }
@@ -5840,7 +5828,7 @@ public class ReaderActivity extends Activity {
                 fos.flush();
             } finally {
                 if (fos != null) {
-                    try { fos.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
                 }
             }
 
@@ -7276,7 +7264,7 @@ public class ReaderActivity extends Activity {
             }
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
             ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, false);
-            SyncManager.markBookSavedRecently(bookUuid);
+            SyncOrchestrator.markBookSavedRecently(bookUuid);
             if (dbHelper != null) {
                 dbHelper.saveProgress(progress);
             }
@@ -7358,7 +7346,7 @@ public class ReaderActivity extends Activity {
                         dbHelper, bookUuid, progress.getDocumentUuid(), startCfi, endCfi,
                         percent, progress.getChapterIndex(), progress.getParagraphIndex(), currentPageIndex);
             } else if (dbHelper != null) {
-                SyncManager.markBookSavedRecently(bookUuid);
+                SyncOrchestrator.markBookSavedRecently(bookUuid);
                 checkAndApplyReadingCardTransitions(percent, now, progress.getDocumentUuid(), progress.getCfi());
                 dbHelper.saveProgress(progress);
             }
@@ -7582,8 +7570,8 @@ public class ReaderActivity extends Activity {
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (userHasInteracted) {
             saveProgress();
-            if (!isLocalOnlyBook && syncManager != null && isNetworkAvailable()) {
-                syncManager.flushOfflineQueue();
+            if (!isLocalOnlyBook && isNetworkAvailable()) {
+                SyncOrchestrator.getInstance(ReaderActivity.this).flushOfflineQueue();
             }
         }
         super.onBackPressed();

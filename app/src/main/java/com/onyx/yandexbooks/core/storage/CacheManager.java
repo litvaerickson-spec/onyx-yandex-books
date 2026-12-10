@@ -52,8 +52,8 @@ public class CacheManager {
     private static final Object imageCacheLock = new Object();
     private static final java.util.concurrent.ConcurrentHashMap<String, int[]> sharedImageDimCache = new java.util.concurrent.ConcurrentHashMap<>();
     // Общие на процесс пулы и синхронизаторы подготовки книг: исключают гонки между MainActivity, ReaderActivity и recreate()
-    private static final java.util.concurrent.ExecutorService bookPrepExecutor = java.util.concurrent.Executors.newFixedThreadPool(4);
-    private static final java.util.concurrent.ExecutorService backgroundMaintExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.ExecutorService bookPrepExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().epubPrep();
+    private static final java.util.concurrent.ExecutorService backgroundMaintExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io();
     private static final java.util.concurrent.ConcurrentHashMap<String, List<BookReadyCallback>> inFlightPrep = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, List<PrepStageListener>> inFlightStageListeners = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> prepCancelFlags = new java.util.concurrent.ConcurrentHashMap<>();
@@ -185,10 +185,10 @@ public class CacheManager {
             Log.e(TAG, "Error writing file " + file.getName(), e);
         } finally {
             if (writer != null) {
-                try { writer.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(writer);
             }
             if (fos != null) {
-                try { fos.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
             }
         }
     }
@@ -210,10 +210,10 @@ public class CacheManager {
             return null;
         } finally {
             if (reader != null) {
-                try { reader.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(reader);
             }
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
             }
         }
     }
@@ -260,7 +260,7 @@ public class CacheManager {
                 } catch (Throwable ignored) {
                 } finally {
                     if (zip != null) {
-                        try { zip.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
                     }
                 }
             }
@@ -293,7 +293,9 @@ public class CacheManager {
             }
             obj.put("counts", arr);
             writeTextFile(getBookFile(bookUuid, "page_counts.json"), obj.toString());
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "savePageCountsCache failed: " + e.getMessage());
+        }
     }
 
     public int[] loadPageCountsCache(String bookUuid, String expectedSig, int expectedLen) {
@@ -350,10 +352,10 @@ public class CacheManager {
             return;
         } finally {
             if (writer != null) {
-                try { writer.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(writer);
             }
             if (fos != null) {
-                try { fos.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
             }
         }
         if (tmpFile.exists()) {
@@ -396,14 +398,14 @@ public class CacheManager {
             Log.e(TAG, "Error loading footnotes", e);
         } finally {
             if (reader != null) {
-                try { reader.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(reader);
             }
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
             }
         }
         if (corruptJson) {
-            try { fnFile.delete(); } catch (Throwable ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.delete(fnFile);
         }
         return map;
     }
@@ -462,10 +464,10 @@ public class CacheManager {
             Log.e(TAG, "Error saving TOC tree", e);
         } finally {
             if (writer != null) {
-                try { writer.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(writer);
             }
             if (fos != null) {
-                try { fos.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
             }
         }
     }
@@ -497,10 +499,10 @@ public class CacheManager {
             return null;
         } finally {
             if (reader != null) {
-                try { reader.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(reader);
             }
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
             }
         }
     }
@@ -525,7 +527,9 @@ public class CacheManager {
                 }
                 obj.put("children", arr);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "tocNodeToJson failed: " + e.getMessage());
+        }
         return obj;
     }
 
@@ -769,7 +773,7 @@ public class CacheManager {
             Log.e(TAG, "Error saving chapter " + chapterId, e);
         } finally {
             if (bos != null) {
-                try { bos.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(bos);
             }
         }
     }
@@ -823,7 +827,7 @@ public class CacheManager {
             return "";
         } finally {
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
             }
         }
     }
@@ -951,7 +955,9 @@ public class CacheManager {
             } finally {
                 try {
                     dbHelper.clearBookDownloadedState(bookUuid);
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "clearBookDownloadedState failed: " + t.getMessage());
+                }
             }
         }
     }
@@ -966,10 +972,10 @@ public class CacheManager {
                 }
             }
             File tmp = new File(f.getAbsolutePath() + ".tmp");
-            if (tmp.exists()) {
-                tmp.delete();
-            }
-        } catch (Throwable ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "deletePublicFileAndTmp failed: " + t.getMessage());
+        }
     }
 
     private void deleteDirRecursive(File dir) {
@@ -1109,17 +1115,17 @@ public class CacheManager {
             return dlResult;
         }
         if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
-            try { tempEpub.delete(); } catch (Throwable ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.delete(tempEpub);
             return YandexBooksApiClient.DownloadResult.error("Загрузка отменена");
         }
         synchronized (getBookLock(bookUuid)) {
             if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
-                try { tempEpub.delete(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(tempEpub);
                 return YandexBooksApiClient.DownloadResult.error("Загрузка отменена");
             }
             if (epubFile.exists()) epubFile.delete();
             if (!tempEpub.renameTo(epubFile)) {
-                try { tempEpub.delete(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(tempEpub);
                 return YandexBooksApiClient.DownloadResult.error("Не удалось сохранить файл книги");
             }
         }
@@ -1132,7 +1138,7 @@ public class CacheManager {
             if (parsed == null || parsed.chapters.isEmpty()) {
                 synchronized (getBookLock(bookUuid)) {
                     if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
-                        try { epubFile.delete(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(epubFile);
                         dbHelper.updateBookDownloaded(bookUuid, false);
                     }
                 }
@@ -1150,7 +1156,7 @@ public class CacheManager {
             Log.e(TAG, "Error in sync EPUB processing for " + bookUuid, e);
             synchronized (getBookLock(bookUuid)) {
                 if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
-                    try { epubFile.delete(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.delete(epubFile);
                     dbHelper.updateBookDownloaded(bookUuid, false);
                 }
             }
@@ -1180,14 +1186,14 @@ public class CacheManager {
                 final File downloadedFile;
                 synchronized (getBookLock(bookUuid)) {
                     if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
-                        try { tempDownloadedFile.delete(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(tempDownloadedFile);
                         downloadedFile = null;
                     } else {
                         if (epubFile.exists()) epubFile.delete();
                         if (tempDownloadedFile.renameTo(epubFile) && epubFile.exists()) {
                             downloadedFile = epubFile;
                         } else {
-                            try { tempDownloadedFile.delete(); } catch (Throwable ignored) {}
+                            com.onyx.yandexbooks.core.util.IoQuietly.delete(tempDownloadedFile);
                             downloadedFile = null;
                         }
                     }
@@ -1231,7 +1237,7 @@ public class CacheManager {
                                 com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Parsed 0 chapters from downloaded book (" + fLen + " B)");
                                 synchronized (getBookLock(bookUuid)) {
                                     if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) && downloadedFile.exists()) {
-                                        try { downloadedFile.delete(); } catch (Throwable ignored) {}
+                                        com.onyx.yandexbooks.core.util.IoQuietly.delete(downloadedFile);
                                         dbHelper.updateBookDownloaded(bookUuid, false);
                                     }
                                 }
@@ -1248,7 +1254,7 @@ public class CacheManager {
                             com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Error parsing downloaded book", e);
                             synchronized (getBookLock(bookUuid)) {
                                 if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) && downloadedFile.exists()) {
-                                    try { downloadedFile.delete(); } catch (Throwable ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(downloadedFile);
                                     dbHelper.updateBookDownloaded(bookUuid, false);
                                 }
                             }
@@ -1416,7 +1422,7 @@ public class CacheManager {
         }
         if (epub.exists() && !EpubParser.isSupportedBookFile(epub)) {
             synchronized (getBookLock(bookUuid)) {
-                try { epub.delete(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(epub);
                 dbHelper.updateBookDownloaded(bookUuid, false);
             }
         }
@@ -1568,7 +1574,7 @@ public class CacheManager {
                             com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse produced 0 chapters (" + (epub.exists() ? epub.length() : 0L) + " B)");
                             synchronized (getBookLock(bookUuid)) {
                                 if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) && epub.exists()) {
-                                    try { epub.delete(); } catch (Throwable ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(epub);
                                     dbHelper.updateBookDownloaded(bookUuid, false);
                                 }
                             }
@@ -1585,7 +1591,7 @@ public class CacheManager {
                         com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Error reparsing book", e);
                         synchronized (getBookLock(bookUuid)) {
                             if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) && epub.exists()) {
-                                try { epub.delete(); } catch (Throwable ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.delete(epub);
                                 dbHelper.updateBookDownloaded(bookUuid, false);
                             }
                         }
@@ -1710,7 +1716,7 @@ public class CacheManager {
                 boolean exportedOk = false;
                 synchronized (lockObj) {
                     if (bookUuid != null && getDeleteEpoch(bookUuid) != startEpoch) {
-                        try { tmpFile.delete(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
                         return null;
                     }
                     if (tmpFile.exists() && tmpFile.length() > 500) {
@@ -1841,7 +1847,9 @@ public class CacheManager {
                 chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 activity.startActivity(chooser);
                 return true;
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Chooser reader launch failed: " + e.getMessage());
+            }
         }
 
         // 0.1. Если явно выбран AlReader или NeoReader — проверяем установленные пакеты и перечень обработчиков EPUB
@@ -1859,7 +1867,9 @@ public class CacheManager {
                     direct.setPackage(alPkg);
                     activity.startActivity(direct);
                     return true;
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "AlReader launch failed: " + e.getMessage());
+                }
             }
             try {
                 android.content.Intent chooser = android.content.Intent.createChooser(intent, "AlReader не найден — выберите ридер:");
@@ -1867,7 +1877,9 @@ public class CacheManager {
                 chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 activity.startActivity(chooser);
                 return true;
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "AlReader chooser launch failed: " + e.getMessage());
+            }
         } else if (AppSettings.READER_MODE_NEOREADER.equalsIgnoreCase(targetReaderMode)) {
             String neoPkg = findInstalledPackage(activity, NEOREADER_PACKAGES);
             if (neoPkg == null) {
@@ -1882,7 +1894,9 @@ public class CacheManager {
                     direct.setPackage(neoPkg);
                     activity.startActivity(direct);
                     return true;
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "NeoReader launch failed: " + e.getMessage());
+                }
             }
         }
 
@@ -1973,14 +1987,14 @@ public class CacheManager {
                 } catch (Throwable ignored) {
                 } finally {
                     if (is != null) {
-                        try { is.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(is);
                     }
                 }
             }
         } catch (Throwable ignored) {
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
             }
         }
     }
@@ -2033,7 +2047,7 @@ public class CacheManager {
                 BitmapFactory.decodeStream(is, null, opts);
             } finally {
                 if (is != null) {
-                    try { is.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(is);
                 }
             }
             if (opts.outWidth > 0 && opts.outHeight > 0) {
@@ -2048,7 +2062,7 @@ public class CacheManager {
             return null;
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
             }
         }
     }
@@ -2096,7 +2110,7 @@ public class CacheManager {
                 BitmapFactory.decodeStream(is, null, opts);
             } finally {
                 if (is != null) {
-                    try { is.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(is);
                 }
             }
             if (opts.outWidth <= 0 || opts.outHeight <= 0) {
@@ -2115,7 +2129,7 @@ public class CacheManager {
                 bmp = BitmapFactory.decodeStream(is2, null, opts);
             } finally {
                 if (is2 != null) {
-                    try { is2.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(is2);
                 }
             }
 
@@ -2128,7 +2142,7 @@ public class CacheManager {
             return null;
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
             }
         }
     }
@@ -2192,7 +2206,7 @@ public class CacheManager {
             } catch (Throwable ignored) {
             } finally {
                 if (zip != null) {
-                    try { zip.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
                 }
             }
         }
@@ -2236,10 +2250,10 @@ public class CacheManager {
             out.flush();
         } finally {
             if (out != null) {
-                try { out.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(out);
             }
             if (in != null) {
-                try { in.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(in);
             }
         }
     }

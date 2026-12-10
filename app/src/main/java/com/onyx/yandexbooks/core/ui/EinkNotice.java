@@ -110,13 +110,13 @@ public final class EinkNotice {
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (keyCode == KeyEvent.KEYCODE_BACK) {
-                try { dialog.dismiss(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                 if (onCancel != null) {
                     try { onCancel.run(); } catch (Exception ignored) {}
                 }
                 return true;
             } else if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
-                try { dialog.dismiss(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                 if (onConfirm != null) {
                     try { onConfirm.run(); } catch (Exception ignored) {}
                 }

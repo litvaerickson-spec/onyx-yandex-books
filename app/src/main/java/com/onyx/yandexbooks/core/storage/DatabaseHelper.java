@@ -17,7 +17,7 @@ import java.util.List;
 /**
  * База данных SQLite для хранения локальных полок, глав, аннотаций, прогресса и очереди офлайн-синхронизации.
  */
-public class DatabaseHelper extends SQLiteOpenHelper {
+public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexbooks.core.sync.SyncLibraryStore {
 
     private static final String DATABASE_NAME = "yandex_books_lite.db";
     private static final int DATABASE_VERSION = 13;
@@ -220,7 +220,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Throwable ignored) {
         } finally {
             if (schemaCur != null) {
-                try { schemaCur.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(schemaCur);
             }
         }
         ensureHiddenBooksTable(db);
@@ -372,7 +372,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             cv.put("target_shelf", targetShelf);
             cv.put("updated_at", System.currentTimeMillis());
             db.insertWithOnConflict("pending_shelf_moves", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "enqueuePendingShelfMove failed: " + e.getMessage());
+        }
     }
 
     public synchronized void clearPendingShelfMove(String uuid) {
@@ -381,7 +383,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             SQLiteDatabase db = getWritableDatabase();
             ensurePendingShelfMovesTable(db);
             db.delete("pending_shelf_moves", "uuid = ?", new String[]{uuid});
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "clearPendingShelfMove failed: " + e.getMessage());
+        }
     }
 
     public synchronized void clearPendingShelfMoveIfMatches(String uuid, String targetShelf) {
@@ -390,7 +394,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             SQLiteDatabase db = getWritableDatabase();
             ensurePendingShelfMovesTable(db);
             db.delete("pending_shelf_moves", "uuid = ? AND target_shelf = ?", new String[]{uuid, targetShelf});
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "clearPendingShelfMoveIfMatches failed: " + e.getMessage());
+        }
     }
 
     private String getPendingShelfMoveInternal(SQLiteDatabase db, String uuid) {
@@ -404,7 +410,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return null;
     }
@@ -433,7 +439,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return result;
     }
@@ -495,7 +501,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             ov.put("target_shelf", targetShelf != null ? targetShelf : "to_read");
             ov.put("needs_cloud_reset", needsCloudReset ? 1 : 0);
             db.insertWithOnConflict("book_reset_overrides", null, ov, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "recordBookResetOverride failed: " + e.getMessage());
+        }
     }
 
     private void setNeedsCloudResetInternal(SQLiteDatabase db, String uuid, boolean needsReset) {
@@ -505,7 +513,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             ContentValues cv = new ContentValues();
             cv.put("needs_cloud_reset", needsReset ? 1 : 0);
             db.update("book_reset_overrides", cv, "uuid = ?", new String[]{uuid});
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "setNeedsCloudReset failed: " + e.getMessage());
+        }
     }
 
     public synchronized void markCloudResetSynced(String uuid) {
@@ -528,9 +538,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     result.add(parseBookFromCursor(c));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getBooksNeedingCloudReset failed: " + e.getMessage());
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return result;
     }
@@ -540,7 +551,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         try {
             ensureBookResetOverridesTable(db);
             db.delete("book_reset_overrides", "uuid = ?", new String[]{uuid});
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "clearBookResetOverride failed: " + e.getMessage());
+        }
     }
 
     private long getBookResetOverrideTimestampInternal(SQLiteDatabase db, String uuid) {
@@ -556,7 +569,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return 0L;
     }
@@ -588,7 +601,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "created_at INTEGER," +
                     "synced INTEGER DEFAULT 0" +
                     ")");
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "ensureQuotesTable failed: " + e.getMessage());
+        }
     }
 
     @Override
@@ -605,7 +620,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                         "WHERE percent >= 99.0 AND (shelf_type = 'reading' OR shelf_type = 'to_read' OR current_chapter = 0)");
                 db.execSQL("UPDATE progress SET percent = 0.0, chapter_index = 0, paragraph_index = 0, page_index = 0 " +
                         "WHERE percent >= 99.0 AND chapter_index = 0");
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "onUpgrade v4 fix failed: " + e.getMessage());
+            }
         }
 
         if (oldVersion < 5) {
@@ -615,7 +632,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 // Сбрасываем старые индексы фрагментов, сохраняя процент прочитанного для корректного пересчета
                 db.execSQL("UPDATE progress SET chapter_index = -1, page_index = 0");
                 db.execSQL("UPDATE books SET current_chapter = -1");
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "onUpgrade v5 fix failed: " + e.getMessage());
+            }
         }
 
         if (oldVersion < 6) {
@@ -623,14 +642,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 // Сбрасываем ложный прогресс, ранее ошибочно записанный для книг каталога и поиска
                 db.execSQL("UPDATE books SET percent = 0.0, current_chapter = 0, current_paragraph = 0 " +
                         "WHERE shelf_type = 'catalog' OR shelf_type = 'search'");
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "onUpgrade v6 fix failed: " + e.getMessage());
+            }
         }
 
         if (oldVersion < 7) {
             try {
                 // Очищаем кэшированные главы без изображений для автоматического перепарсинга с поддержкой графики
                 db.execSQL("DELETE FROM chapters");
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "onUpgrade v7 fix failed: " + e.getMessage());
+            }
         }
 
         if (oldVersion < 10) {
@@ -721,7 +744,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     }
                 }
             } finally {
-                if (c != null) try { c.close(); } catch (Throwable ignored) {}
+                if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
             for (String[] row : localUserMarked) {
                 String staleUuid = row[0];
@@ -809,7 +832,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     }
                 } catch (Exception ignored) {
                 } finally {
-                    if (qc != null) try { qc.close(); } catch (Throwable ignored) {}
+                    if (qc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(qc);
                 }
             }
 
@@ -828,7 +851,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     }
                 }
             } finally {
-                if (c != null) try { c.close(); } catch (Throwable ignored) {}
+                if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
 
             for (String[] item : staleCatalog) {
@@ -857,7 +880,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             } catch (Exception ignored) {
             } finally {
-                if (hc != null) try { hc.close(); } catch (Throwable ignored) {}
+                if (hc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(hc);
             }
             for (String hu : staleHidden) {
                 db.delete("hidden_books", "uuid = ?", new String[]{hu});
@@ -990,7 +1013,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     }
                 }
             } finally {
-                if (c != null) try { c.close(); } catch (Throwable ignored) {}
+                if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
 
             // 2. Дополнительно сверяем с таблицей progress и очередью sync_queue
@@ -1044,7 +1067,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     }
                 }
             } finally {
-                if (pc != null) try { pc.close(); } catch (Throwable ignored) {}
+                if (pc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(pc);
             }
 
             Cursor qc = null;
@@ -1054,7 +1077,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     hasUnsyncedQueue = qc.moveToFirst();
                 }
             } finally {
-                if (qc != null) try { qc.close(); } catch (Throwable ignored) {}
+                if (qc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(qc);
             }
 
             boolean hasLocalProgress = hasLocalRecord && (bestLocalPercent > 0.0 || bestLocalCh > 0 || bestLocalTs > 0);
@@ -1079,7 +1102,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             boolean localFullySynced = isLocalProgressSynced && !hasUnsyncedQueue;
             boolean serverIsNewerAndFurther = false;
 
-            boolean savedInRecentSession = com.onyx.yandexbooks.core.sync.SyncManager.wasBookSavedRecently(book.getUuid(), 15000L);
+            boolean savedInRecentSession = com.onyx.yandexbooks.core.sync.SyncOrchestrator.wasBookSavedRecently(book.getUuid(), 15000L);
             boolean cloudStrictlyNewerThanRecent = savedInRecentSession && cloudTimestamp > 0 && bestProgressTs > 0 && cloudTimestamp > (bestProgressTs + 2000L);
             if (hasLocalProgress) {
                 // Серверный прогресс новее, если книга не была только что сброшена локально, и:
@@ -1431,7 +1454,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 book.setLastReadTimestamp(effectiveTimestamp);
                 syncInitialCloudProgress(db, book, serverIsNewerAndFurther);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "saveOrUpdateBookInternal failed: " + e.getMessage());
+        }
     }
 
     private void syncInitialCloudProgress(SQLiteDatabase db, Book book, boolean forceCloudUpdate) {
@@ -1500,7 +1525,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
     }
 
@@ -1535,7 +1560,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {
         } finally {
-            if (bc != null) try { bc.close(); } catch (Throwable ignored) {}
+            if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
         }
     }
 
@@ -1591,7 +1616,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         long now = System.currentTimeMillis();
         ContentValues cv = new ContentValues();
@@ -1642,7 +1667,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 docUuid = c.getString(0);
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return docUuid;
     }
@@ -1772,7 +1797,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "items_json TEXT," +
                     "updated_at INTEGER DEFAULT 0" +
                     ")");
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "ensureSeriesCacheTable failed: " + t.getMessage());
+        }
     }
 
     public synchronized void updateBookSeriesAndAuthorMeta(String bookUuid, String seriesUuid, String seriesTitle,
@@ -1791,7 +1818,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (cv.size() > 0) {
                 db.update("books", cv, "uuid = ?", new String[]{bookUuid});
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "updateBookSeriesAndAuthorMeta failed: " + t.getMessage());
+        }
     }
 
     public synchronized void saveSeriesCache(com.onyx.yandexbooks.core.api.YandexBooksApiClient.SeriesDetails details) {
@@ -1810,7 +1839,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             cv.put("items_json", details.toItemsJson());
             cv.put("updated_at", System.currentTimeMillis());
             db.insertWithOnConflict("series_cache", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "saveSeriesCache failed: " + t.getMessage());
+        }
     }
 
     public synchronized com.onyx.yandexbooks.core.api.YandexBooksApiClient.SeriesDetails getSeriesCache(String seriesUuid) {
@@ -1837,7 +1868,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return null;
     }
@@ -1891,7 +1922,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return out;
     }
@@ -1920,7 +1951,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         Cursor sc = null;
         try {
@@ -1944,7 +1975,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (sc != null) try { sc.close(); } catch (Throwable ignored) {}
+            if (sc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(sc);
         }
         return new ArrayList<>(map.values());
     }
@@ -1987,7 +2018,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 count = c.getInt(0);
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return count;
     }
@@ -2002,7 +2033,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 b = parseBookFromCursor(c);
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return b;
     }
@@ -2045,7 +2076,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2191,7 +2222,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2250,7 +2281,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 existingShelf = sc.getString(0);
             }
         } finally {
-            if (sc != null) try { sc.close(); } catch (Throwable ignored) {}
+            if (sc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(sc);
         }
 
         // Также обновляем процент, главы и таймштамп в таблице books (не перетираем статус полок to_read/done/removed/user_books)
@@ -2323,7 +2354,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 if (auUpdIdx >= 0) p.setAudioUpdatedAt(c.getLong(auUpdIdx));
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         if (p != null) {
             Cursor bc = null;
@@ -2349,7 +2380,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             } catch (Exception ignored) {
             } finally {
-                if (bc != null) try { bc.close(); } catch (Throwable ignored) {}
+                if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
             }
         }
         return p;
@@ -2463,7 +2494,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                             }
                         } catch (Exception ignored) {
                         } finally {
-                            if (bc != null) try { bc.close(); } catch (Throwable ignored) {}
+                            if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
                         }
 
                         list.add(p);
@@ -2472,7 +2503,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2520,13 +2551,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                         }
                     } catch (Exception ignored) {
                     } finally {
-                        if (bc != null) try { bc.close(); } catch (Throwable ignored) {}
+                        if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
                     }
                     list.add(p);
                 }
             }
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2587,7 +2618,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Exception e) {
             android.util.Log.e("DatabaseHelper", "Failed to get bookmarks", e);
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2645,7 +2676,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Exception e) {
             android.util.Log.e("DatabaseHelper", "Failed to get quotes", e);
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2669,7 +2700,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Exception e) {
             android.util.Log.e("DatabaseHelper", "Failed to get chapter quotes", e);
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return list;
     }
@@ -2765,7 +2796,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             android.util.Log.e("DatabaseHelper", "Failed to replace synced cloud quotes", e);
         } finally {
             if (db != null) {
-                try { db.endTransaction(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.endTransaction(db);
             }
         }
     }
@@ -2843,7 +2874,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return defaultVal;
     }
@@ -2857,7 +2888,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             cv.put("meta_key", key);
             cv.put("meta_value", value != null ? value : "");
             db.insertWithOnConflict("sync_meta", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "setSyncMeta failed: " + t.getMessage());
+        }
     }
 
     public synchronized void updateMaxLibraryChangesCount(long changesCount) {
@@ -2865,7 +2898,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         long currentMeta = 0L;
         try {
             currentMeta = Long.parseLong(getSyncMeta("rest_max_changes_count", "0"));
-        } catch (Throwable ignored) {}
+        } catch (NumberFormatException nfe) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "Invalid rest_max_changes_count: " + nfe.getMessage());
+        }
         if (changesCount > currentMeta) {
             setSyncMeta("rest_max_changes_count", String.valueOf(changesCount));
         }
@@ -2875,7 +2910,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         long maxMeta = 0L;
         try {
             maxMeta = Long.parseLong(getSyncMeta("rest_max_changes_count", "0"));
-        } catch (Throwable ignored) {}
+        } catch (NumberFormatException nfe) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "Invalid rest_max_changes_count: " + nfe.getMessage());
+        }
         Cursor c = null;
         try {
             SQLiteDatabase db = getReadableDatabase();
@@ -2883,9 +2920,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (c != null && c.moveToFirst() && !c.isNull(0)) {
                 return Math.max(maxMeta, c.getLong(0));
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getMaxLibraryChangesCount failed: " + t.getMessage());
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return maxMeta;
     }
@@ -2901,9 +2939,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     out.add(parseBookFromCursor(c));
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getPendingBooksForPush failed: " + t.getMessage());
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return out;
     }
@@ -2919,7 +2958,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 c = db.rawQuery("SELECT shelf_type FROM books WHERE uuid = ?", new String[]{bookUuid});
                 if (c != null && c.moveToFirst()) prevShelf = c.getString(0);
             } finally {
-                if (c != null) try { c.close(); } catch (Throwable ignored) {}
+                if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
             ContentValues cv = new ContentValues();
             if (shelfType != null && !shelfType.isEmpty()) cv.put("shelf_type", shelfType);
@@ -2935,7 +2974,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 long ts = updatedAtMs > 0 ? updatedAtMs : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                 recordBookResetOverrideInternal(db, bookUuid, shelfType, ts);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "markBookLocalStatus failed: " + t.getMessage());
+        }
     }
 
     public synchronized void markBookPendingDelete(String bookUuid) {
@@ -2955,7 +2996,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             cv.put("local_status", "pending");
             cv.put("updated_at", com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
             db.update("books", cv, "uuid = ?", new String[]{bookUuid});
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "markBookPendingDelete failed: " + t.getMessage());
+        }
     }
 
     public synchronized void upsertPendingBookToLibrary(Book book, String shelfType) {
@@ -3189,34 +3232,33 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 db.setTransactionSuccessful();
                 return;
             }
-            boolean shelfChanged = (currentDb.getShelfType() != null && !currentDb.getShelfType().equals(oldSnapshot.getShelfType()));
-            boolean percentChanged = Math.abs(currentDb.getPercent() - oldSnapshot.getPercent()) > 0.01;
-            boolean localChangedInFlight = shelfChanged || percentChanged;
+            com.onyx.yandexbooks.core.sync.SyncEngineFSM.MergeOutcome merged =
+                    com.onyx.yandexbooks.core.sync.SyncEngineFSM.resolvePushResponse3WayMerge(
+                            oldSnapshot, currentDb, serverResponse);
+            if (merged == null) {
+                db.setTransactionSuccessful();
+                return;
+            }
 
             ContentValues cv = new ContentValues();
-            if (serverResponse != null) {
-                if (serverResponse.getLibraryCardId() != null && !serverResponse.getLibraryCardId().isEmpty()) {
-                    cv.put("card_id", serverResponse.getLibraryCardId());
-                }
-                if (serverResponse.getChangesCount() > 0) {
-                    cv.put("changes_count", serverResponse.getChangesCount());
-                }
-                if (serverResponse.getUpdatedAtMs() > 0) {
-                    cv.put("updated_at", Math.max(currentDb.getUpdatedAtMs(), serverResponse.getUpdatedAtMs()));
-                }
-                if (!localChangedInFlight) {
-                    if (serverResponse.getShelfType() != null && !serverResponse.getShelfType().isEmpty()) {
-                        cv.put("shelf_type", serverResponse.getShelfType());
-                    }
-                    boolean isResetToRead = "to_read".equals(oldSnapshot.getShelfType()) || "to_read".equals(serverResponse.getShelfType());
-                    if (!isResetToRead) {
-                        cv.put("percent", Math.max(currentDb.getPercent(), serverResponse.getPercent()));
-                    }
-                }
+            if (merged.cardId != null) {
+                cv.put("card_id", merged.cardId);
             }
-            cv.put("local_status", localChangedInFlight ? "pending" : "updated");
+            if (merged.changesCount > 0L) {
+                cv.put("changes_count", merged.changesCount);
+            }
+            if (merged.updatedAtMs > 0L) {
+                cv.put("updated_at", merged.updatedAtMs);
+            }
+            if (merged.shelfType != null) {
+                cv.put("shelf_type", merged.shelfType);
+            }
+            if (merged.applyPercent) {
+                cv.put("percent", merged.percent);
+            }
+            cv.put("local_status", merged.localStatus);
             db.update("books", cv, "uuid = ?", new String[]{oldSnapshot.getUuid()});
-            if (!localChangedInFlight && oldSnapshot.getShelfType() != null) {
+            if (!merged.localChangedInFlight && oldSnapshot.getShelfType() != null) {
                 clearPendingShelfMoveIfMatches(oldSnapshot.getUuid(), oldSnapshot.getShelfType());
             }
             db.setTransactionSuccessful();
@@ -3254,7 +3296,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.e("DatabaseHelper", "pruneCatalogBooksAbsentFromSnapshot failed", t);
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             db.endTransaction();
         }
         return removedUuids;
@@ -3401,7 +3443,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return out;
     }
@@ -3417,7 +3459,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (c != null && c.moveToFirst()) return c.getInt(0);
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return 0;
     }
@@ -3460,7 +3502,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return null;
     }
@@ -3486,7 +3528,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     bpReadAtMs = bc.getLong(0);
                 }
             } finally {
-                if (bc != null) try { bc.close(); } catch (Throwable ignored) {}
+                if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
             }
             ReadingProgress legacyP = getProgress(bookUuid);
             long legacyTs = (legacyP != null) ? legacyP.getTimestamp() : 0L;
@@ -3601,7 +3643,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return out;
     }
@@ -3620,7 +3662,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             cv.put("muted", a.muted ? 1 : 0);
             cv.put("updated_at", System.currentTimeMillis());
             db.insertWithOnConflict("followed_authors", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "upsertFollowedAuthor failed: " + t.getMessage());
+        }
     }
 
     public synchronized void deleteFollowedAuthor(String authorUuid) {
@@ -3629,7 +3673,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             SQLiteDatabase db = getWritableDatabase();
             ensureV13Tables(db);
             db.delete("followed_authors", "uuid = ?", new String[]{authorUuid});
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "deleteFollowedAuthor failed: " + t.getMessage());
+        }
     }
 
     public synchronized void setManuallyRemovedDownload(String bookUuid, boolean removed) {
@@ -3639,7 +3685,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             ContentValues cv = new ContentValues();
             cv.put("manually_removed_download", removed ? 1 : 0);
             db.update("books", cv, "uuid = ?", new String[]{bookUuid});
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "setManuallyRemovedDownload failed: " + t.getMessage());
+        }
     }
 
     public synchronized boolean isManuallyRemovedDownload(String bookUuid) {
@@ -3651,7 +3699,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (c != null && c.moveToFirst()) return c.getInt(0) == 1;
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return false;
     }
@@ -3670,7 +3718,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
             }
         }
-        try { file.delete(); } catch (Throwable ignored) {}
+        com.onyx.yandexbooks.core.util.IoQuietly.delete(file);
     }
 
     public synchronized void clearUserAccountDataOnLogout(Context context) {
@@ -3707,7 +3755,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().resetForLogout();
         } catch (Throwable ignored) {}
         try {
-            com.onyx.yandexbooks.core.sync.SyncManager.resetForLogout();
+            com.onyx.yandexbooks.core.sync.SyncOrchestrator.resetRecentSavesForLogout();
         } catch (Throwable ignored) {}
 
         // 2. Очищаем таблицы SQLite в единой транзакции
@@ -3771,7 +3819,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                             fos.flush();
                         } catch (Throwable ignored) {
                         } finally {
-                            if (fos != null) try { fos.close(); } catch (Throwable ignored) {}
+                            if (fos != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
                         }
                     }
                 }
@@ -3896,7 +3944,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 fos.write(meta.toString().getBytes("UTF-8"));
                 fos.flush();
             } finally {
-                if (fos != null) try { fos.close(); } catch (Throwable ignored) {}
+                if (fos != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
             }
             if (metaTmp.exists() && metaTmp.length() > 0) {
                 if (metaFile.exists()) metaFile.delete();
@@ -3919,7 +3967,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (c != null && c.moveToFirst()) return c.getInt(0);
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
         return 0;
     }
@@ -3964,8 +4012,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     while ((line = br.readLine()) != null) sb.append(line);
                     meta = new org.json.JSONObject(sb.toString());
                 } finally {
-                    if (br != null) try { br.close(); } catch (Throwable ignored) {}
-                    if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+                    if (br != null) com.onyx.yandexbooks.core.util.IoQuietly.close(br);
+                    if (fis != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
                 }
 
                 if (meta.optBoolean("logged_out", false)) {
@@ -4043,7 +4091,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     if (isValidSqliteBackupFile(stagingDb)) {
                         try {
                             close();
-                        } catch (Throwable ignored) {}
+                        } catch (Throwable t) {
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "close before restore: " + t.getMessage());
+                        }
                         // Удаляем остаточные WAL/SHM/Journal файлы от пустой инициализации
                         for (String suffix : new String[]{"-wal", "-shm", "-journal"}) {
                             java.io.File aux = new java.io.File(dstDb.getAbsolutePath() + suffix);
@@ -4064,7 +4114,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                             ensurePendingShelfMovesTable(wdb);
                             ensureBookResetOverridesTable(wdb);
                             reconcileDownloadedFlagsWithDisk(context, wdb);
-                        } catch (Throwable ignored) {}
+                        } catch (Throwable t) {
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "post-restore schema reconcile failed: " + t.getMessage());
+                        }
                         restoredAny = true;
                     } else {
                         if (stagingDb.exists()) stagingDb.delete();
@@ -4101,7 +4153,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
     }
 
@@ -4128,9 +4180,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Throwable ignored) {
             return false;
         } finally {
-            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
-            if (c != null) try { c.close(); } catch (Throwable ignored) {}
-            if (testDb != null) try { testDb.close(); } catch (Throwable ignored) {}
+            if (fis != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+            if (testDb != null) com.onyx.yandexbooks.core.util.IoQuietly.close(testDb);
         }
     }
 
@@ -4233,8 +4285,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
             out.flush();
         } finally {
-            if (out != null) try { out.close(); } catch (Throwable ignored) {}
-            if (in != null) try { in.close(); } catch (Throwable ignored) {}
+            if (out != null) com.onyx.yandexbooks.core.util.IoQuietly.close(out);
+            if (in != null) com.onyx.yandexbooks.core.util.IoQuietly.close(in);
         }
     }
 }

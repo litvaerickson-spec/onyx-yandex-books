@@ -1,0 +1,409 @@
+package com.onyx.yandexbooks;
+
+import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
+import com.onyx.yandexbooks.core.api.models.Book;
+import com.onyx.yandexbooks.core.api.models.ReadingProgress;
+import com.onyx.yandexbooks.core.auth.TokenStorage;
+import com.onyx.yandexbooks.core.network.ServerTimeClock;
+import com.onyx.yandexbooks.core.storage.DatabaseHelper;
+import com.onyx.yandexbooks.core.sync.ProgressOutboxController;
+import com.onyx.yandexbooks.core.sync.SyncEngineFSM;
+import com.onyx.yandexbooks.core.sync.SyncLibraryStore;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 12 контрактных HTTP/GraphQL сценариев протокола Яндекс Книг v6.89 против реального MockWebServer.
+ */
+class SyncMockWebServerContractTest {
+
+    private MockWebServer primaryServer;
+    private MockWebServer fallbackServer;
+    private InMemorySyncStore store;
+    private TokenStorage tokenStorage;
+    private YandexBooksApiClient client;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        primaryServer = new MockWebServer();
+        fallbackServer = new MockWebServer();
+        primaryServer.start();
+        fallbackServer.start();
+
+        YandexBooksApiClient.clearLastExpiredAuthEpoch();
+        YandexBooksApiClient.setAuthExpiredListener(null);
+        ServerTimeClock.getInstance().resetForLogout();
+        ProgressOutboxController.getInstance().resetForLogout();
+
+        store = new InMemorySyncStore();
+        tokenStorage = TokenStorage.createInMemoryForTest("test_oauth_token_123", "contract.tester");
+
+        OkHttpClient okHttp = new OkHttpClient.Builder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(3, TimeUnit.SECONDS)
+                .writeTimeout(3, TimeUnit.SECONDS)
+                .build();
+
+        String base = primaryServer.url("/api/v5").toString();
+        String gqPrimary = primaryServer.url("/graphql").toString();
+        String gqFallback = fallbackServer.url("/node-api/p-graphql/").toString();
+        client = new YandexBooksApiClient(
+                tokenStorage,
+                okHttp,
+                new YandexBooksApiClient.EndpointConfig(base, base, gqPrimary, gqFallback)
+        );
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        YandexBooksApiClient.setAuthExpiredListener(null);
+        primaryServer.shutdown();
+        fallbackServer.shutdown();
+    }
+
+    @Test
+    void scenario01_syncStateNoopSkipsPullWhenChangesCountMatches() throws Exception {
+        store.updateMaxLibraryChangesCount(105L);
+        store.setSyncMeta("rest_last_sync_time", "100");
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"sync_state\":{\"changes_count\":105,\"full_sync_before\":80,\"current_time\":1700000000}}"));
+
+        YandexBooksApiClient.SyncStateResult st = client.fetchSyncStateSync();
+        assertTrue(st.success);
+        assertEquals(105L, st.changesCount);
+        assertEquals(80L, st.fullSyncBefore);
+
+        SyncEngineFSM.DeltaAction action = SyncEngineFSM.decideDeltaSync(100L, st.fullSyncBefore, store.getMaxLibraryChangesCount(), st.changesCount);
+        assertEquals(SyncEngineFSM.DeltaAction.NOOP, action);
+        assertEquals(1, primaryServer.getRequestCount());
+    }
+
+    @Test
+    void scenario02_syncStateIncrementalPullAppliesCardsAndUpdatesCursor() throws Exception {
+        store.updateMaxLibraryChangesCount(100L);
+        store.setSyncMeta("rest_last_sync_time", "100");
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"sync_state\":{\"changes_count\":120,\"full_sync_before\":80,\"current_time\":1700000100}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[{\"uuid\":\"card-1\",\"changes_count\":120,\"state\":\"reading\",\"progress\":42,\"book\":{\"uuid\":\"book-1\",\"title\":\"Test Book\",\"authors\":[\"Author A\"]}}]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[]}"));
+
+        YandexBooksApiClient.SyncStateResult st = client.fetchSyncStateSync();
+        assertEquals(SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC,
+                SyncEngineFSM.decideDeltaSync(100L, st.fullSyncBefore, store.getMaxLibraryChangesCount(), st.changesCount));
+
+        AtomicInteger applied = new AtomicInteger(0);
+        boolean ok = client.fetchLibraryCardsDeltaSync(false, 100L, store, applied, null);
+        assertTrue(ok);
+        assertEquals(1, applied.get());
+        assertEquals(120L, store.getMaxLibraryChangesCount());
+        Book saved = store.getBookByUuid("book-1");
+        assertNotNull(saved);
+        assertEquals("reading", saved.getShelfType());
+        assertTrue(primaryServer.takeRequest().getPath().endsWith("/profile/sync_state"));
+        assertTrue(primaryServer.takeRequest().getPath().contains("/library_cards/incremental_sync?changes_count=100"));
+    }
+
+    @Test
+    void scenario03_syncStateFullSyncWhenBeforeThresholdAndPrunesMissingCatalog() throws Exception {
+        Book orphan = new Book("book-orphan", "Orphan", "A", "");
+        orphan.setShelfType("reading");
+        store.books.put("book-orphan", orphan);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"sync_state\":{\"changes_count\":200,\"full_sync_before\":500,\"current_time\":1700000200}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[{\"uuid\":\"card-live\",\"changes_count\":200,\"state\":\"want_to_read\",\"book\":{\"uuid\":\"book-live\",\"title\":\"Live\"}}]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[]}"));
+
+        YandexBooksApiClient.SyncStateResult st = client.fetchSyncStateSync();
+        assertEquals(SyncEngineFSM.DeltaAction.FULL_SYNC,
+                SyncEngineFSM.decideDeltaSync(100L, st.fullSyncBefore, 199L, st.changesCount));
+
+        List<String> removed = new ArrayList<>();
+        boolean ok = client.fetchLibraryCardsDeltaSync(true, 0L, store, null, removed);
+        assertTrue(ok);
+        assertNotNull(store.getBookByUuid("book-live"));
+        assertNull(store.getBookByUuid("book-orphan"));
+        assertTrue(removed.contains("book-orphan"));
+    }
+
+    @Test
+    void scenario04_deltaPaginationAndRemovedTombstoneWinsOverPending() throws Exception {
+        Book pendingBook = new Book("book-rm", "Deleted Remote", "A", "");
+        pendingBook.setLocalStatus("pending");
+        store.books.put("book-rm", pendingBook);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[{\"uuid\":\"c1\",\"changes_count\":110,\"state\":\"reading\",\"progress\":30,\"book\":{\"uuid\":\"book-p1\",\"title\":\"P1\"}}]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[{\"uuid\":\"c2\",\"changes_count\":115,\"state\":\"removed\",\"book_uuid\":\"book-rm\"}]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_cards\":[]}"));
+
+        List<String> removed = new ArrayList<>();
+        AtomicInteger applied = new AtomicInteger(0);
+        boolean ok = client.fetchLibraryCardsDeltaSync(false, 100L, store, applied, removed);
+        assertTrue(ok);
+        assertEquals(2, applied.get());
+        assertEquals(115L, store.getMaxLibraryChangesCount());
+        assertNotNull(store.getBookByUuid("book-p1"));
+        assertNull(store.getBookByUuid("book-rm"));
+        assertTrue(removed.contains("book-rm"));
+    }
+
+    @Test
+    void scenario05_pushCardCreateShelfMismatchIssuesFollowUpPutAnd3WayMerge() throws Exception {
+        Book localDone = new Book("book-create", "New", "A", "");
+        localDone.setShelfType("done");
+        localDone.setPercent(100.0);
+        localDone.setLocalStatus("pending");
+        store.books.put("book-create", localDone);
+
+        // POST returns card initialized to "reading", forcing follow-up PUT to align to "done" ("finished")
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_card\":{\"uuid\":\"card-77\",\"state\":\"reading\",\"progress\":0,\"book\":{\"uuid\":\"book-create\",\"title\":\"New\"}}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_card\":{\"uuid\":\"card-77\",\"state\":\"finished\",\"progress\":100,\"changes_count\":77,\"book\":{\"uuid\":\"book-create\",\"title\":\"New\"}}}"));
+
+        assertTrue(client.pushLibraryCardMutationSync(localDone, store));
+        RecordedRequest postReq = primaryServer.takeRequest();
+        RecordedRequest putReq = primaryServer.takeRequest();
+        assertEquals("POST", postReq.getMethod());
+        assertEquals("PUT", putReq.getMethod());
+        assertTrue(putReq.getPath().endsWith("/profile/library_cards/card-77"));
+        assertEquals("card-77", store.getBookByUuid("book-create").getLibraryCardId());
+        assertEquals("updated", store.getBookByUuid("book-create").getLocalStatus());
+    }
+
+    @Test
+    void scenario06_pushCard422DuplicateRecoversCardIdAndRetriesPut() throws Exception {
+        Book dup = new Book("book-dup", "Dup", "A", "");
+        dup.setShelfType("reading");
+        dup.setPercent(25.0);
+        dup.setLocalStatus("pending");
+        store.books.put("book-dup", dup);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(422).setBody("{\"error\":\"already_exists\"}"));
+        // Recovery lookup: GET /books/book-dup
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"book\":{\"uuid\":\"book-dup\",\"library_card\":{\"uuid\":\"card-rec\"}}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_card\":{\"uuid\":\"card-rec\",\"state\":\"reading\",\"progress\":25,\"changes_count\":88}}"));
+
+        assertTrue(client.pushLibraryCardMutationSync(dup, store));
+        assertEquals("card-rec", store.getBookByUuid("book-dup").getLibraryCardId());
+        assertEquals("POST", primaryServer.takeRequest().getMethod());
+        assertTrue(primaryServer.takeRequest().getPath().endsWith("/books/book-dup"));
+        assertEquals("PUT", primaryServer.takeRequest().getMethod());
+    }
+
+    @Test
+    void scenario07_pushDelete404TreatedAsSuccessAndRemovesLocally() throws Exception {
+        Book removed = new Book("book-del", "Del", "A", "");
+        removed.setShelfType("removed");
+        removed.setLibraryCardId("card-del-404");
+        store.books.put("book-del", removed);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(404).setBody("{\"error\":\"not_found\"}"));
+
+        assertTrue(client.pushLibraryCardMutationSync(removed, store));
+        assertNull(store.getBookByUuid("book-del"));
+        RecordedRequest req = primaryServer.takeRequest();
+        assertEquals("DELETE", req.getMethod());
+        assertTrue(req.getPath().endsWith("/profile/library_cards/card-del-404"));
+    }
+
+    @Test
+    void scenario08_http401TriggersAuthExpiredOnceWithoutWipingDb() throws Exception {
+        Book existing = new Book("book-safe", "Keep Me", "A", "");
+        store.books.put("book-safe", existing);
+
+        AtomicInteger expiredCount = new AtomicInteger(0);
+        YandexBooksApiClient.setAuthExpiredListener(expiredCount::incrementAndGet);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(401).setBody("{\"error\":\"unauthorized\"}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(401).setBody("{\"error\":\"unauthorized\"}"));
+
+        assertFalse(client.fetchSyncStateSync().success);
+        assertFalse(client.fetchSyncStateSync().success);
+        assertEquals(1, expiredCount.get());
+        assertNotNull(store.getBookByUuid("book-safe"));
+    }
+
+    @Test
+    void scenario09_graphqlPrimary503FallsBackToWebProxy() throws Exception {
+        primaryServer.enqueue(new MockResponse().setResponseCode(503).setBody("<html>maintenance</html>"));
+        fallbackServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"progressUpdated\":{\"value\":true}}}"));
+
+        YandexBooksApiClient.GqlBatchResult res = client.executeProgressUpdatedBatchSync(sampleOutboxRows("doc-9"));
+        assertTrue(res.confirmed);
+        assertFalse(res.isServerOrGqlError);
+        RecordedRequest pReq = primaryServer.takeRequest();
+        RecordedRequest fReq = fallbackServer.takeRequest();
+        assertEquals("okhttp/3.12.13", pReq.getHeader("User-Agent"));
+        assertEquals("https://books.yandex.ru", fReq.getHeader("Origin"));
+    }
+
+    @Test
+    void scenario10_graphqlBatch5xxFlagsServerThrottleWhile400IsolatesClientReject() throws Exception {
+        primaryServer.enqueue(new MockResponse().setResponseCode(502).setBody("bad gateway"));
+        fallbackServer.enqueue(new MockResponse().setResponseCode(502).setBody("bad gateway"));
+        YandexBooksApiClient.GqlBatchResult r502 = client.executeProgressUpdatedBatchSync(sampleOutboxRows("doc-502"));
+        assertFalse(r502.confirmed);
+        assertTrue(r502.isServerOrGqlError);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(400).setBody("{\"error\":\"bad_cfi\"}"));
+        YandexBooksApiClient.GqlBatchResult r400 = client.executeProgressUpdatedBatchSync(sampleOutboxRows("doc-400"));
+        assertFalse(r400.confirmed);
+        assertTrue(r400.isClientRejected);
+        assertEquals(1, fallbackServer.getRequestCount()); // 400 on primary does not spill to fallback
+    }
+
+    @Test
+    void scenario11_graphql200WithTokenExpiredSignalsAuthExpiration() throws Exception {
+        AtomicInteger expiredCount = new AtomicInteger(0);
+        YandexBooksApiClient.setAuthExpiredListener(expiredCount::incrementAndGet);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"TOKEN_EXPIRED\"}}],\"data\":null}"));
+
+        YandexBooksApiClient.GqlBatchResult res = client.executeProgressUpdatedBatchSync(sampleOutboxRows("doc-exp"));
+        assertTrue(res.tokenExpired);
+        assertEquals(1, expiredCount.get());
+    }
+
+    @Test
+    void scenario12_pullContentsFromTimestampPaginationAndClockParsing() throws Exception {
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader("Date", "Wed, 21 Oct 2026 12:00:00 GMT")
+                .setBody("{\"data\":{\"contentsFromTimestamp\":{\"cursor\":\"page2\",\"lastSyncServerTimestamp\":\"2026-10-21T12:00:00.000Z\",\"page\":[{\"__typename\":\"TextBook\",\"book\":{\"uuid\":\"b-gql-1\"},\"document\":{\"uuid\":\"d-1\",\"currentPosition\":{\"readAt\":\"2026-10-21T14:55:00+03:00\",\"cfi\":{\"start\":\"/6/4!/4/2:0\",\"end\":\"/6/4!/4/2:4\"}}},\"progress\":{\"progress\":0.35,\"inLibrary\":true,\"finished\":false}}]}}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"contentsFromTimestamp\":{\"cursor\":\"\",\"lastSyncServerTimestamp\":\"2026-10-21T12:00:05.000Z\",\"page\":[]}}}"));
+
+        AtomicInteger applied = new AtomicInteger(0);
+        assertTrue(client.pullContentsFromTimestampSync(store, applied));
+        assertEquals(1, applied.get());
+        assertEquals("2026-10-21T12:00:05.000Z", store.getSyncMeta("gql_last_v3_progress_ts", ""));
+        ReadingProgress p = store.getProgress("b-gql-1");
+        assertNotNull(p);
+        assertEquals(35.0, p.getPercent(), 0.01);
+        assertTrue(ServerTimeClock.parseIso8601ToEpochMs("2026-10-21T14:55:00+03:00") > 0L);
+    }
+
+    private static List<DatabaseHelper.ReadingOutboxRow> sampleOutboxRows(String docUuid) {
+        DatabaseHelper.ReadingOutboxRow r = new DatabaseHelper.ReadingOutboxRow();
+        r.id = 1L;
+        r.bookUuid = "book-outbox";
+        r.documentUuid = docUuid;
+        r.cfiStart = "/6/4!/4/2/1:0";
+        r.cfiEnd = "/6/4!/4/2/1:20";
+        r.readAtMs = 1700000000000L;
+        r.timezoneId = "Europe/Moscow";
+        r.timespentMs = 15000L;
+        r.sessionId = "sess-123";
+        r.consumptionType = "CONSUMPTION";
+        return Collections.singletonList(r);
+    }
+
+    static final class InMemorySyncStore implements SyncLibraryStore {
+        final Map<String, Book> books = new HashMap<>();
+        final Map<String, ReadingProgress> progressMap = new HashMap<>();
+        final Map<String, String> meta = new HashMap<>();
+        long maxChanges = 0L;
+
+        @Override public Book getBookByUuid(String uuid) { return books.get(uuid); }
+        @Override public void saveProgress(ReadingProgress p) { if (p != null) progressMap.put(p.getBookUuid(), p); }
+        @Override public ReadingProgress getProgress(String u) { return progressMap.get(u); }
+        @Override public void enqueueOfflineProgress(ReadingProgress p) { saveProgress(p); }
+        @Override public void markProgressSynced(String u, long ts) {
+            ReadingProgress p = progressMap.get(u);
+            if (p != null) p.setSyncedWithServer(true);
+        }
+        @Override public void removeFromSyncQueue(String u) {}
+        @Override public void updateBookCardId(String u, String c) {
+            Book b = books.get(u);
+            if (b != null) b.setLibraryCardId(c);
+        }
+        @Override public void updateBookDocumentUuid(String u, String d) {
+            Book b = books.get(u);
+            if (b != null) b.setDocumentUuid(d);
+        }
+        @Override public void deleteBookSafely(String u) { books.remove(u); }
+        @Override public boolean applyRemoteLibraryCardWithConflictRulesTracked(Book remoteBook, boolean isRemoved) {
+            if (remoteBook == null || remoteBook.getUuid() == null) return false;
+            if (isRemoved) return books.remove(remoteBook.getUuid()) != null;
+            books.put(remoteBook.getUuid(), remoteBook);
+            if (remoteBook.getChangesCount() > maxChanges) maxChanges = remoteBook.getChangesCount();
+            return true;
+        }
+        @Override public void applyPushResponseWith3WayMerge(Book oldSnapshot, Book serverResponse) {
+            Book cur = books.get(oldSnapshot.getUuid());
+            if (cur == null) return;
+            SyncEngineFSM.MergeOutcome m = SyncEngineFSM.resolvePushResponse3WayMerge(oldSnapshot, cur, serverResponse);
+            if (m != null) {
+                if (m.cardId != null) cur.setLibraryCardId(m.cardId);
+                if (m.changesCount > 0L) cur.setChangesCount(m.changesCount);
+                if (m.shelfType != null) cur.setShelfType(m.shelfType);
+                if (m.applyPercent) cur.setPercent(m.percent);
+                cur.setLocalStatus(m.localStatus);
+            }
+        }
+        @Override public String getSyncMeta(String k, String d) { return meta.getOrDefault(k, d); }
+        @Override public void setSyncMeta(String k, String v) { meta.put(k, v); }
+        @Override public long getMaxLibraryChangesCount() { return maxChanges; }
+        @Override public void updateMaxLibraryChangesCount(long cc) { if (cc > maxChanges) maxChanges = cc; }
+        @Override public void markBookLocalStatus(String u, String s, String ls, long ts) {
+            Book b = books.get(u);
+            if (b != null) { b.setShelfType(s); b.setLocalStatus(ls); b.setUpdatedAtMs(ts); }
+        }
+        @Override public void clearPendingShelfMoveIfMatches(String u, String s) {}
+        @Override public void markCloudResetSynced(String u) {}
+        @Override public List<ReadingProgress> getUnsyncedProgressList() { return new ArrayList<>(); }
+        @Override public List<Book> getBooksNeedingCloudReset() { return new ArrayList<>(); }
+        @Override public List<Book> getPendingShelfMoves() { return new ArrayList<>(); }
+        @Override public List<String> pruneCatalogBooksAbsentFromSnapshot(Set<String> active) {
+            List<String> rm = new ArrayList<>();
+            for (String id : new ArrayList<>(books.keySet())) {
+                if (!active.contains(id)) {
+                    books.remove(id);
+                    rm.add(id);
+                }
+            }
+            return rm;
+        }
+        @Override public boolean applyRemoteProgressV3(String u, String doc, String s, String e,
+                                                       double pct, long ts, String src, boolean inLib, boolean fin) {
+            ReadingProgress p = new ReadingProgress(u, pct, 0, 0, 0, ts);
+            p.setDocumentUuid(doc);
+            p.setCfi(s);
+            progressMap.put(u, p);
+            return true;
+        }
+    }
+}

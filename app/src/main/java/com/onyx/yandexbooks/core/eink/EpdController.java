@@ -351,7 +351,7 @@ public class EpdController {
         } catch (Throwable ignored) {
             return false;
         } finally {
-            if (fw != null) try { fw.close(); } catch (Throwable ignored) {}
+            if (fw != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fw);
         }
     }
 

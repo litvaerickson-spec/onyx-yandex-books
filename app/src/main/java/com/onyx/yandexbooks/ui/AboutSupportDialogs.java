@@ -728,7 +728,7 @@ public final class AboutSupportDialogs {
         tvSpecLine.setPadding((int) (6 * density), (int) (5 * density), (int) (6 * density), (int) (5 * density));
         privacyBox.addView(tvSpecLine, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
             @Override
             public void run() {
                 final BugReportPayload preview = BugReportPayload.collect(activity.getApplicationContext(), categories[0], "");
@@ -741,7 +741,7 @@ public final class AboutSupportDialogs {
                     }
                 });
             }
-        }, "BugReportPreviewThread").start();
+        });
 
         formContainer.addView(privacyBox);
         scrollView.addView(formContainer);
@@ -870,7 +870,7 @@ public final class AboutSupportDialogs {
 
                 final String userComment = commentInput.getText() != null ? commentInput.getText().toString() : "";
                 final String catSnap = selectedCategory[0];
-                new Thread(new Runnable() {
+                com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
                     @Override
                     public void run() {
                         final BugReportPayload payload = BugReportPayload.collect(
@@ -927,7 +927,7 @@ public final class AboutSupportDialogs {
                             }
                         });
                     }
-                }, "BugReportCollectThread").start();
+                });
             }
         });
 
@@ -1187,7 +1187,7 @@ public final class AboutSupportDialogs {
                 btnSkip.setEnabled(false);
                 btnSendCrash.setText("Сбор и отправка...");
 
-                new Thread(new Runnable() {
+                com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
                     @Override
                     public void run() {
                         final BugReportPayload payload = BugReportPayload.collect(
@@ -1202,7 +1202,7 @@ public final class AboutSupportDialogs {
                                     public void onSuccess(String reportId) {
                                         CrashHandler.clearPendingCrash(activity);
                                         if (!isActivityAlive(activity)) return;
-                                        try { dialog.dismiss(); } catch (Throwable ignored) {}
+                                        com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                                         EinkNotice.show(activity, "Спасибо, отчёт отправлен",
                                                 "Анонимный отчёт о сбое " + reportId + " доставлен разработчику.\nЛичные данные не передавались.");
                                     }
@@ -1226,7 +1226,7 @@ public final class AboutSupportDialogs {
                                                         File saved = BugReportClient.saveReportToFile(activity, payload);
                                                         if (saved != null) {
                                                             CrashHandler.clearPendingCrash(activity);
-                                                            try { dialog.dismiss(); } catch (Throwable ignored) {}
+                                                            com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                                                             EinkNotice.show(activity, "Отчёт сохранён",
                                                                     "Анонимный отчёт " + payload.reportId + " сохранён:\n" + saved.getAbsolutePath());
                                                         } else {
@@ -1242,7 +1242,7 @@ public final class AboutSupportDialogs {
                             }
                         });
                     }
-                }, "CrashReportCollectThread").start();
+                });
             }
         });
         btnRow.addView(btnSendCrash);
@@ -1347,10 +1347,10 @@ public final class AboutSupportDialogs {
             return null;
         } finally {
             if (in != null) {
-                try { in.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(in);
             }
             if (out != null) {
-                try { out.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(out);
             }
         }
     }
@@ -1367,7 +1367,7 @@ public final class AboutSupportDialogs {
             return "";
         } finally {
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
             }
         }
     }
@@ -1382,7 +1382,7 @@ public final class AboutSupportDialogs {
         } catch (Throwable ignored) {
         } finally {
             if (fos != null) {
-                try { fos.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
             }
         }
     }

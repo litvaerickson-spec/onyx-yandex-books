@@ -77,7 +77,7 @@ public class CoverLoader {
         }
 
         httpClient = HttpClientFactory.getClient();
-        executor = Executors.newFixedThreadPool(3);
+        executor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().covers();
         mainHandler = new Handler(Looper.getMainLooper());
     }
 
@@ -100,7 +100,7 @@ public class CoverLoader {
                 if (files != null) {
                     for (File f : files) {
                         if (f != null && f.isFile()) {
-                            try { f.delete(); } catch (Throwable ignored) {}
+                            com.onyx.yandexbooks.core.util.IoQuietly.delete(f);
                         }
                     }
                 }
@@ -142,7 +142,7 @@ public class CoverLoader {
                 if (diskFile.exists() && diskFile.length() > 0) {
                     bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
                     if (bitmap == null) {
-                        try { diskFile.delete(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
                     }
                 }
 
@@ -210,7 +210,7 @@ public class CoverLoader {
                         destFile.delete();
                     }
                     if (!tmpFile.renameTo(destFile)) {
-                        try { tmpFile.delete(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
                     }
                     return decoded;
                 }
@@ -218,16 +218,16 @@ public class CoverLoader {
         } catch (Exception ignored) {
         } finally {
             if (out != null) {
-                try { out.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(out);
             }
             if (in != null) {
-                try { in.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(in);
             }
             if (response != null) {
-                try { response.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(response);
             }
             if (tmpFile.exists()) {
-                try { tmpFile.delete(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
             }
         }
         return null;

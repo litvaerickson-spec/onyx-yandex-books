@@ -77,7 +77,7 @@ public class AuthActivity extends Activity {
     private AlertDialog activeDialog;
 
     private String cloudSessionId;
-    private Thread cloudPollThread;
+    private volatile java.util.concurrent.Future<?> cloudPollFuture;
     private volatile Call activeCloudCall;
     private volatile boolean isCloudPolling = false;
     private volatile boolean cloudRelayOptIn = false;
@@ -272,7 +272,7 @@ public class AuthActivity extends Activity {
     }
 
     private void sendCloudWelcomeNotice(final String topic) {
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -314,12 +314,12 @@ public class AuthActivity extends Activity {
                     Log.w(TAG, "Failed to post cloud notice: " + e.getMessage());
                 }
             }
-        }, "CloudWelcomeNotice").start();
+        });
     }
 
     private void startCloudPolling(final String topic) {
         isCloudPolling = true;
-        cloudPollThread = new Thread(new Runnable() {
+        cloudPollFuture = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().submit(new Runnable() {
             @Override
             public void run() {
                 OkHttpClient client = HttpClientFactory.getClient();
@@ -373,9 +373,7 @@ public class AuthActivity extends Activity {
                     }
                 }
             }
-        }, "CloudRelayPollThread");
-        cloudPollThread.setDaemon(true);
-        cloudPollThread.start();
+        });
     }
 
     private void stopCloudPolling() {
@@ -383,13 +381,11 @@ public class AuthActivity extends Activity {
         Call call = activeCloudCall;
         activeCloudCall = null;
         if (call != null) {
-            try {
-                call.cancel();
-            } catch (Exception ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.cancel(call);
         }
-        if (cloudPollThread != null) {
-            cloudPollThread.interrupt();
-            cloudPollThread = null;
+        if (cloudPollFuture != null) {
+            cloudPollFuture.cancel(true);
+            cloudPollFuture = null;
         }
     }
 
@@ -406,7 +402,7 @@ public class AuthActivity extends Activity {
 
     private void startBackgroundFileImport() {
         EinkNotice.show(AuthActivity.this, "Импорт токена", "Поиск файла yandex_token.txt...");
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
             @Override
             public void run() {
                 final String foundToken = findTokenInExternalFiles();
@@ -422,7 +418,7 @@ public class AuthActivity extends Activity {
                     }
                 });
             }
-        }, "AuthTokenFileImport").start();
+        });
     }
 
     private String findTokenInExternalFiles() {
@@ -465,9 +461,7 @@ public class AuthActivity extends Activity {
                     Log.e(TAG, "Failed to read token file: " + file.getName(), e);
                 } finally {
                     if (br != null) {
-                        try {
-                            br.close();
-                        } catch (Exception ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(br);
                     }
                 }
             }
@@ -521,9 +515,7 @@ public class AuthActivity extends Activity {
     private void showCleanDialog(AlertDialog.Builder builder) {
         if (isFinishing()) return;
         if (activeDialog != null && activeDialog.isShowing()) {
-            try {
-                activeDialog.dismiss();
-            } catch (Exception ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.dismiss(activeDialog);
         }
         AlertDialog dialog = builder.create();
         Window window = dialog.getWindow();
@@ -664,9 +656,7 @@ public class AuthActivity extends Activity {
     protected void onDestroy() {
         stopCloudPolling();
         if (activeDialog != null && activeDialog.isShowing()) {
-            try {
-                activeDialog.dismiss();
-            } catch (Exception ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.dismiss(activeDialog);
             activeDialog = null;
         }
         if (localAuthServer != null) {

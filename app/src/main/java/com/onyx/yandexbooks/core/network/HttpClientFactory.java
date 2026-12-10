@@ -267,8 +267,8 @@ public class HttpClientFactory {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to load bundled CA roots", t);
         } finally {
-            if (reader != null) try { reader.close(); } catch (Throwable ignored) {}
-            if (raw != null) try { raw.close(); } catch (Throwable ignored) {}
+            if (reader != null) com.onyx.yandexbooks.core.util.IoQuietly.close(reader);
+            if (raw != null) com.onyx.yandexbooks.core.util.IoQuietly.close(raw);
         }
         return null;
     }

@@ -2630,7 +2630,7 @@ public class EpubFormatting {
             return false;
         } finally {
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                EpubParser.closeQuietly(fis);
             }
         }
     }
@@ -2664,8 +2664,8 @@ public class EpubFormatting {
                 fos.write(buf, 0, r);
             }
         } finally {
-            try { fos.close(); } catch (Exception ignored) {}
-            try { is.close(); } catch (Exception ignored) {}
+            EpubParser.closeQuietly(fos);
+            EpubParser.closeQuietly(is);
         }
     }
 
@@ -2742,7 +2742,7 @@ public class EpubFormatting {
             return null;
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Exception ignored) {}
+                EpubParser.closeQuietly(zip);
             }
         }
     }

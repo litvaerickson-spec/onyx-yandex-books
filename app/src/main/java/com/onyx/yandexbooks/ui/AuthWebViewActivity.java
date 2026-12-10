@@ -660,9 +660,7 @@ public class AuthWebViewActivity extends Activity {
     protected void onDestroy() {
         styleHandler.removeCallbacks(styleRunnable);
         if (activeDialog != null && activeDialog.isShowing()) {
-            try {
-                activeDialog.dismiss();
-            } catch (Exception ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.dismiss(activeDialog);
             activeDialog = null;
         }
         if (webView != null) {

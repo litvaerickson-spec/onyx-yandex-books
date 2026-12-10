@@ -54,7 +54,8 @@ import okhttp3.Response;
 public class YandexBooksApiClient {
 
     private static final String TAG = "YandexBooksApi";
-    private static final ExecutorService PROGRESS_SYNC_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ExecutorService PROGRESS_SYNC_EXECUTOR =
+            com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().sync();
     private static final String BASE_URL = "https://api.bookmate.yandex.net/api/v5";
     private static final String REST_GATEWAY_URL = "https://api-gateway-rest.bookmate.yandex.net/api/v5";
     private static final String PRIMARY_GRAPHQL_URL = "https://api-gateway.bookmate.yandex.net/graphql";
@@ -127,12 +128,19 @@ public class YandexBooksApiClient {
             }
         }
         if (listener != null && triggerEpoch > 0L) {
-            new Handler(Looper.getMainLooper()).post(new Runnable() {
+            Runnable fire = new Runnable() {
                 @Override
                 public void run() {
                     try { listener.onAuthExpired(); } catch (Throwable ignored) {}
                 }
-            });
+            };
+            Looper mainLooper = null;
+            try { mainLooper = Looper.getMainLooper(); } catch (Throwable ignored) {}
+            if (mainLooper != null) {
+                new Handler(mainLooper).post(fire);
+            } else {
+                fire.run();
+            }
         }
     }
 
@@ -141,21 +149,76 @@ public class YandexBooksApiClient {
         pendingExpiredAuthEpoch = -1L;
     }
 
+    public static final class EndpointConfig {
+        public final String baseUrl;
+        public final String restGatewayUrl;
+        public final String primaryGraphqlUrl;
+        public final String fallbackGraphqlUrl;
+
+        public EndpointConfig(String baseUrl, String restGatewayUrl, String primaryGraphqlUrl, String fallbackGraphqlUrl) {
+            this.baseUrl = baseUrl;
+            this.restGatewayUrl = restGatewayUrl;
+            this.primaryGraphqlUrl = primaryGraphqlUrl;
+            this.fallbackGraphqlUrl = fallbackGraphqlUrl;
+        }
+    }
+
     private final OkHttpClient httpClient;
     private final OkHttpClient downloadHttpClient;
     private final OkHttpClient fastFallbackHttpClient;
     private final OkHttpClient quickProgressHttpClient;
     private final TokenStorage tokenStorage;
     private final Handler mainHandler;
+    private final EndpointConfig endpointOverrides;
 
     public YandexBooksApiClient(TokenStorage tokenStorage) {
-        this.httpClient = HttpClientFactory.getClient();
-        this.downloadHttpClient = HttpClientFactory.getDownloadClient();
+        this(tokenStorage, null, null);
+    }
+
+    public YandexBooksApiClient(TokenStorage tokenStorage, OkHttpClient customClient, EndpointConfig endpointOverrides) {
+        this.httpClient = customClient != null ? customClient : HttpClientFactory.getClient();
+        this.downloadHttpClient = customClient != null ? customClient : HttpClientFactory.getDownloadClient();
         // Резервные эндпоинты книг/загрузок не должны обрываться по 3-секундному таймауту; 3s строго для quickProgressHttpClient
-        this.fastFallbackHttpClient = HttpClientFactory.getClient();
-        this.quickProgressHttpClient = HttpClientFactory.getFastClient();
+        this.fastFallbackHttpClient = customClient != null ? customClient : HttpClientFactory.getClient();
+        this.quickProgressHttpClient = customClient != null ? customClient : HttpClientFactory.getFastClient();
         this.tokenStorage = tokenStorage;
-        this.mainHandler = new Handler(Looper.getMainLooper());
+        this.endpointOverrides = endpointOverrides;
+        Handler h = null;
+        try {
+            Looper l = Looper.getMainLooper();
+            if (l != null) {
+                h = new Handler(l);
+            }
+        } catch (Throwable ignored) {
+            h = null;
+        }
+        this.mainHandler = h;
+    }
+
+    private String rewriteEndpointUrl(String url) {
+        if (endpointOverrides == null || url == null) return url;
+        if (endpointOverrides.baseUrl != null && url.startsWith(BASE_URL)) {
+            return endpointOverrides.baseUrl + url.substring(BASE_URL.length());
+        }
+        if (endpointOverrides.restGatewayUrl != null && url.startsWith(REST_GATEWAY_URL)) {
+            return endpointOverrides.restGatewayUrl + url.substring(REST_GATEWAY_URL.length());
+        }
+        if (endpointOverrides.primaryGraphqlUrl != null && url.startsWith(PRIMARY_GRAPHQL_URL)) {
+            return endpointOverrides.primaryGraphqlUrl + url.substring(PRIMARY_GRAPHQL_URL.length());
+        }
+        if (endpointOverrides.fallbackGraphqlUrl != null && url.startsWith(GRAPHQL_URL)) {
+            return endpointOverrides.fallbackGraphqlUrl + url.substring(GRAPHQL_URL.length());
+        }
+        return url;
+    }
+
+    private void postToMainThread(Runnable r) {
+        if (r == null) return;
+        if (mainHandler != null) {
+            mainHandler.post(r);
+        } else {
+            r.run();
+        }
     }
 
     private static String getDeviceAndroidId() {
@@ -213,7 +276,7 @@ public class YandexBooksApiClient {
                 pendingExpiredAuthEpoch = -1L;
             }
             com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Session expired signal detected (http=" + httpCode + ")");
-            mainHandler.post(new Runnable() {
+            postToMainThread(new Runnable() {
                 @Override
                 public void run() {
                     try { l.onAuthExpired(); } catch (Throwable ignored) {}
@@ -284,17 +347,16 @@ public class YandexBooksApiClient {
 
     private <T> void postSuccessIfEpoch(final ApiCallback<T> callback, final T result, final long requestEpoch) {
         if (callback == null || !isEpochActive(requestEpoch)) return;
-        mainHandler.post(new Runnable() {
+        postToMainThread(new Runnable() {
             @Override
             public void run() {
                 if (!isEpochActive(requestEpoch)) {
-                    Log.d(TAG, "Discarding stale API success from previous auth epoch");
                     return;
                 }
                 try {
                     callback.onSuccess(result);
                 } catch (Throwable t) {
-                    Log.e(TAG, "Unhandled exception in ApiCallback.onSuccess", t);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Unhandled exception in ApiCallback.onSuccess", t);
                 }
             }
         });
@@ -302,17 +364,16 @@ public class YandexBooksApiClient {
 
     private <T> void postErrorIfEpoch(final ApiCallback<T> callback, final String message, final long requestEpoch) {
         if (callback == null || !isEpochActive(requestEpoch)) return;
-        mainHandler.post(new Runnable() {
+        postToMainThread(new Runnable() {
             @Override
             public void run() {
                 if (!isEpochActive(requestEpoch)) {
-                    Log.d(TAG, "Discarding stale API error from previous auth epoch");
                     return;
                 }
                 try {
                     callback.onError(message);
                 } catch (Throwable t) {
-                    Log.e(TAG, "Unhandled exception in ApiCallback.onError", t);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Unhandled exception in ApiCallback.onError", t);
                 }
             }
         });
@@ -344,14 +405,14 @@ public class YandexBooksApiClient {
     }
 
     private Request.Builder createAuthRequestBuilder(String url) {
-        Request.Builder builder = new Request.Builder().url(url);
+        Request.Builder builder = new Request.Builder().url(rewriteEndpointUrl(url));
         applyCommonClientHeaders(builder);
         builder.addHeader("User-Agent", "okhttp/3.12.13");
         return builder;
     }
 
     private Request.Builder createGraphQLRequestBuilder(String url) {
-        Request.Builder builder = new Request.Builder().url(url);
+        Request.Builder builder = new Request.Builder().url(rewriteEndpointUrl(url));
         applyCommonClientHeaders(builder);
         builder.addHeader("Apollo-Require-Preflight", "true");
         builder.addHeader("Content-Type", "application/json; charset=utf-8");
@@ -422,7 +483,7 @@ public class YandexBooksApiClient {
             } catch (Exception ignored) {
             } finally {
                 if (resp != null) {
-                    try { resp.close(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
         }
@@ -643,7 +704,7 @@ public class YandexBooksApiClient {
             }
             jr.endObject();
         } finally {
-            try { jr.close(); } catch (Throwable ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.close(jr);
         }
         return new int[]{countOnPage, newlyAdded, totalExpected, freshRawCards};
     }
@@ -1102,7 +1163,7 @@ public class YandexBooksApiClient {
             } catch (Exception ignored) {
             } finally {
                 if (response != null) {
-                    try { response.close(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(response);
                 }
             }
         }
@@ -1965,7 +2026,7 @@ public class YandexBooksApiClient {
             } catch (Exception ignored) {
             } finally {
                 if (resp != null) {
-                    try { resp.close(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
         }
@@ -1996,7 +2057,7 @@ public class YandexBooksApiClient {
         }
         final long requestEpoch = currentAuthEpoch();
 
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -2100,7 +2161,7 @@ public class YandexBooksApiClient {
                     }
                 }
             }
-        }).start();
+        });
     }
 
     private void getReadingProgressFallback(final String bookUuid, final long requestEpoch, final ApiCallback<ReadingProgress> callback) {
@@ -2229,7 +2290,7 @@ public class YandexBooksApiClient {
      * /profile/uploads -> /profile/books -> /users/{login}/books (с поддержкой постраничной пагинации).
      */
     public void fetchUserUploadedBooks(final ApiCallback<List<Book>> callback) {
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -2268,7 +2329,7 @@ public class YandexBooksApiClient {
                     postError(callback, "Ошибка загрузки «Мои файлы»: " + e.getMessage());
                 }
             }
-        }).start();
+        });
     }
 
     private boolean fetchPaginatedUserBooksSync(String baseEndpoint, boolean filterPersonalOnly,
@@ -2310,7 +2371,7 @@ public class YandexBooksApiClient {
                 }
                 return anyOk;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Throwable ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return anyOk;
@@ -2375,7 +2436,7 @@ public class YandexBooksApiClient {
             }
         } catch (Exception ignored) {
         } finally {
-            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+            if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
         }
         return cached != null ? cached.trim() : "";
     }
@@ -2593,7 +2654,7 @@ public class YandexBooksApiClient {
                             }
                         } finally {
                             if (redirResp != null) {
-                                try { redirResp.close(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.close(redirResp);
                             }
                         }
                     }
@@ -2606,7 +2667,7 @@ public class YandexBooksApiClient {
             return DownloadResult.error("Ошибка сети: " + e.getMessage());
         } finally {
             if (response != null) {
-                try { response.close(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(response);
             }
         }
     }
@@ -2638,10 +2699,10 @@ public class YandexBooksApiClient {
                 return DownloadResult.error("Ошибка записи: " + e.getMessage());
             } finally {
                 if (out != null) {
-                    try { out.close(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(out);
                 }
                 if (in != null) {
-                    try { in.close(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(in);
                 }
             }
 
@@ -2666,10 +2727,10 @@ public class YandexBooksApiClient {
             }
         } finally {
             if (tempFile.exists()) {
-                try { tempFile.delete(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(tempFile);
             }
             if (response != null) {
-                try { response.close(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(response);
             }
         }
     }
@@ -2687,7 +2748,7 @@ public class YandexBooksApiClient {
         } catch (Exception ignored) {
         } finally {
             if (resp != null) {
-                try { resp.close(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
     }
@@ -2838,7 +2899,7 @@ public class YandexBooksApiClient {
                     public void onResponse(Call call, Response response) throws IOException {
                         int code = response.code();
                         boolean ok = response.isSuccessful();
-                        try { response.close(); } catch (Exception ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(response);
                         if (code == 401) {
                             checkAuthExpired(401, null, reqEpoch);
                             postError(callback, "Сессия истекла (HTTP 401)");
@@ -3127,10 +3188,10 @@ public class YandexBooksApiClient {
                     out.flush();
                 } finally {
                     if (out != null) {
-                        try { out.close(); } catch (Exception ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(out);
                     }
                     if (in != null) {
-                        try { in.close(); } catch (Exception ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(in);
                     }
                 }
 
@@ -3171,7 +3232,7 @@ public class YandexBooksApiClient {
                 }
             } finally {
                 if (tempFile.exists()) {
-                    try { tempFile.delete(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.delete(tempFile);
                 }
             }
         } catch (Exception e) {
@@ -3182,7 +3243,7 @@ public class YandexBooksApiClient {
             }
         } finally {
             if (response != null) {
-                try { response.close(); } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(response);
             }
         }
     }
@@ -3481,7 +3542,7 @@ public class YandexBooksApiClient {
                             Log.w(TAG, "POST /profile/library_cards init exception: " + e.getMessage());
                         } finally {
                             if (postInitResp != null) {
-                                try { postInitResp.close(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.close(postInitResp);
                             }
                         }
                     }
@@ -3549,7 +3610,7 @@ public class YandexBooksApiClient {
                         } catch (Exception ignored) {
                         } finally {
                             if (putResp != null) {
-                                try { putResp.close(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.close(putResp);
                             }
                         }
 
@@ -3575,7 +3636,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (patchResp != null) {
-                                    try { patchResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(patchResp);
                                 }
                             }
                         }
@@ -3591,7 +3652,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (delResp != null) {
-                                    try { delResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(delResp);
                                 }
                             }
 
@@ -3634,7 +3695,7 @@ public class YandexBooksApiClient {
                                         }
                                     } finally {
                                         if (applyPut != null) {
-                                            try { applyPut.close(); } catch (Exception ignored) {}
+                                            com.onyx.yandexbooks.core.util.IoQuietly.close(applyPut);
                                         }
                                     }
                                 }
@@ -3642,7 +3703,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (recreateResp != null) {
-                                    try { recreateResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(recreateResp);
                                 }
                             }
                         } else if (!stateConfirmed) {
@@ -3673,7 +3734,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (recreateResp != null) {
-                                    try { recreateResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(recreateResp);
                                 }
                             }
                         }
@@ -3711,7 +3772,7 @@ public class YandexBooksApiClient {
                         } catch (Exception ignored) {
                         } finally {
                             if (bulkResp != null) {
-                                try { bulkResp.close(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.close(bulkResp);
                             }
                         }
 
@@ -3735,7 +3796,7 @@ public class YandexBooksApiClient {
                         } catch (Exception ignored) {
                         } finally {
                             if (bookProgResp != null) {
-                                try { bookProgResp.close(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.close(bookProgResp);
                             }
                         }
                     }
@@ -3954,7 +4015,7 @@ public class YandexBooksApiClient {
             postSuccess(callback, new ArrayList<>(cached));
             return;
         }
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 List<CatalogCategory> categories = new ArrayList<>();
@@ -3993,7 +4054,7 @@ public class YandexBooksApiClient {
                     }
                 } catch (Exception ignored) {
                 } finally {
-                    if (popResp != null) try { popResp.close(); } catch (Exception ignored) {}
+                    if (popResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(popResp);
                 }
 
                 // 3. Актуальные тематические полки каталога (/api/v5/topics/PNZcAxtW/bookshelves)
@@ -4017,7 +4078,7 @@ public class YandexBooksApiClient {
                     }
                 } catch (Exception ignored) {
                 } finally {
-                    if (shelvesResp != null) try { shelvesResp.close(); } catch (Exception ignored) {}
+                    if (shelvesResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(shelvesResp);
                 }
 
                 // 4. Все актуальные жанры, рубрики и поджанры напрямую с сервера (/api/v5/catalog)
@@ -4068,7 +4129,7 @@ public class YandexBooksApiClient {
                 } catch (Throwable t) {
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Catalog categories parse skipped: " + t.getClass().getSimpleName());
                 } finally {
-                    if (catResp != null) try { catResp.close(); } catch (Throwable ignored) {}
+                    if (catResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(catResp);
                 }
 
                 // 5. Резервные проверенные полки API v5 на случай недоступности сети/части эндпоинтов
@@ -4086,7 +4147,7 @@ public class YandexBooksApiClient {
                 }
                 postSuccess(callback, categories);
             }
-        }).start();
+        });
     }
 
     private static void addCategoryUnique(List<CatalogCategory> list, java.util.Set<String> seen, String uuid, String title) {
@@ -4540,7 +4601,7 @@ public class YandexBooksApiClient {
             apiState = "pending";
         }
 
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -4584,7 +4645,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (putResp != null) {
-                                    try { putResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(putResp);
                                 }
                             }
                             if (!retryableIo || anyHttpSuccess || attempt == 1) {
@@ -4611,7 +4672,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (patchResp != null) {
-                                    try { patchResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(patchResp);
                                 }
                             }
                         }
@@ -4627,7 +4688,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (delResp != null) {
-                                    try { delResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(delResp);
                                 }
                             }
 
@@ -4658,7 +4719,7 @@ public class YandexBooksApiClient {
                                                     stateConfirmed = true;
                                                 }
                                             } finally {
-                                                if (applyPut != null) try { applyPut.close(); } catch (Exception ignored) {}
+                                                if (applyPut != null) com.onyx.yandexbooks.core.util.IoQuietly.close(applyPut);
                                             }
                                         }
                                     }
@@ -4667,7 +4728,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (postResp != null) {
-                                    try { postResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(postResp);
                                 }
                             }
                         }
@@ -4696,7 +4757,7 @@ public class YandexBooksApiClient {
                         } catch (Exception ignored) {
                         } finally {
                             if (postResp != null) {
-                                try { postResp.close(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.close(postResp);
                             }
                         }
 
@@ -4721,7 +4782,7 @@ public class YandexBooksApiClient {
                                 Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
                             } finally {
                                 if (minPostResp != null) {
-                                    try { minPostResp.close(); } catch (Exception ignored) {}
+                                    com.onyx.yandexbooks.core.util.IoQuietly.close(minPostResp);
                                 }
                             }
                         }
@@ -4747,7 +4808,7 @@ public class YandexBooksApiClient {
                                             }
                                         }
                                     } finally {
-                                        if (applyPut != null) try { applyPut.close(); } catch (Exception ignored) {}
+                                        if (applyPut != null) com.onyx.yandexbooks.core.util.IoQuietly.close(applyPut);
                                     }
                                 }
                             } catch (Exception ignored) {}
@@ -4764,7 +4825,7 @@ public class YandexBooksApiClient {
                     updateBookShelfFallbackPost(bookUuid, apiState, callback);
                 }
             }
-        }).start();
+        });
     }
 
     private void updateBookShelfFallbackPut(final String targetPathId, final String bookUuid, final String apiState, final ApiCallback<Boolean> callback) {
@@ -4844,7 +4905,7 @@ public class YandexBooksApiClient {
 
     public void removeBookFromLibrary(final String bookUuid, final String cardIdHint, final boolean isUserBook, final ApiCallback<Boolean> callback) {
         if (isUserBook) {
-            new Thread(new Runnable() {
+            com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
                 @Override
                 public void run() {
                     String resolvedUploadUuid = null;
@@ -4853,7 +4914,7 @@ public class YandexBooksApiClient {
                     } catch (Exception ignored) {}
                     deleteUserUploadedBook(bookUuid, cardIdHint, resolvedUploadUuid, 0, callback);
                 }
-            }).start();
+            });
             return;
         }
         if (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid)) {
@@ -4862,7 +4923,7 @@ public class YandexBooksApiClient {
         }
 
         // Запрашиваем карточку книги для точного определения cardUuid (с фильтрацией по book.uuid!)
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -4876,7 +4937,7 @@ public class YandexBooksApiClient {
                     executeDeleteLibraryCard(bookUuid, null, bookUuid, callback);
                 }
             }
-        }).start();
+        });
     }
 
     private String findUploadUuidForBookSync(String bookUuid) {
@@ -4906,7 +4967,7 @@ public class YandexBooksApiClient {
             } catch (Exception ignored) {
                 break;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Throwable ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return null;
@@ -4980,7 +5041,7 @@ public class YandexBooksApiClient {
                 Log.w(TAG, "deleteCompanionLibraryCardBestEffort skip " + cardId + ": " + e.getMessage());
             } finally {
                 if (cardResp != null) {
-                    try { cardResp.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(cardResp);
                 }
             }
         }
@@ -5119,13 +5180,13 @@ public class YandexBooksApiClient {
      * Загружает логин/имя текущего авторизованного профиля для отображения в меню и фильтрации личных данных.
      */
     public void fetchCurrentUserLogin(final ApiCallback<String> callback) {
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 String login = ensureUserLoginSync();
                 postSuccess(callback, login != null ? login : "");
             }
-        }).start();
+        });
     }
 
     /**
@@ -5138,7 +5199,7 @@ public class YandexBooksApiClient {
             return;
         }
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -5165,7 +5226,7 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, "Ошибка загрузки личных цитат: " + e.getMessage(), requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     private boolean fetchPersonalQuotesPagedSync(String baseUrl, String targetBookUuid,
@@ -5210,7 +5271,7 @@ public class YandexBooksApiClient {
             } catch (Exception e) {
                 return anyOk;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return anyOk;
@@ -5558,7 +5619,7 @@ public class YandexBooksApiClient {
             } catch (Exception e) {
                 return anyOk ? out : null;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return anyOk ? out : null;
@@ -5566,7 +5627,7 @@ public class YandexBooksApiClient {
 
     public void getUserBookshelves(final ApiCallback<List<BookshelfInfo>> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 List<BookshelfInfo> res = fetchUserBookshelvesSync();
@@ -5576,7 +5637,7 @@ public class YandexBooksApiClient {
                     postSuccessIfEpoch(callback, res, requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     public List<BookshelfInfo> fetchFollowedBookshelvesSync() {
@@ -5618,7 +5679,7 @@ public class YandexBooksApiClient {
             } catch (Exception e) {
                 return anyOk ? out : null;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return anyOk ? out : null;
@@ -5626,7 +5687,7 @@ public class YandexBooksApiClient {
 
     public void getFollowedBookshelves(final ApiCallback<List<BookshelfInfo>> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 List<BookshelfInfo> res = fetchFollowedBookshelvesSync();
@@ -5636,7 +5697,7 @@ public class YandexBooksApiClient {
                     postSuccessIfEpoch(callback, res, requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5644,7 +5705,7 @@ public class YandexBooksApiClient {
      */
     public void getBookshelfBooks(final String shelfUuid, final ApiCallback<List<Book>> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 if (shelfUuid == null || shelfUuid.trim().isEmpty()) {
@@ -5687,7 +5748,7 @@ public class YandexBooksApiClient {
                         }
                         break;
                     } finally {
-                        if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                        if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                     }
                 }
                 if (!anyOk) {
@@ -5696,7 +5757,7 @@ public class YandexBooksApiClient {
                     postSuccessIfEpoch(callback, out, requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5704,7 +5765,7 @@ public class YandexBooksApiClient {
      */
     public void createBookshelf(final String title, final ApiCallback<BookshelfInfo> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Response resp = null;
@@ -5729,10 +5790,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5740,7 +5801,7 @@ public class YandexBooksApiClient {
      */
     public void deleteBookshelf(final String shelfUuid, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Response resp = null;
@@ -5756,10 +5817,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5767,7 +5828,7 @@ public class YandexBooksApiClient {
      */
     public void addBookToBookshelf(final String shelfUuid, final String bookUuid, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Response resp = null;
@@ -5789,10 +5850,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5800,7 +5861,7 @@ public class YandexBooksApiClient {
      */
     public void removeBookFromBookshelf(final String shelfUuid, final String bookUuid, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 if (shelfUuid == null || shelfUuid.trim().isEmpty() || bookUuid == null || bookUuid.trim().isEmpty()) {
@@ -5846,7 +5907,7 @@ public class YandexBooksApiClient {
                     } catch (Exception ignored) {
                         break;
                     } finally {
-                        if (listResp != null) try { listResp.close(); } catch (Exception ignored) {}
+                        if (listResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(listResp);
                     }
                 }
                 if (postUuid == null || postUuid.isEmpty() || "null".equalsIgnoreCase(postUuid)) {
@@ -5871,10 +5932,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (delResp != null) try { delResp.close(); } catch (Exception ignored) {}
+                    if (delResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(delResp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5882,7 +5943,7 @@ public class YandexBooksApiClient {
      */
     public void renameBookshelf(final String shelfUuid, final String newTitle, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Response resp = null;
@@ -5909,10 +5970,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5920,7 +5981,7 @@ public class YandexBooksApiClient {
      */
     public void setBookshelfFollowing(final String shelfUuid, final boolean follow, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Response resp = null;
@@ -5937,10 +5998,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -5981,7 +6042,7 @@ public class YandexBooksApiClient {
         } catch (Exception ignored) {
             return res;
         } finally {
-            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+            if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
         }
     }
 
@@ -5991,7 +6052,7 @@ public class YandexBooksApiClient {
 
     public void getBookSeriesInfo(final String bookUuid, final ApiCallback<Book> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Book b = getBookSeriesInfoSync(bookUuid);
@@ -6001,7 +6062,7 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, "Метаданные книги не найдены", requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -6009,7 +6070,7 @@ public class YandexBooksApiClient {
      */
     public void getSeriesFull(final String seriesUuid, final ApiCallback<SeriesDetails> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 if (seriesUuid == null || seriesUuid.trim().isEmpty()) {
@@ -6029,7 +6090,7 @@ public class YandexBooksApiClient {
                     }
                 } catch (Exception ignored) {
                 } finally {
-                    if (infoResp != null) try { infoResp.close(); } catch (Exception ignored) {}
+                    if (infoResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(infoResp);
                 }
                 if (details == null) {
                     details = new SeriesDetails();
@@ -6094,7 +6155,7 @@ public class YandexBooksApiClient {
                             }
                             break;
                         } finally {
-                            if (partsResp != null) try { partsResp.close(); } catch (Exception ignored) {}
+                            if (partsResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(partsResp);
                         }
                     }
                 }
@@ -6113,7 +6174,7 @@ public class YandexBooksApiClient {
                 }
                 postSuccessIfEpoch(callback, details, requestEpoch);
             }
-        }).start();
+        });
     }
 
     /**
@@ -6160,7 +6221,7 @@ public class YandexBooksApiClient {
             } catch (Exception e) {
                 return anyOk ? out : null;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         return anyOk ? out : null;
@@ -6168,7 +6229,7 @@ public class YandexBooksApiClient {
 
     public void getFollowedSeries(final ApiCallback<List<SeriesDetails>> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 List<SeriesDetails> res = fetchFollowedSeriesSync();
@@ -6178,7 +6239,7 @@ public class YandexBooksApiClient {
                     postSuccessIfEpoch(callback, res, requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -6186,7 +6247,7 @@ public class YandexBooksApiClient {
      */
     public void setSeriesFollowing(final String seriesUuid, final boolean follow, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 Response resp = null;
@@ -6203,10 +6264,10 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -6214,7 +6275,7 @@ public class YandexBooksApiClient {
      */
     public void getAuthorBooks(final String authorUuid, final ApiCallback<List<Book>> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 if (authorUuid == null || authorUuid.trim().isEmpty()) {
@@ -6257,7 +6318,7 @@ public class YandexBooksApiClient {
                         }
                         break;
                     } finally {
-                        if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                        if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                     }
                 }
                 if (!anyOk) {
@@ -6266,7 +6327,7 @@ public class YandexBooksApiClient {
                     postSuccessIfEpoch(callback, out, requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     // =========================================================================
@@ -6337,7 +6398,7 @@ public class YandexBooksApiClient {
             }
         } catch (Exception ignored) {
         } finally {
-            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+            if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
         }
         return res;
     }
@@ -6345,14 +6406,14 @@ public class YandexBooksApiClient {
     /**
      * Дельта-синхронизация library_cards (full_sync или incremental_sync) с потоковым JsonReader и применением конфликтов.
      */
-    public boolean fetchLibraryCardsDeltaSync(boolean fullSync, long startChangesCount, DatabaseHelper db) {
+    public boolean fetchLibraryCardsDeltaSync(boolean fullSync, long startChangesCount, com.onyx.yandexbooks.core.sync.SyncLibraryStore db) {
         return fetchLibraryCardsDeltaSync(fullSync, startChangesCount, db, null, null);
     }
 
     public boolean fetchLibraryCardsDeltaSync(
             boolean fullSync,
             long startChangesCount,
-            DatabaseHelper db,
+            com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
             java.util.concurrent.atomic.AtomicInteger appliedCountOut,
             List<String> removedCacheBookUuidsOut) {
         if (db == null) return false;
@@ -6444,7 +6505,7 @@ public class YandexBooksApiClient {
                         jr.endObject();
                     }
                 } finally {
-                    try { jr.close(); } catch (Throwable ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(jr);
                 }
                 if (rawItems == 0 || maxPageChanges <= cursor) {
                     completedCleanly = true;
@@ -6455,7 +6516,7 @@ public class YandexBooksApiClient {
                 com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Library delta sync failed: " + t.getMessage());
                 return false;
             } finally {
-                if (resp != null) try { resp.close(); } catch (Throwable ignored) {}
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
         if (completedCleanly && maxSeenChanges > startChangesCount) {
@@ -6480,7 +6541,7 @@ public class YandexBooksApiClient {
      * Отправка одной локальной pending-карточки по правилам v6.89:
      * DELETE (+404=успех) -> POST (+422 самолечение через GET /books/{uuid}) -> PUT + 3-way merge.
      */
-    public boolean pushLibraryCardMutationSync(Book oldLocal, DatabaseHelper db) {
+    public boolean pushLibraryCardMutationSync(Book oldLocal, com.onyx.yandexbooks.core.sync.SyncLibraryStore db) {
         if (oldLocal == null || oldLocal.getUuid() == null || db == null) return false;
         long epoch = currentAuthEpoch();
         String bookUuid = oldLocal.getUuid();
@@ -6516,7 +6577,7 @@ public class YandexBooksApiClient {
             } catch (Exception e) {
                 return false;
             } finally {
-                if (delResp != null) try { delResp.close(); } catch (Exception ignored) {}
+                if (delResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(delResp);
             }
         }
 
@@ -6585,7 +6646,7 @@ public class YandexBooksApiClient {
             } catch (Exception e) {
                 return false;
             } finally {
-                if (postResp != null) try { postResp.close(); } catch (Exception ignored) {}
+                if (postResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(postResp);
             }
         }
 
@@ -6626,7 +6687,7 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     return false;
                 } finally {
-                    if (putResp != null) try { putResp.close(); } catch (Exception ignored) {}
+                    if (putResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(putResp);
                 }
             }
         }
@@ -6793,7 +6854,7 @@ public class YandexBooksApiClient {
                 } catch (Exception e) {
                     sawServerError = true;
                 } finally {
-                    if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
             if (sawNetworkError && !sawServerError && !sawClientRejected) {
@@ -6817,11 +6878,11 @@ public class YandexBooksApiClient {
     /**
      * Загрузка всех обновлённых позиций чтения с сервера через GetContentsFromTimestamp (курсор Start -> End).
      */
-    public boolean pullContentsFromTimestampSync(DatabaseHelper db) {
+    public boolean pullContentsFromTimestampSync(com.onyx.yandexbooks.core.sync.SyncLibraryStore db) {
         return pullContentsFromTimestampSync(db, null);
     }
 
-    public boolean pullContentsFromTimestampSync(DatabaseHelper db, java.util.concurrent.atomic.AtomicInteger appliedCountOut) {
+    public boolean pullContentsFromTimestampSync(com.onyx.yandexbooks.core.sync.SyncLibraryStore db, java.util.concurrent.atomic.AtomicInteger appliedCountOut) {
         if (db == null) return false;
         long epoch = currentAuthEpoch();
         String fromTs = db.getSyncMeta("gql_last_v3_progress_ts", "1970-01-01T00:00:00.000Z");
@@ -6938,7 +6999,7 @@ public class YandexBooksApiClient {
         } catch (Exception ignored) {
             return null;
         } finally {
-            if (resp != null) try { resp.close(); } catch (Exception ignored) {}
+            if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
         }
     }
 
@@ -7124,7 +7185,7 @@ public class YandexBooksApiClient {
 
     public void getFollowedAuthors(final ApiCallback<List<DatabaseHelper.AuthorInfo>> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 List<DatabaseHelper.AuthorInfo> list = fetchFollowedAuthorsSync();
@@ -7135,12 +7196,12 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, "Не удалось загрузить подписки на авторов", requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     public void getAuthorDetails(final String authorUuid, final ApiCallback<AuthorDetails> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 if (authorUuid == null || authorUuid.trim().isEmpty()) {
@@ -7217,7 +7278,7 @@ public class YandexBooksApiClient {
                     }
                 } catch (Exception ignored) {
                 } finally {
-                    if (serResp != null) try { serResp.close(); } catch (Exception ignored) {}
+                    if (serResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(serResp);
                 }
 
                 // 3. Fallback на REST /authors/{uuid}/grouped_works если GraphQL книг не вернул
@@ -7251,7 +7312,7 @@ public class YandexBooksApiClient {
                         }
                     } catch (Exception ignored) {
                     } finally {
-                        if (gwResp != null) try { gwResp.close(); } catch (Exception ignored) {}
+                        if (gwResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(gwResp);
                     }
                 }
 
@@ -7262,12 +7323,12 @@ public class YandexBooksApiClient {
                     postSuccessIfEpoch(callback, details, requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     public void setSourceSubscription(final String source, final String uuid, final boolean subscribe, final ApiCallback<Boolean> callback) {
         final long requestEpoch = currentAuthEpoch();
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
             @Override
             public void run() {
                 if (source == null || source.trim().isEmpty() || uuid == null || uuid.trim().isEmpty()) {
@@ -7297,20 +7358,20 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, e.getMessage(), requestEpoch);
                 }
             }
-        }).start();
+        });
     }
 
     private <T> void postSuccess(final ApiCallback<T> callback, final T result) {
         if (callback == null) {
             return;
         }
-        mainHandler.post(new Runnable() {
+        postToMainThread(new Runnable() {
             @Override
             public void run() {
                 try {
                     callback.onSuccess(result);
                 } catch (Throwable t) {
-                    Log.e(TAG, "Unhandled exception in ApiCallback.onSuccess", t);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Unhandled exception in ApiCallback.onSuccess", t);
                 }
             }
         });
@@ -7320,13 +7381,13 @@ public class YandexBooksApiClient {
         if (callback == null) {
             return;
         }
-        mainHandler.post(new Runnable() {
+        postToMainThread(new Runnable() {
             @Override
             public void run() {
                 try {
                     callback.onError(message);
                 } catch (Throwable t) {
-                    Log.e(TAG, "Unhandled exception in ApiCallback.onError", t);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "Unhandled exception in ApiCallback.onError", t);
                 }
             }
         });

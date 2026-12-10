@@ -45,7 +45,7 @@ import com.onyx.yandexbooks.core.eink.EpdController;
 import com.onyx.yandexbooks.core.eink.HardwareKeyHandler;
 import com.onyx.yandexbooks.core.storage.CacheManager;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
-import com.onyx.yandexbooks.core.sync.SyncManager;
+import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
 import com.onyx.yandexbooks.core.ui.CoverLoader;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
@@ -102,7 +102,6 @@ public class MainActivity extends Activity {
     private YandexBooksApiClient apiClient;
     private DatabaseHelper dbHelper;
     private CacheManager cacheManager;
-    private SyncManager syncManager;
     private CoverLoader coverLoader;
 
     private String currentShelf = "reading";
@@ -220,9 +219,9 @@ public class MainActivity extends Activity {
                         if (!sUpdateCheckedSuccessfully) {
                             checkAppUpdate(false);
                         }
-                        if (syncManager != null && dbHelper != null && tokenStorage != null && tokenStorage.isAuthorized()
+                        if (dbHelper != null && tokenStorage != null && tokenStorage.isAuthorized()
                                 && (!dbHelper.getBooksNeedingCloudReset().isEmpty() || !dbHelper.getUnsyncedProgressList().isEmpty())) {
-                            syncManager.flushOfflineQueue();
+                            SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue();
                         }
                     }
                 }
@@ -386,7 +385,6 @@ public class MainActivity extends Activity {
         waitingStoragePermissionForRestore = !tokenStorage.isAuthorized() && requestRuntimeStoragePermissionsIfNeeded();
         apiClient = new YandexBooksApiClient(tokenStorage);
         cacheManager = new CacheManager(this, apiClient);
-        syncManager = new SyncManager(this, apiClient);
         coverLoader = CoverLoader.getInstance(this);
 
         booksListView = (EinkListView) findViewById(R.id.books_list_view);
@@ -565,8 +563,8 @@ public class MainActivity extends Activity {
                     loadingTextView.setText("Загрузка библиотеки...");
                     loadingTextView.setVisibility(View.VISIBLE);
                 }
-                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerFullSync(syncReason);
-                syncManager.flushOfflineQueue();
+                SyncOrchestrator.getInstance(this).triggerFullSync(syncReason);
+                SyncOrchestrator.getInstance(this).flushOfflineQueue();
                 apiClient.fetchUserUploadedBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
                     @Override
                     public void onSuccess(List<Book> userBooks) {
@@ -800,10 +798,10 @@ public class MainActivity extends Activity {
                             "Нет подключения к интернету.\nВесь прогресс чтения сохранён локально и автоматически отправится в облако при подключении к Wi-Fi.");
                     return;
                 }
-                syncManager.runWhenIdle(new Runnable() {
+                SyncOrchestrator.getInstance(MainActivity.this).runWhenIdle(new Runnable() {
                     @Override
                     public void run() {
-                        syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
+                        SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback() {
                             @Override
                             public void onSyncFinished(final int preCount) {
                                 runOnUiThread(new Runnable() {
@@ -1862,7 +1860,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        new Thread(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().downloads().execute(new Runnable() {
             @Override
             public void run() {
                 final int total = queue.size();
@@ -1971,7 +1969,7 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }).start();
+        });
     }
 
     private void showLogoutConfirmDialog() {
@@ -2058,9 +2056,7 @@ public class MainActivity extends Activity {
             public void run() {
                 if (isActivityAlive() && dialog != null && dialog.isShowing()) {
                     fireCancelOnce.run();
-                    try {
-                        dialog.dismiss();
-                    } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                     EinkNotice.show(MainActivity.this, "Загрузка книги", "Превышено время ожидания загрузки книги. Попробуйте еще раз или режим Onyx.");
                     EpdController.requestFullRefresh(MainActivity.this, null);
                 }
@@ -2092,9 +2088,7 @@ public class MainActivity extends Activity {
         if (dialog != null) {
             activeDialogs.remove(dialog);
             if (dialog.isShowing()) {
-                try {
-                    dialog.dismiss();
-                } catch (Exception ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                 if (isActivityAlive()) {
                     EpdController.requestFullRefresh(MainActivity.this, null);
                 }
@@ -3184,10 +3178,10 @@ public class MainActivity extends Activity {
                     for (String[] item : pruned) {
                         cacheManager.deleteBookCache(item[0], item[1]);
                     }
-                    syncManager.flushOfflineQueue();
+                    SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue();
                 } else if (allBooks != null && !allBooks.isEmpty()) {
                     dbHelper.saveAllBooks(allBooks);
-                    syncManager.flushOfflineQueue();
+                    SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue();
                 }
                 if (reqSeq == loadBooksSeqId.get()
                         && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
@@ -3301,14 +3295,14 @@ public class MainActivity extends Activity {
             if (!skipDuplicateAuthLoad) {
                 // Сначала дожидаемся завершения активных и отложенных отправок прогресса в облако,
                 // и только затем подтягиваем полки с сервера, чтобы исключить гонку старого процента
-                syncManager.runWhenIdle(new Runnable() {
+                SyncOrchestrator.getInstance(MainActivity.this).runWhenIdle(new Runnable() {
                     @Override
                     public void run() {
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
                                 if (!isActivityAlive()) return;
-                                syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
+                                SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback() {
                                     @Override
                                     public void onSyncFinished(final int syncedCount) {
                                         mainUiHandler.postDelayed(new Runnable() {
@@ -3349,14 +3343,14 @@ public class MainActivity extends Activity {
         if (tokenStorage != null && tokenStorage.isAuthorized() && dbHelper != null && (now - lastAutoBackupMs > 300000L)) {
             lastAutoBackupMs = now;
             final Context appCtx = getApplicationContext();
-            new Thread(new Runnable() {
+            com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
                         DatabaseHelper.getInstance(appCtx).exportBackupToPublicStorage(appCtx);
                     } catch (Throwable ignored) {}
                 }
-            }, "AutoBackupPause").start();
+            });
         }
     }
 
@@ -3733,7 +3727,7 @@ public class MainActivity extends Activity {
         } else {
             dbHelper.updateBookShelf(book.getUuid(), targetShelf);
         }
-        SyncManager.markBookSavedRecently(book.getUuid());
+        SyncOrchestrator.markBookSavedRecently(book.getUuid());
         dbHelper.markBookLocalStatus(book.getUuid(), targetShelf, "pending",
                 com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
         dbHelper.enqueuePendingShelfMove(book.getUuid(), book.getLibraryCardId(), targetShelf);
@@ -3836,7 +3830,7 @@ public class MainActivity extends Activity {
             dbHelper.saveBooks(java.util.Collections.singletonList(book), "to_read");
         }
         dbHelper.resetReadingProgress(book.getUuid());
-        SyncManager.markBookSavedRecently(book.getUuid());
+        SyncOrchestrator.markBookSavedRecently(book.getUuid());
         long calibratedNow = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
         book.setPercent(0.0);
         book.setCurrentChapterIndex(0);
@@ -4942,7 +4936,7 @@ public class MainActivity extends Activity {
             btnSyncDirect.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    syncManager.saveAndSyncProgress(finalProg, true, new SyncManager.ConflictResolutionCallback() {
+                    SyncOrchestrator.getInstance(MainActivity.this).saveAndSyncProgress(finalProg, true, new SyncOrchestrator.ConflictResolutionCallback() {
                         @Override
                         public void onProgressUpdated(ReadingProgress progress) {
                             runOnUiThread(new Runnable() {
@@ -5205,9 +5199,9 @@ public class MainActivity extends Activity {
                         EinkNotice.show(MainActivity.this, "Синхронизация", "Нет подключения к интернету.");
                         return;
                     }
-                    com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(MainActivity.this)
+                    SyncOrchestrator.getInstance(MainActivity.this)
                             .triggerFullSync("my_books_pull_to_refresh");
-                    syncManager.flushOfflineQueue(new SyncManager.SyncCompleteCallback() {
+                    SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback() {
                         @Override
                         public void onSyncFinished(int count) {
                             runOnUiThread(new Runnable() {

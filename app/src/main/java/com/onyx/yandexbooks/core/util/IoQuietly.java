@@ -34,6 +34,48 @@ public final class IoQuietly {
         }
     }
 
+    public static void close(java.util.zip.ZipFile zf) {
+        if (zf != null) {
+            try {
+                zf.close();
+            } catch (Throwable ignored) {
+                android.util.Log.v("IoQuietly", "zip close ignored");
+            }
+        }
+    }
+
+    public static void dismiss(android.app.Dialog dialog) {
+        if (dialog != null) {
+            try {
+                if (dialog.isShowing()) {
+                    dialog.dismiss();
+                }
+            } catch (Throwable ignored) {
+                android.util.Log.v("IoQuietly", "dialog dismiss ignored");
+            }
+        }
+    }
+
+    public static void cancel(okhttp3.Call call) {
+        if (call != null) {
+            try {
+                call.cancel();
+            } catch (Throwable ignored) {
+                android.util.Log.v("IoQuietly", "call cancel ignored");
+            }
+        }
+    }
+
+    public static void endTransaction(android.database.sqlite.SQLiteDatabase db) {
+        if (db != null) {
+            try {
+                db.endTransaction();
+            } catch (Throwable ignored) {
+                android.util.Log.v("IoQuietly", "endTransaction ignored");
+            }
+        }
+    }
+
     public static boolean delete(File file) {
         if (file == null || !file.exists()) {
             return false;

@@ -69,8 +69,8 @@ public class AppUpdateManager {
             "https://api.github.com/repos/litvaerickson-spec/onyx-yandex-books/releases/latest";
 
     private static AppUpdateManager instance;
-    private final ExecutorService checkExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService checkExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().updateCheck();
+    private final ExecutorService downloadExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().updateDownload();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile java.lang.ref.WeakReference<Dialog> activeModalDialogRef = null;
 
@@ -102,7 +102,7 @@ public class AppUpdateManager {
             return false;
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
             }
         }
     }
@@ -186,7 +186,7 @@ public class AppUpdateManager {
             return "";
         } finally {
             if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
             }
         }
     }
@@ -512,7 +512,7 @@ public class AppUpdateManager {
                     lastError = e.getMessage();
                 } finally {
                     if (response1 != null) {
-                        try { response1.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(response1);
                     }
                 }
 
@@ -548,7 +548,7 @@ public class AppUpdateManager {
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Raw version.json failed: " + e.getMessage());
                 } finally {
                     if (response2 != null) {
-                        try { response2.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(response2);
                     }
                 }
 
@@ -576,7 +576,7 @@ public class AppUpdateManager {
                         Log.w(TAG, "Releases latest fallback failed", e);
                     } finally {
                         if (response3 != null) {
-                            try { response3.close(); } catch (Throwable ignored) {}
+                            com.onyx.yandexbooks.core.util.IoQuietly.close(response3);
                         }
                     }
                 }
@@ -1039,7 +1039,7 @@ public class AppUpdateManager {
             public void onClick(DialogInterface dialog, int which) {
                 cancelled.set(true);
                 okhttp3.Call c = activeCallRef.get();
-                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+                if (c != null) { com.onyx.yandexbooks.core.util.IoQuietly.cancel(c); }
             }
         });
         progressDialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
@@ -1047,7 +1047,7 @@ public class AppUpdateManager {
             public void onCancel(DialogInterface dialog) {
                 cancelled.set(true);
                 okhttp3.Call c = activeCallRef.get();
-                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+                if (c != null) { com.onyx.yandexbooks.core.util.IoQuietly.cancel(c); }
             }
         });
         if (progressDialog.getWindow() != null) {
@@ -1147,7 +1147,7 @@ public class AppUpdateManager {
                                 @Override
                                 public void run() {
                                     if (progressDialog.isShowing()) {
-                                        try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                        com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                                     }
                                 }
                             });
@@ -1177,7 +1177,7 @@ public class AppUpdateManager {
                         @Override
                         public void run() {
                             if (progressDialog.isShowing()) {
-                                try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                             }
                             if (isActivityAlive(activity) && !cancelled.get()) {
                                 installApk(activity, finalFile);
@@ -1197,7 +1197,7 @@ public class AppUpdateManager {
                         @Override
                         public void run() {
                             if (progressDialog.isShowing()) {
-                                try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                             }
                             if (isActivityAlive(activity) && !cancelled.get()) {
                                 EinkNotice.show(activity, "Сбой обновления", "Сбой загрузки обновления:\n" + e.getMessage());
@@ -1206,9 +1206,9 @@ public class AppUpdateManager {
                     });
                 } finally {
                     activeCallRef.set(null);
-                    if (out != null) { try { out.close(); } catch (Throwable ignored) {} }
-                    if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
-                    if (response != null) { try { response.close(); } catch (Throwable ignored) {} }
+                    if (out != null) { com.onyx.yandexbooks.core.util.IoQuietly.close(out); }
+                    if (in != null) { com.onyx.yandexbooks.core.util.IoQuietly.close(in); }
+                    if (response != null) { com.onyx.yandexbooks.core.util.IoQuietly.close(response); }
                 }
             }
         });
@@ -1473,7 +1473,7 @@ public class AppUpdateManager {
         } catch (Throwable ignored) {
         } finally {
             if (c != null) {
-                try { c.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
         }
     }
@@ -1606,7 +1606,7 @@ public class AppUpdateManager {
                     err = e.getMessage();
                 } finally {
                     if (response != null) {
-                        try { response.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(response);
                     }
                 }
 
@@ -1641,7 +1641,7 @@ public class AppUpdateManager {
             @Override
             public void onResult(final java.util.List<ReleaseInfo> releases, String errorMessage) {
                 if (loading.isShowing()) {
-                    try { loading.dismiss(); } catch (Exception ignored) {}
+                    com.onyx.yandexbooks.core.util.IoQuietly.dismiss(loading);
                 }
                 if (releases == null || releases.isEmpty()) {
                     EinkNotice.show(activity, "Архив версий", "Не удалось загрузить список версий с GitHub:\n" + (errorMessage != null ? errorMessage : "нет подключения к сети"));
@@ -1883,7 +1883,7 @@ public class AppUpdateManager {
             public void onClick(DialogInterface dialog, int which) {
                 cancelled.set(true);
                 okhttp3.Call c = activeCallRef.get();
-                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+                if (c != null) { com.onyx.yandexbooks.core.util.IoQuietly.cancel(c); }
             }
         });
         progressDialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
@@ -1891,7 +1891,7 @@ public class AppUpdateManager {
             public void onCancel(DialogInterface dialog) {
                 cancelled.set(true);
                 okhttp3.Call c = activeCallRef.get();
-                if (c != null) { try { c.cancel(); } catch (Throwable ignored) {} }
+                if (c != null) { com.onyx.yandexbooks.core.util.IoQuietly.cancel(c); }
             }
         });
         if (progressDialog.getWindow() != null) {
@@ -1990,9 +1990,9 @@ public class AppUpdateManager {
                             out.flush();
                         } finally {
                             activeCallRef.set(null);
-                            if (out != null) { try { out.close(); } catch (Throwable ignored) {} }
-                            if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
-                            if (response != null) { try { response.close(); } catch (Throwable ignored) {} }
+                            if (out != null) { com.onyx.yandexbooks.core.util.IoQuietly.close(out); }
+                            if (in != null) { com.onyx.yandexbooks.core.util.IoQuietly.close(in); }
+                            if (response != null) { com.onyx.yandexbooks.core.util.IoQuietly.close(response); }
                         }
 
                         if (cancelled.get()) {
@@ -2001,7 +2001,7 @@ public class AppUpdateManager {
                                 @Override
                                 public void run() {
                                     if (progressDialog.isShowing()) {
-                                        try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                        com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                                     }
                                 }
                             });
@@ -2056,7 +2056,7 @@ public class AppUpdateManager {
                         @Override
                         public void run() {
                             if (progressDialog.isShowing()) {
-                                try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                             }
                             if (!isActivityAlive(activity)) return;
                             EinkNotice.showConfirm(
@@ -2089,7 +2089,7 @@ public class AppUpdateManager {
                         @Override
                         public void run() {
                             if (progressDialog.isShowing()) {
-                                try { progressDialog.dismiss(); } catch (Exception ignored) {}
+                                com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                             }
                             if (isActivityAlive(activity)) {
                                 EinkNotice.show(activity, "Ошибка отката", "Не удалось подготовить откат на версию " + release.tagName + ":\n" + e.getMessage());
@@ -2132,7 +2132,7 @@ public class AppUpdateManager {
             Log.w(TAG, "queryDownloadManagerHasFile failed: " + t.getMessage());
         } finally {
             if (c != null) {
-                try { c.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(c);
             }
         }
         return false;

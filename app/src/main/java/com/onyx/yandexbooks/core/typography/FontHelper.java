@@ -411,7 +411,7 @@ public class FontHelper {
         } catch (Throwable ignored) {
             return false;
         } finally {
-            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+            if (fis != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
         }
     }
 
@@ -428,7 +428,7 @@ public class FontHelper {
         } catch (Throwable ignored) {
         } finally {
             if (cursor != null) {
-                try { cursor.close(); } catch (Throwable ignored) {}
+                com.onyx.yandexbooks.core.util.IoQuietly.close(cursor);
             }
         }
         String path = uri.getLastPathSegment();

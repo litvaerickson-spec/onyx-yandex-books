@@ -2353,22 +2353,22 @@ def test_v1511_beta_ui_scaling_and_offline_reading_cloud_sync():
         "saveOrUpdateBookInternal обязан ставить офлайн-прогресс в очередь при опережении облачного!"
     print(" - DatabaseHelper (дедупликация sync_queue, getUnsyncedProgressList, markProgressSynced): OK")
 
-    # 4. Проверка SyncManager на отправку и сохранение очереди
-    sync_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/sync/SyncManager.java")
+    # 4. Проверка SyncOrchestrator на отправку и сохранение очереди
+    sync_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
     with open(sync_path, "r", encoding="utf-8") as f:
         sync_code = f.read()
-    assert "SyncCompleteCallback" in sync_code, "Интерфейс SyncCompleteCallback отсутствует в SyncManager!"
+    assert "SyncCompleteCallback" in sync_code, "Интерфейс SyncCompleteCallback отсутствует в SyncOrchestrator!"
     assert "dbHelper.removeFromSyncQueue(p.getBookUuid())" in sync_code, \
         "Удаление из очереди должно происходить строго после успешного ответа сервера onSuccess!"
     assert "dbHelper.markProgressSynced(p.getBookUuid()" in sync_code or "dbHelper.saveProgress(p)" in sync_code, \
         "Фиксация is_synced=1 должна происходить строго при onSuccess!"
-    print(" - SyncManager (гарантированное удаление только при подтверждении сервером onSuccess): OK")
+    print(" - SyncOrchestrator (гарантированное удаление только при подтверждении сервером onSuccess): OK")
 
     # 5. Проверка MainActivity на автозапуск синхронизации и диалог масштаба
     main_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     with open(main_path, "r", encoding="utf-8") as f:
         main_code = f.read()
-    assert "syncManager.flushOfflineQueue();" in main_code, "MainActivity.onResume обязан вызывать flushOfflineQueue!"
+    assert ".flushOfflineQueue();" in main_code, "MainActivity.onResume обязан вызывать flushOfflineQueue!"
     assert "showUiScaleDialog()" in main_code, "Диалог showUiScaleDialog отсутствует в MainActivity!"
     assert "btnSyncDirect" in main_code or "Синхронизировать прогресс с облаком" in main_code, \
         "Кнопка прямой синхронизации офлайн-прогресса отсутствует в карточке книги!"
@@ -3152,13 +3152,13 @@ def test_v1520_beta_page_flip_crash_prevention_and_schema_auto_heal():
     assert "Log.e(TAG, \"Error in dispatchKeyEvent\", t);" in reader_code, "dispatchKeyEvent обязан быть защищен try-catch!"
     print(" - ReaderActivity.java: 100% try-catch изоляция UI потока (saveProgress, flipPageForward, flipPageBackward, renderCurrentPage, dispatchKeyEvent): OK")
 
-    # 4. Проверка SyncManager.java: try-catch в saveAndSyncProgress
-    sync_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/sync/SyncManager.java")
+    # 4. Проверка SyncOrchestrator.java: try-catch в saveAndSyncProgress
+    sync_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
     with open(sync_file, "r", encoding="utf-8") as f:
         sync_code = f.read()
 
-    assert "Log.e(TAG, \"Error in saveAndSyncProgress\", t);" in sync_code, "saveAndSyncProgress обязан быть защищен try-catch!"
-    print(" - SyncManager.java: try-catch защита saveAndSyncProgress: OK")
+    assert "DiagLogger.e(TAG, \"saveAndSyncProgress error\", t);" in sync_code, "saveAndSyncProgress обязан быть защищен try-catch!"
+    print(" - SyncOrchestrator.java: try-catch защита saveAndSyncProgress: OK")
 
     # 5. Проверка version.json
     v_json_file = os.path.join(PROJECT_DIR, "version.json")
@@ -3271,7 +3271,7 @@ def test_v160_stable_release_and_evolution_summary():
     api_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
     with open(api_file, "r", encoding="utf-8") as f:
         api_c = f.read()
-    sync_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/sync/SyncManager.java")
+    sync_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
     with open(sync_file, "r", encoding="utf-8") as f:
         sync_m = f.read()
     assert "GRAPHQL_URL" in api_c and "GetTextbookProgress" in api_c and "ProgressUpdated" in api_c
@@ -4330,15 +4330,15 @@ def test_v204_stable_toc_vignettes_speed_sync():
 
     # 4. Баг 5: Двусторонняя синхронизация, глубокие CFI, отсутствие фальшивого timestamp и защита от гонки
     api = rd(jb + "core/api/YandexBooksApiClient.java")
-    sm = rd(jb + "core/sync/SyncManager.java")
+    sm = rd(jb + "core/sync/SyncOrchestrator.java")
     dca = rd(jb + "core/auth/DeviceCodeAuthManager.java")
     ma = rd(jb + "ui/MainActivity.java")
     assert "findLibraryCardObjectForBookSync" in api and "cardTs > 0 ? cardTs : 0L" in api
     assert "bodyStartStepIdx" in api and "if (n % 2 == 0 || targetElemNum < 0)" in api
     assert "markBookSavedRecently" in sm and "wasBookSavedRecently" in sm
     assert "wasBookSavedRecently(book.getUuid(), 15000L)" in db
-    assert "response.close();" in dca
-    assert "flushOfflineQueue(new SyncManager.SyncCompleteCallback()" in ma and "postDelayed" in ma
+    assert "response.close();" in dca or "IoQuietly.close(response);" in dca
+    assert "flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback()" in ma and "postDelayed" in ma
     assert "getReadingProgress(bookUuid," in ra and "Перейти из облака" in ra and "targetChapter >= 0 && targetChapter < currentChapterIndex" in ra
 
     # Проверка разбора глубоких CFI (напр. epubcfi(/6/48[id]!/4/2/34/1:12) -> ch=23, par=16)
@@ -4699,18 +4699,18 @@ def test_v206_sync_cfi_percent_stability():
         assert ver in doc, f"Отсутствует v{ver} в {doc_rel}"
         assert "читалк" not in doc.lower(), f"Найдено запрещённое слово в {doc_rel}"
 
-    # 2. Контракты модулей v2.0.6 (EpubParser, ApiClient, DatabaseHelper, SyncManager, MainActivity, ReaderActivity, TextPaginator)
+    # 2. Контракты модулей v2.0.6 (EpubParser, ApiClient, DatabaseHelper, SyncOrchestrator, MainActivity, ReaderActivity, TextPaginator)
     ep = rd(jb + "core/epub/EpubParser.java")
     api = rd(jb + "core/api/YandexBooksApiClient.java")
     db = rd(jb + "core/storage/DatabaseHelper.java")
-    sm = rd(jb + "core/sync/SyncManager.java")
+    sm = rd(jb + "core/sync/SyncOrchestrator.java")
     ma = rd(jb + "ui/MainActivity.java")
     ra = rd(jb + "ui/ReaderActivity.java")
     tp = rd(jb + "core/typography/TextPaginator.java")
 
     for k in ("class CfiDomLocation", "class DomBlockStep", "resolveCfiInEpub", "extractChapterDomBlocks", "findSnippetOffsetInRawText"):
         assert k in ep, f"Отсутствует {k} в EpubParser.java"
-    for k in ("PROGRESS_SYNC_EXECUTOR", "Executors.newSingleThreadExecutor()", "buildCanonicalCfiWithDomPath", "buildCanonicalCfiEndFromStart", "extractPositivePercentFromJson", "rb.trim().isEmpty()"):
+    for k in ("PROGRESS_SYNC_EXECUTOR", "AppExecutors.getInstance().sync()", "buildCanonicalCfiWithDomPath", "buildCanonicalCfiEndFromStart", "extractPositivePercentFromJson", "rb.trim().isEmpty()"):
         assert k in api, f"Отсутствует {k} в YandexBooksApiClient.java"
     assert api.index('obj.has("reading_progress")') < api.index('"progress_percent"')
     assert 'optString("added_at"' not in api, \
@@ -4721,7 +4721,7 @@ def test_v206_sync_cfi_percent_stability():
     assert 'p.setCfi(' in db.split("public synchronized List<ReadingProgress> getUnsyncedProgressList()", 1)[1].split("public synchronized List<ReadingProgress> getPendingSyncQueue()", 1)[0]
     assert 'p.setCfi(' in db.split("public synchronized List<ReadingProgress> getPendingSyncQueue()", 1)[1]
     for k in ("ACTIVE_CLOUD_SYNCS", "runWhenIdle", "markProgressSynced"):
-        assert k in sm, f"Отсутствует {k} в SyncManager.java"
+        assert k in sm, f"Отсутствует {k} в SyncOrchestrator.java"
     ui_sc = rd(jb + "core/ui/UiScaleHelper.java")
     for k in ("wrapBaseContext", "hasScaleDrifted"):
         assert k in ui_sc, f"Отсутствует {k} в UiScaleHelper.java"
@@ -4906,7 +4906,7 @@ def test_v206_deep_stabilization_audit():
     aw = rd("ui/AuthWebViewActivity.java")
     assert "checkServerTrusted" in aw and "JSONObject.quote" in aw
 
-    # 2. Этап 2: SQLite v11, транзакции, CacheManager, SyncManager, API
+    # 2. Этап 2: SQLite v11, транзакции, CacheManager, SyncOrchestrator, API
     db = rd("core/storage/DatabaseHelper.java")
     assert ("DATABASE_VERSION = 11" in db or "DATABASE_VERSION = 12" in db or "DATABASE_VERSION = 13" in db)
     for k in ("linked_audio_uuid", "audio_percent", "audio_updated_at", "edge_frontlight_cold", "edge_frontlight_warm", "beginTransaction", "PRAGMA wal_checkpoint(TRUNCATE)"):
@@ -4914,9 +4914,9 @@ def test_v206_deep_stabilization_audit():
     cm = rd("core/storage/CacheManager.java")
     assert "length() > 500" in cm and "footnotes.json" in cm
     api = rd("core/api/YandexBooksApiClient.java")
-    assert "response.close()" in api
-    sm = rd("core/sync/SyncManager.java")
-    assert "authEpoch" in sm or "getSessionEpoch" in sm
+    assert "response.close()" in api or "IoQuietly.close(resp" in api
+    sm = rd("core/sync/SyncOrchestrator.java")
+    assert "authEpoch" in sm or "getSessionEpoch" in sm or "startEpoch" in sm
 
     # 3. Этап 3: EpubParser (DOM CFI / nav / footnotes) и EpubFormatting (CSS @media / &amp;)
     ep = rd("core/epub/EpubParser.java")
@@ -5026,8 +5026,8 @@ def test_v207_real_device_bugfixes():
 
     ma = rd(jb + "ui/MainActivity.java")
     reset_block = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
-    assert "sendReadingProgress(" in reset_block and "SyncManager.markBookSavedRecently(" in reset_block, \
-        "resetBookProgressAndMoveToPlans обязан сбрасывать прогресс в облаке и фиксировать SyncManager.markBookSavedRecently!"
+    assert "sendReadingProgress(" in reset_block and "SyncOrchestrator.markBookSavedRecently(" in reset_block, \
+        "resetBookProgressAndMoveToPlans обязан сбрасывать прогресс в облаке и фиксировать SyncOrchestrator.markBookSavedRecently!"
 
     api = rd(jb + "core/api/YandexBooksApiClient.java")
     card_block = api.split("private Book parseBookFromCard", 1)[1].split("private static class AudioMeta", 1)[0]
@@ -5045,7 +5045,7 @@ def test_v207_real_device_bugfixes():
 
     # 5. Баг 4: Сохранение и точное восстановление позиции при коротком чтении и повторном открытии
     for k in (
-        "syncManager.runWhenIdle(",
+        "runWhenIdle(",
         "targetPage > 0",
         "targetChapter >= 0 && targetChapter < chapters.size()",
         "hasLocalPageOrChapter",
@@ -5141,14 +5141,14 @@ def test_v208_cloud_rollback_sync_and_smartphone_parity():
     ):
         assert k in db, f"Отсутствует {k} в DatabaseHelper.java (Тест 66)"
 
-    sm = rd(jb + "core/sync/SyncManager.java")
+    sm = rd(jb + "core/sync/SyncOrchestrator.java")
     assert "getBooksNeedingCloudReset()" in sm and "markCloudResetSynced(" in sm, \
-        "SyncManager.flushOfflineQueue обязан досылать отложенные облачные сбросы!"
+        "SyncOrchestrator.flushOfflineQueue обязан досылать отложенные облачные сбросы!"
     assert "final YandexBooksApiClient.ApiCallback<Boolean> resultCallback" in sm
 
     ma = rd(jb + "ui/MainActivity.java")
     assert ("final int totalSynced = preCount + postCount;" in ma
-            or ('triggerFullSync("menu_manual_sync")' in ma and "syncManager.flushOfflineQueue(" in ma)), \
+            or ('triggerFullSync("menu_manual_sync")' in ma and "flushOfflineQueue(" in ma)), \
         "MainActivity.btnSync обязан запускать полную двустороннюю синхронизацию и очистку очереди!"
     reset_blk = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
     assert 'sendReadingProgress(zeroProg, "want_to_read"' in reset_blk and "markCloudResetSynced" in reset_blk, \
@@ -5244,10 +5244,10 @@ def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
     assert 'cardObj.put("lc"' not in build_card_blk and 'cardObj.put("library_card"' not in build_card_blk, \
         "buildReadingProgressCardJson не должен плодить самокопии lc/library_card!"
 
-    # 3. ReadingProgress & SyncManager & ReaderActivity: реальный учёт времени чтения в сессии
+    # 3. ReadingProgress & SyncOrchestrator & ReaderActivity: реальный учёт времени чтения в сессии
     rp = rd(jb + "core/api/models/ReadingProgress.java")
     assert "timespentMs" in rp and "sessionId" in rp and "setTimespentMs" in rp
-    sm = rd(jb + "core/sync/SyncManager.java")
+    sm = rd(jb + "core/sync/SyncOrchestrator.java")
     assert "updateBookCardId(" in sm and "updateBookDocumentUuid(" in sm
     ra = rd(jb + "ui/ReaderActivity.java")
     assert "readingSessionId" in ra and "readingStatsAnchorElapsedMs" in ra and "attachReadingSessionStats(" in ra
@@ -6181,8 +6181,8 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     cb_slice = main_src[cb_start:cb_start + 3500]
     assert "apiClient.fetchUserUploadedBooks(" in cb_slice and "dbHelper.reconcileUserUploadedBooks(userBooks);" in cb_slice
 
-    # 5. Офлайн-очередь переносов полок (pending_shelf_moves) и автоповтор PUT (DatabaseHelper + SyncManager + MainActivity)
-    sync_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncManager.java")
+    # 5. Офлайн-очередь переносов полок (pending_shelf_moves) и автоповтор PUT (DatabaseHelper + SyncOrchestrator + MainActivity)
+    sync_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
     assert "pending_shelf_moves" in db_src and "enqueuePendingShelfMove(" in db_src and "getPendingShelfMoves(" in db_src
     assert "dbHelper.getPendingShelfMoves()" in sync_src and "clearPendingShelfMoveIfMatches(" in sync_src
     assert "enqueuePendingShelfMove(" in main_src and ("clearPendingShelfMoveIfMatches(" in main_src or ("clearPendingShelfMoveIfMatches(" in db_src and "triggerDirtyPush(" in main_src))
@@ -6388,13 +6388,14 @@ def test_sync_state_noop_and_delta():
     rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
     api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
     orch_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
+    fsm_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncEngineFSM.java")
     db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
 
     assert 'BASE_URL + "/profile/sync_state"' in api_src
     assert '"/library_cards/full_sync"' in api_src and '"/library_cards/incremental_sync"' in api_src
     assert "getMaxLibraryChangesCount()" in db_src and "sync_meta" in db_src
-    assert "lastSyncSec == 0L || lastSyncSec < st.fullSyncBefore" in orch_src
-    assert "else if (localMaxChanges != st.changesCount)" in orch_src
+    assert "SyncEngineFSM.decideDeltaSync(" in orch_src and "lastSyncSec <= 0L || lastSyncSec < fullSyncBeforeSec" in fsm_src
+    assert "localMaxChangesCount != serverChangesCount" in fsm_src
     assert "// NOOP:" in orch_src
 
     def decide_sync_action(local_max, remote_changes, full_sync_before):
@@ -6453,11 +6454,14 @@ def test_rest_push_3way_merge():
     print("\n--- [ТЕСТ 92] v2.1.0: 3-стороннее слияние (applyPushResponseWith3WayMerge) при смене полки во время летящего PUT ---")
     rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
     db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
+    fsm_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncEngineFSM.java")
     merge_fn = db_src.split("public synchronized void applyPushResponseWith3WayMerge(")[1].split("public synchronized boolean upsertPendingBookToLibrary(")[0]
-    assert 'boolean shelfChanged = (currentDb.getShelfType() != null && !currentDb.getShelfType().equals(oldSnapshot.getShelfType()));' in merge_fn
-    assert 'boolean percentChanged = Math.abs(currentDb.getPercent() - oldSnapshot.getPercent()) > 0.01;' in merge_fn
-    assert 'boolean localChangedInFlight = shelfChanged || percentChanged;' in merge_fn
-    assert 'cv.put("local_status", localChangedInFlight ? "pending" : "updated");' in merge_fn
+    fsm_merge = fsm_src.split("public static MergeOutcome resolvePushResponse3WayMerge(")[1]
+    assert "SyncEngineFSM.resolvePushResponse3WayMerge(" in merge_fn
+    assert "boolean shelfChanged = currentDb.getShelfType() != null" in fsm_merge and "!currentDb.getShelfType().equals(oldSnapshot.getShelfType())" in fsm_merge
+    assert "boolean percentChanged = Math.abs(currentDb.getPercent() - oldSnapshot.getPercent()) > 0.01;" in fsm_merge
+    assert "boolean localChangedInFlight = shelfChanged || percentChanged;" in fsm_merge
+    assert 'String localStatus = localChangedInFlight ? "pending" : "updated";' in fsm_merge
     print("✅ Тест 92 (3-way merge сохраняет конкурентную локальную смену полки в 'pending') успешно пройден!")
 
 

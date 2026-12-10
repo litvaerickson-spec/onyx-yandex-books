@@ -18,9 +18,9 @@ PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 # Monotonic ratchets — tightened at each Phase completion!
 # Starting baseline measured at v2.1.0 (commit 7587f6a)
-MAX_NEW_THREAD = 35
-MAX_EMPTY_CATCH = 571
-MAX_SYNCMANAGER_REFS = 22
+MAX_NEW_THREAD = 0
+MAX_EMPTY_CATCH = 270
+MAX_SYNCMANAGER_REFS = 0
 MAX_DEX_METHODS = 40000
 BANNED_SUBSTRING = "читалк"
 
@@ -61,7 +61,8 @@ def check_code_ratchets():
 
     for p in iter_java_files(src_root):
         txt = open(p, encoding="utf-8").read()
-        new_thread_cnt += len(re_new_thread.findall(txt))
+        if os.path.basename(p) != "AppExecutors.java":
+            new_thread_cnt += len(re_new_thread.findall(txt))
         empty_catch_cnt += len(re_empty_catch.findall(txt))
         sync_mgr_cnt += len(re_sync_mgr.findall(txt))
         for line in txt.splitlines():

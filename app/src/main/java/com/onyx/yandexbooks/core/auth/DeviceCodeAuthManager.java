@@ -125,7 +125,7 @@ public class DeviceCodeAuthManager {
                     });
                 } finally {
                     if (response != null) {
-                        try { response.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(response);
                     }
                 }
             }
@@ -284,7 +284,7 @@ public class DeviceCodeAuthManager {
                     }
                 } finally {
                     if (response != null) {
-                        try { response.close(); } catch (Throwable ignored) {}
+                        com.onyx.yandexbooks.core.util.IoQuietly.close(response);
                     }
                 }
             }
@@ -307,7 +307,7 @@ public class DeviceCodeAuthManager {
         Call call = activePollCall;
         activePollCall = null;
         if (call != null) {
-            try { call.cancel(); } catch (Throwable ignored) {}
+            com.onyx.yandexbooks.core.util.IoQuietly.cancel(call);
         }
         mainHandler.removeCallbacksAndMessages(null);
     }

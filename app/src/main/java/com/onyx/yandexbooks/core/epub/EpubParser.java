@@ -169,7 +169,7 @@ public class EpubParser {
                 com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "FB2 parse failed", t);
             } finally {
                 if (fis != null) {
-                    try { fis.close(); } catch (Throwable ignored) {}
+                    closeQuietly(fis);
                 }
             }
             return result;
@@ -246,7 +246,7 @@ public class EpubParser {
                             }
                         } finally {
                             if (fb2Is != null) {
-                                try { fb2Is.close(); } catch (Throwable ignored) {}
+                                closeQuietly(fb2Is);
                             }
                         }
                     }
@@ -399,9 +399,7 @@ public class EpubParser {
             com.onyx.yandexbooks.core.diag.DiagLogger.e(TAG, "EPUB parse failed", e);
         } finally {
             if (zip != null) {
-                try {
-                    zip.close();
-                } catch (Exception ignored) {}
+                closeQuietly(zip);
             }
         }
 
@@ -935,7 +933,7 @@ public class EpubParser {
             return null;
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
     }
@@ -994,7 +992,7 @@ public class EpubParser {
             } catch (Exception ignored) {
             } finally {
                 if (is != null) {
-                    try { is.close(); } catch (Exception ignored) {}
+                    closeQuietly(is);
                 }
             }
         }
@@ -1071,7 +1069,7 @@ public class EpubParser {
             Log.w(TAG, "Error reading OPF spine", e);
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
         return result;
@@ -1105,7 +1103,7 @@ public class EpubParser {
         } catch (Exception ignored) {
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
         return null;
@@ -1133,7 +1131,7 @@ public class EpubParser {
         } catch (Exception ignored) {
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
         return null;
@@ -1195,7 +1193,7 @@ public class EpubParser {
         } catch (Exception ignored) {
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
         return null;
@@ -1294,7 +1292,7 @@ public class EpubParser {
             Log.w(TAG, "Failed to parse NCX tree", e);
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
         return roots;
@@ -1443,7 +1441,7 @@ public class EpubParser {
             Log.w(TAG, "Failed to parse NAV tree", e);
         } finally {
             if (is != null) {
-                try { is.close(); } catch (Exception ignored) {}
+                closeQuietly(is);
             }
         }
         return !tocNavRoots.isEmpty() ? tocNavRoots : fallbackNavRoots;
@@ -1987,7 +1985,7 @@ public class EpubParser {
         } catch (Throwable ignored) {
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Throwable ignored) {}
+                closeQuietly(zip);
             }
         }
     }
@@ -2751,7 +2749,7 @@ public class EpubParser {
             Log.w(TAG, "Error resolving CFI in EPUB DOM: " + rawCfi, t);
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Exception ignored) {}
+                closeQuietly(zip);
             }
         }
         return null;
@@ -2914,7 +2912,7 @@ public class EpubParser {
             Log.w(TAG, "Error extracting DOM blocks for CFI", t);
         } finally {
             if (zip != null) {
-                try { zip.close(); } catch (Exception ignored) {}
+                closeQuietly(zip);
             }
         }
         return blocks;
@@ -2993,7 +2991,7 @@ public class EpubParser {
         } catch (Throwable ignored) {
             return false;
         } finally {
-            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+            if (fis != null) closeQuietly(fis);
         }
     }
 
@@ -3011,7 +3009,7 @@ public class EpubParser {
         } catch (Throwable ignored) {
             return false;
         } finally {
-            if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+            if (fis != null) closeQuietly(fis);
         }
     }
 
@@ -3257,5 +3255,25 @@ public class EpubParser {
         cd.title = rawTitle.isEmpty() ? ("Глава " + (idx + 1)) : TocNode.normalizeTitle(rawTitle);
         cd.textContent = text;
         chapters.add(cd);
+    }
+
+    static void closeQuietly(java.io.Closeable c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Throwable t) {
+                Log.d(TAG, "closeQuietly ignored: " + t.getMessage());
+            }
+        }
+    }
+
+    static void closeQuietly(java.util.zip.ZipFile z) {
+        if (z != null) {
+            try {
+                z.close();
+            } catch (Throwable t) {
+                Log.d(TAG, "closeQuietly zip ignored: " + t.getMessage());
+            }
+        }
     }
 }
