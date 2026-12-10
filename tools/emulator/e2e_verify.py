@@ -257,6 +257,7 @@ def _run_tests(args):
     shell(f"restorecon -RF {prefs_dir} 2>/dev/null || restorecon -R {prefs_dir} 2>/dev/null || true", check=False)
 
     # Ensure clean /sdcard/Download and clean DownloadManager DB before rollback test
+    shell("setprop debug.ybooks.strict 1", check=False)
     shell("rm -f /sdcard/Download/yandex-books-lite*.apk")
     shell("rm -rf /sdcard/Books/YandexBooks/backup")
 
@@ -557,14 +558,30 @@ def _test_reader_formatting_and_resize(args, uid=None):
 
     shell("rm -f /sdcard/Fonts/EmuTestFont.ttf", check=False)
     shell("input keyevent 4", check=False)
-    time.sleep(0.5)
+    time.sleep(0.8)
+
+    # Phase 1 Process Death resilience check: background -> am kill -> restore task -> zero crash/ANR
+    shell("input keyevent 3", check=False)
+    time.sleep(2.0)
+    shell(f"am kill {PKG}", check=False)
+    time.sleep(1.0)
+    shell(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.ui.MainActivity", check=False)
+    time.sleep(3.5)
+    after_kill_top = get_top_activity()
+    if PKG not in after_kill_top or "SafeModeActivity" in after_kill_top:
+        raise AssertionError(f"Unexpected activity after Process Death restore: {after_kill_top}")
+    print(f"[check] Process Death (HOME -> am kill -> restore) survived cleanly: {after_kill_top}")
+
     shell("input keyevent 4", check=False)
     time.sleep(0.8)
 
     crashes_r = adb("logcat", "-d", "-s", "AndroidRuntime:E").stdout
     if "FATAL EXCEPTION" in crashes_r:
         raise AssertionError(f"FATAL EXCEPTION during ReaderActivity E2E:\n{crashes_r}")
-    print("[reader_e2e] ReaderActivity formatting, align toggle, font dialog & rapid resize passed with 0 crashes!")
+    all_log = adb("logcat", "-d").stdout
+    if "YBOOKS_ANR_DETECTED" in all_log:
+        raise AssertionError("ANR Watchdog triggered during E2E run!")
+    print("[reader_e2e] ReaderActivity formatting, Process Death & zero ANR/crash verified!")
 
 
 if __name__ == "__main__":

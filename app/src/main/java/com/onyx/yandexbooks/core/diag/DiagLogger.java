@@ -25,6 +25,7 @@ public final class DiagLogger {
     private static final int MAX_PERSIST_BYTES = 6 * 1024;
     private static final String DIAG_TAIL_FILE = "diag_tail.txt";
 
+    private static volatile int ioFailureCount = 0;
     private static final Object LOCK = new Object();
     private static final Deque<String> RING = new ArrayDeque<String>(MAX_ENTRIES + 1);
     private static File persistFile = null;
@@ -179,16 +180,22 @@ public final class DiagLogger {
                 sb.append(kept.get(i));
             }
             File parent = targetFile.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                return;
+            }
             tmp = new File(parent, DIAG_TAIL_FILE + ".tmp");
             fos = new FileOutputStream(tmp, false);
             fos.write(sb.toString().getBytes(utf8));
             fos.flush();
+            try {
+                fos.getFD().sync();
+            } catch (Throwable ignored) {
+                // FUSE/virtual FS fallback
+            }
             fos.close();
             fos = null;
-            if (targetFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                targetFile.delete();
+            if (targetFile.exists() && !targetFile.delete()) {
+                return;
             }
             if (!tmp.renameTo(targetFile)) {
                 FileOutputStream direct = null;
@@ -197,16 +204,33 @@ public final class DiagLogger {
                     direct.write(sb.toString().getBytes(utf8));
                     direct.flush();
                 } finally {
-                    if (direct != null) { try { direct.close(); } catch (Throwable ignored) {} }
+                    closeQuiet(direct);
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable err) {
+            ioFailureCount++;
         } finally {
-            if (fos != null) {
-                try { fos.close(); } catch (Throwable ignored) {}
-            }
+            closeQuiet(fos);
             if (tmp != null && tmp.exists()) {
-                try { tmp.delete(); } catch (Throwable ignored) {}
+                deleteQuiet(tmp);
+            }
+        }
+    }
+
+    private static void closeQuiet(FileOutputStream s) {
+        if (s != null) {
+            try { s.close(); } catch (Throwable e) { ioFailureCount++; }
+        }
+    }
+
+    private static void deleteQuiet(File f) {
+        if (f != null && f.exists()) {
+            try {
+                if (!f.delete()) {
+                    ioFailureCount++;
+                }
+            } catch (Throwable e) {
+                ioFailureCount++;
             }
         }
     }
@@ -248,12 +272,7 @@ public final class DiagLogger {
         }
         PERSIST_SCHEDULED.set(false);
         if (toDelete != null) {
-            try {
-                if (toDelete.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    toDelete.delete();
-                }
-            } catch (Throwable ignored) {}
+            deleteQuiet(toDelete);
         }
     }
 

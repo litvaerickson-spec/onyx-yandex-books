@@ -115,6 +115,23 @@ public class CacheManager {
         this.imageCache = sharedImageCache;
     }
 
+    public static void trimMemoryCaches(boolean aggressive) {
+        synchronized (imageCacheLock) {
+            if (sharedImageCache != null) {
+                try {
+                    if (aggressive) {
+                        sharedImageCache.evictAll();
+                    } else if (android.os.Build.VERSION.SDK_INT >= 17) {
+                        sharedImageCache.trimToSize(Math.max(512, sharedImageCache.maxSize() / 3));
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (aggressive) {
+            sharedImageDimCache.clear();
+        }
+    }
+
     private File resolveBookDir(String bookUuid, boolean createIfMissing) {
         String safe = (bookUuid != null) ? bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") : "unknown";
         File bDir = new File(booksDir, safe);

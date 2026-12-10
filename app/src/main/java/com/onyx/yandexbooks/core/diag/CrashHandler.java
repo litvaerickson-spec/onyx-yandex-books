@@ -5,26 +5,21 @@ import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.charset.Charset;
 import java.util.Locale;
 
 /**
  * Перехватчик необработанных исключений приложения.
  * Атомарно сохраняет очищенный от персональных данных стек сбоя во внутренний файл last_crash.txt
- * и обязательно передаёт управление стандартному системному обработчику.
+ * и обязательно передаёт управление стандартному системному обрабоку.
  */
 public final class CrashHandler implements Thread.UncaughtExceptionHandler {
 
     private static final String TAG = "CrashHandler";
     public static final String CRASH_FILE_NAME = "last_crash.txt";
     private static final int MAX_CRASH_BYTES = 14 * 1024;
-    private static final Charset UTF_8 = Charset.forName("UTF-8");
 
     private static final java.util.concurrent.atomic.AtomicBoolean INSTALLED =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -59,6 +54,7 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
     @Override
     public void uncaughtException(Thread thread, Throwable throwable) {
         try {
+            CrashLoopGuard.recordExceptionIfEarlyStartup(appContext);
             saveCrashReport(appContext, thread, throwable);
         } catch (Throwable writeErr) {
             Log.e(TAG, "Failed to persist crash report", writeErr);
@@ -125,32 +121,7 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
             text = DiagSanitizer.capLength(DiagSanitizer.sanitize(sb.toString()), MAX_CRASH_BYTES);
         }
         File target = getCrashFile(context);
-        File tmp = new File(target.getParentFile(), CRASH_FILE_NAME + ".tmp");
-        FileOutputStream fos = null;
-        try {
-            fos = new FileOutputStream(tmp, false);
-            fos.write(text.getBytes(UTF_8));
-            fos.flush();
-            fos.close();
-            fos = null;
-            if (target.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                target.delete();
-            }
-            if (!tmp.renameTo(target)) {
-                FileOutputStream direct = new FileOutputStream(target, false);
-                direct.write(text.getBytes(UTF_8));
-                direct.close();
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (fos != null) {
-                try { fos.close(); } catch (Throwable ignored) {}
-            }
-            if (tmp.exists()) {
-                try { tmp.delete(); } catch (Throwable ignored) {}
-            }
-        }
+        com.onyx.yandexbooks.core.storage.AtomicFileCompat.writeUtf8(target, text);
     }
 
     public static File getCrashFile(Context context) {
@@ -164,39 +135,14 @@ public final class CrashHandler implements Thread.UncaughtExceptionHandler {
     }
 
     public static String readPendingCrash(Context context) {
-        if (!hasPendingCrash(context)) return "";
-        File f = getCrashFile(context);
-        FileInputStream fis = null;
-        try {
-            fis = new FileInputStream(f);
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            int total = 0;
-            while ((n = fis.read(buf)) != -1 && total < MAX_CRASH_BYTES) {
-                int take = Math.min(n, MAX_CRASH_BYTES - total);
-                bos.write(buf, 0, take);
-                total += take;
-            }
-            return DiagSanitizer.sanitize(new String(bos.toByteArray(), UTF_8));
-        } catch (Throwable ignored) {
-            return "";
-        } finally {
-            if (fis != null) {
-                try { fis.close(); } catch (Throwable ignored) {}
-            }
-        }
+        if (context == null) return "";
+        String raw = com.onyx.yandexbooks.core.storage.AtomicFileCompat.readUtf8(getCrashFile(context), MAX_CRASH_BYTES);
+        return raw.isEmpty() ? "" : DiagSanitizer.sanitize(raw);
     }
 
     public static void clearPendingCrash(Context context) {
         if (context == null) return;
-        File f = getCrashFile(context);
-        if (f.exists()) {
-            try {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-            } catch (Throwable ignored) {}
-        }
+        com.onyx.yandexbooks.core.storage.AtomicFileCompat.deleteWithBackup(getCrashFile(context));
     }
 
     private static String safe(String v) {

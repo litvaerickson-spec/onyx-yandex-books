@@ -66,7 +66,57 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     private DatabaseHelper(Context context) {
-        super(context, DATABASE_NAME, null, DATABASE_VERSION);
+        super(context, DATABASE_NAME, null, DATABASE_VERSION, new SafeDatabaseErrorHandler(context));
+        try {
+            setWriteAheadLoggingEnabled(true);
+        } catch (Throwable walErr) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "WAL setup skipped: " + walErr.getMessage());
+        }
+    }
+
+    @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        if (db == null || db.isReadOnly()) return;
+        applySafePragmas(db);
+    }
+
+    private static void applySafePragmas(SQLiteDatabase db) {
+        String[] pragmas = new String[]{
+                "PRAGMA busy_timeout=5000",
+                "PRAGMA wal_autocheckpoint=1000"
+        };
+        for (int i = 0; i < pragmas.length; i++) {
+            Cursor c = null;
+            try {
+                c = db.rawQuery(pragmas[i], null);
+                if (c != null) {
+                    c.moveToFirst();
+                }
+            } catch (Throwable pragmaErr) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "PRAGMA skipped: " + pragmaErr.getMessage());
+            } finally {
+                com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+            }
+        }
+    }
+
+    public synchronized boolean runQuickIntegrityCheck() {
+        Cursor c = null;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            c = db.rawQuery("PRAGMA quick_check", null);
+            if (c != null && c.moveToFirst()) {
+                String res = c.getString(0);
+                return "ok".equalsIgnoreCase(res != null ? res.trim() : "");
+            }
+            return false;
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.e("DatabaseHelper", "runQuickIntegrityCheck failed", t);
+            return false;
+        } finally {
+            com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+        }
     }
 
     @Override
@@ -84,43 +134,58 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         ensureSchemaMigration(db);
     }
 
+    public static final String[] COLUMN_MIGRATIONS = {
+            "ALTER TABLE books ADD COLUMN card_id TEXT",
+            "ALTER TABLE books ADD COLUMN annotation TEXT",
+            "ALTER TABLE books ADD COLUMN document_uuid TEXT",
+            "ALTER TABLE books ADD COLUMN cfi TEXT",
+            "ALTER TABLE progress ADD COLUMN document_uuid TEXT",
+            "ALTER TABLE progress ADD COLUMN cfi TEXT",
+            "ALTER TABLE sync_queue ADD COLUMN document_uuid TEXT",
+            "ALTER TABLE sync_queue ADD COLUMN cfi TEXT",
+            "ALTER TABLE bookmarks ADD COLUMN timestamp INTEGER",
+            "ALTER TABLE bookmarks ADD COLUMN created_at INTEGER",
+            "ALTER TABLE chapters ADD COLUMN original_opf_spine_index INTEGER DEFAULT -1",
+            "ALTER TABLE chapters ADD COLUMN opf_item_id TEXT",
+            "ALTER TABLE chapters ADD COLUMN char_count INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN file_url TEXT",
+            "ALTER TABLE books ADD COLUMN is_user_book INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN linked_audio_uuid TEXT",
+            "ALTER TABLE books ADD COLUMN audio_percent REAL DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN series_uuid TEXT",
+            "ALTER TABLE books ADD COLUMN series_title TEXT",
+            "ALTER TABLE books ADD COLUMN series_order INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN series_order_label TEXT",
+            "ALTER TABLE books ADD COLUMN series_total INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN author_uuids TEXT",
+            "ALTER TABLE progress ADD COLUMN linked_audio_uuid TEXT",
+            "ALTER TABLE progress ADD COLUMN audio_percent REAL DEFAULT 0",
+            "ALTER TABLE progress ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN changes_count INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN local_status TEXT DEFAULT 'updated'",
+            "ALTER TABLE books ADD COLUMN updated_at INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN added_at INTEGER DEFAULT 0",
+            "ALTER TABLE books ADD COLUMN manually_removed_download INTEGER DEFAULT 0"
+    };
+
+    public static final String CHAPTERS_COMPOSITE_DDL =
+            "CREATE TABLE IF NOT EXISTS chapters (" +
+                    "id TEXT," +
+                    "book_uuid TEXT," +
+                    "chapter_index INTEGER," +
+                    "title TEXT," +
+                    "content TEXT," +
+                    "is_downloaded INTEGER," +
+                    "original_opf_spine_index INTEGER DEFAULT -1," +
+                    "opf_item_id TEXT," +
+                    "char_count INTEGER DEFAULT 0," +
+                    "PRIMARY KEY (book_uuid, chapter_index)" +
+                    ")";
+
     public void ensureSchemaMigration(SQLiteDatabase db) {
         if (db == null || db.isReadOnly()) return;
-        String[] migrations = {
-                "ALTER TABLE books ADD COLUMN card_id TEXT",
-                "ALTER TABLE books ADD COLUMN annotation TEXT",
-                "ALTER TABLE books ADD COLUMN document_uuid TEXT",
-                "ALTER TABLE books ADD COLUMN cfi TEXT",
-                "ALTER TABLE progress ADD COLUMN document_uuid TEXT",
-                "ALTER TABLE progress ADD COLUMN cfi TEXT",
-                "ALTER TABLE sync_queue ADD COLUMN document_uuid TEXT",
-                "ALTER TABLE sync_queue ADD COLUMN cfi TEXT",
-                "ALTER TABLE bookmarks ADD COLUMN timestamp INTEGER",
-                "ALTER TABLE bookmarks ADD COLUMN created_at INTEGER",
-                "ALTER TABLE chapters ADD COLUMN original_opf_spine_index INTEGER DEFAULT -1",
-                "ALTER TABLE chapters ADD COLUMN opf_item_id TEXT",
-                "ALTER TABLE chapters ADD COLUMN char_count INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN file_url TEXT",
-                "ALTER TABLE books ADD COLUMN is_user_book INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN linked_audio_uuid TEXT",
-                "ALTER TABLE books ADD COLUMN audio_percent REAL DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN series_uuid TEXT",
-                "ALTER TABLE books ADD COLUMN series_title TEXT",
-                "ALTER TABLE books ADD COLUMN series_order INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN series_order_label TEXT",
-                "ALTER TABLE books ADD COLUMN series_total INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN author_uuids TEXT",
-                "ALTER TABLE progress ADD COLUMN linked_audio_uuid TEXT",
-                "ALTER TABLE progress ADD COLUMN audio_percent REAL DEFAULT 0",
-                "ALTER TABLE progress ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN changes_count INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN local_status TEXT DEFAULT 'updated'",
-                "ALTER TABLE books ADD COLUMN updated_at INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN added_at INTEGER DEFAULT 0",
-                "ALTER TABLE books ADD COLUMN manually_removed_download INTEGER DEFAULT 0"
-        };
-        for (String sql : migrations) {
+        for (String sql : COLUMN_MIGRATIONS) {
             try {
                 db.execSQL(sql);
             } catch (Throwable ignored) {}

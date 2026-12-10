@@ -83,6 +83,20 @@ public final class EinkNotice {
         }
     }
 
+    public static boolean isShowingForActivity(Activity activity) {
+        if (activity == null) return false;
+        Dialog cur = sCurrentDialog;
+        if (cur == null) return false;
+        try {
+            if (!cur.isShowing()) return false;
+            Context ctx = cur.getContext();
+            return ctx == activity || (ctx instanceof android.content.ContextWrapper
+                    && ((android.content.ContextWrapper) ctx).getBaseContext() == activity);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static boolean handleNoticeDialogKey(final Dialog dialog, final EinkScrollView scrollView,
                                                  final Runnable onConfirm, final Runnable onCancel,
                                                  int keyCode, KeyEvent event) {

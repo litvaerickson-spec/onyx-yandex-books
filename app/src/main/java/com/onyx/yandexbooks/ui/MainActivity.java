@@ -162,6 +162,16 @@ public class MainActivity extends Activity {
     private static long sLastScaleRecreateMs = 0L;
     private boolean waitingStoragePermissionForRestore = false;
     private boolean crashDialogCheckedThisLaunch = false;
+    private volatile boolean pendingAuthExpiredPrompt = false;
+    private final Runnable deferredAuthExpiredRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!pendingAuthExpiredPrompt || !isActivityAlive() || isAuthLaunching) return;
+            if (!hasWindowFocus() || hasAnyActiveDialogShowing()) return;
+            pendingAuthExpiredPrompt = false;
+            showAuthExpiredPrompt();
+        }
+    };
     private long lastAutoBackupMs = 0L;
     private BroadcastReceiver networkReceiver;
 
@@ -241,6 +251,41 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        mainUiHandler.removeCallbacks(deferredAuthExpiredRunnable);
+        if (hasFocus && pendingAuthExpiredPrompt && isActivityAlive() && !isAuthLaunching) {
+            mainUiHandler.postDelayed(deferredAuthExpiredRunnable, 450L);
+        }
+    }
+
+    private boolean hasAnyActiveDialogShowing() {
+        for (Dialog d : activeDialogs) {
+            if (d != null && d.isShowing()) {
+                return true;
+            }
+        }
+        if (com.onyx.yandexbooks.core.ui.EinkNotice.isShowingForActivity(this)) {
+            return true;
+        }
+        return com.onyx.yandexbooks.core.update.AppUpdateManager.getInstance().hasActiveDialog();
+    }
+
+    private void showAuthExpiredPrompt() {
+        EinkNotice.show(MainActivity.this, "Сессия истекла",
+                "Сессия Яндекс Книг истекла (401 / TOKEN_EXPIRED).\nЛокальные книги сохранены. Нажмите ОК для повторного входа.",
+                "ОК", new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isActivityAlive() && !isAuthLaunching) {
+                            isAuthLaunching = true;
+                            startActivityForResult(new Intent(MainActivity.this, AuthActivity.class), REQUEST_AUTH);
+                        }
+                    }
+                });
+    }
+
     private void registerActiveDialog(final Dialog dialog) {
         if (dialog == null) return;
         java.util.Iterator<Dialog> it = activeDialogs.iterator();
@@ -281,8 +326,54 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (outState != null) {
+            outState.putString("state_current_shelf", currentShelf);
+            outState.putString("state_all_filter", allShelfFilter);
+            outState.putString("state_custom_shelf_uuid", activeCustomShelfUuid);
+            outState.putString("state_custom_shelf_title", activeCustomShelfTitle);
+            outState.putString("state_custom_shelf_kind", activeCustomShelfKind);
+            outState.putBoolean("state_custom_shelf_editable", activeCustomShelfEditable);
+            outState.putString("state_catalog_shelf_uuid", selectedCatalogShelfUuid);
+            outState.putString("state_catalog_shelf_title", selectedCatalogShelfTitle);
+            if (searchQueryInput != null) {
+                outState.putString("state_search_query", searchQueryInput.getText().toString());
+            }
+        }
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        boolean bypassSafeMode = getIntent() != null && getIntent().getBooleanExtra(SafeModeActivity.EXTRA_BYPASS_AUTO_OPEN, false);
+        if (!bypassSafeMode && com.onyx.yandexbooks.core.diag.CrashLoopGuard.shouldEnterSafeMode(this)) {
+            startActivity(new Intent(this, SafeModeActivity.class));
+            finish();
+            return;
+        }
+        if (savedInstanceState != null) {
+            String savedShelf = savedInstanceState.getString("state_current_shelf");
+            if (savedShelf != null && !savedShelf.isEmpty()) {
+                currentShelf = savedShelf;
+            }
+            String savedFilter = savedInstanceState.getString("state_all_filter");
+            if (savedFilter != null && !savedFilter.isEmpty()) {
+                allShelfFilter = savedFilter;
+            }
+            activeCustomShelfUuid = savedInstanceState.getString("state_custom_shelf_uuid");
+            activeCustomShelfTitle = savedInstanceState.getString("state_custom_shelf_title", "");
+            activeCustomShelfKind = savedInstanceState.getString("state_custom_shelf_kind", "own");
+            activeCustomShelfEditable = savedInstanceState.getBoolean("state_custom_shelf_editable", false);
+            if ("custom_shelf".equals(currentShelf) && (activeCustomShelfUuid == null || activeCustomShelfUuid.isEmpty())) {
+                currentShelf = "my_books";
+            }
+            String savedCatUuid = savedInstanceState.getString("state_catalog_shelf_uuid");
+            if (savedCatUuid != null && !savedCatUuid.isEmpty()) {
+                selectedCatalogShelfUuid = savedCatUuid;
+                selectedCatalogShelfTitle = savedInstanceState.getString("state_catalog_shelf_title", "Популярное");
+            }
+        }
         appSettings = new com.onyx.yandexbooks.core.storage.AppSettings(this);
         tokenStorage = new TokenStorage(this);
         dbHelper = DatabaseHelper.getInstance(this);
@@ -342,17 +433,11 @@ public class MainActivity extends Activity {
             @Override
             public void onAuthExpired() {
                 if (!isActivityAlive() || isAuthLaunching) return;
-                EinkNotice.show(MainActivity.this, "Сессия истекла",
-                        "Сессия Яндекс Книг истекла (401 / TOKEN_EXPIRED).\nЛокальные книги сохранены. Нажмите ОК для повторного входа.",
-                        "ОК", new Runnable() {
-                            @Override
-                            public void run() {
-                                if (isActivityAlive() && !isAuthLaunching) {
-                                    isAuthLaunching = true;
-                                    startActivityForResult(new Intent(MainActivity.this, AuthActivity.class), REQUEST_AUTH);
-                                }
-                            }
-                        });
+                if (!hasWindowFocus() || hasAnyActiveDialogShowing()) {
+                    pendingAuthExpiredPrompt = true;
+                    return;
+                }
+                showAuthExpiredPrompt();
             }
         });
 
@@ -404,7 +489,16 @@ public class MainActivity extends Activity {
         setupHeaderActions();
         setupSearchActions();
         setupFooterActions();
+        if (savedInstanceState != null && searchQueryInput != null) {
+            String savedQuery = savedInstanceState.getString("state_search_query", "");
+            if (savedQuery != null && !savedQuery.isEmpty()) {
+                searchQueryInput.setText(savedQuery);
+            }
+        }
         applyMainVisualPreferences();
+        updateTabStyles();
+        updateTabAccessoryBars();
+        updateAllFilterButtons();
         // Автоматическая фоновая очистка устаревших установочных APK прошлых версий
         AppUpdateManager.getInstance().cleanupObsoleteApksAsync(this);
 
@@ -490,6 +584,10 @@ public class MainActivity extends Activity {
             }
             checkAppUpdate(false);
             scheduleCrashRecoveryDialogIfNeeded();
+            if (com.onyx.yandexbooks.core.storage.SafeDatabaseErrorHandler.consumePendingCorruptionNotice(this)) {
+                EinkNotice.show(this, "База данных восстановлена",
+                        "Обнаружено повреждение локальной базы SQLite. Данные пересозданы и запущена повторная синхронизация с облаком.");
+            }
         }
     }
 

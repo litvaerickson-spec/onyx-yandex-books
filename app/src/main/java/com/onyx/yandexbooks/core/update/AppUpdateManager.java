@@ -72,6 +72,17 @@ public class AppUpdateManager {
     private final ExecutorService checkExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile java.lang.ref.WeakReference<Dialog> activeModalDialogRef = null;
+
+    private void registerActiveModal(Dialog dialog) {
+        activeModalDialogRef = dialog != null ? new java.lang.ref.WeakReference<Dialog>(dialog) : null;
+    }
+
+    public boolean hasActiveDialog() {
+        java.lang.ref.WeakReference<Dialog> ref = activeModalDialogRef;
+        Dialog d = ref != null ? ref.get() : null;
+        return d != null && d.isShowing();
+    }
 
     private static boolean isActivityAlive(Activity activity) {
         if (activity == null || activity.isFinishing()) return false;
@@ -997,6 +1008,7 @@ public class AppUpdateManager {
         });
 
         dialog.show();
+        registerActiveModal(dialog);
 
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, targetH);
@@ -1042,6 +1054,7 @@ public class AppUpdateManager {
             progressDialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
         progressDialog.show();
+        registerActiveModal(progressDialog);
 
         downloadExecutor.execute(new Runnable() {
             @Override
@@ -1622,6 +1635,7 @@ public class AppUpdateManager {
         loading.setMessage("Загрузка списка релизов с GitHub...");
         loading.setCancelable(true);
         loading.show();
+        registerActiveModal(loading);
 
         fetchAllReleases(activity, new ReleaseArchiveCallback() {
             @Override
@@ -1796,6 +1810,7 @@ public class AppUpdateManager {
             }
         });
         dialog.show();
+        registerActiveModal(dialog);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, targetH);
         }
@@ -1883,6 +1898,7 @@ public class AppUpdateManager {
             progressDialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
         progressDialog.show();
+        registerActiveModal(progressDialog);
 
         downloadExecutor.execute(new Runnable() {
             @Override

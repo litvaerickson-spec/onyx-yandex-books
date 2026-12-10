@@ -63,6 +63,7 @@ tools/qa/.gradle-home/
 tools/qa/.gradle/
 tools/qa/build/
 tools/qa/libs/
+tools/qa/.jqwik-database
 tools/fuzz/.corpus_work/
 
 # === Antigravity Security Vault Rules ===

@@ -44,6 +44,12 @@ public class TeXHyphenator {
 
     private TeXHyphenator() {}
 
+    public void clearCache() {
+        synchronized (hyphenCache) {
+            hyphenCache.clear();
+        }
+    }
+
     /**
      * Возвращает список индексов в слове, где допустим перенос.
      * Например, для "приложение" -> [3, 5, 7] ("при-ло-же-ние").

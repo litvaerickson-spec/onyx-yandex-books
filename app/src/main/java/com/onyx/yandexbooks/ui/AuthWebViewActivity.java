@@ -101,6 +101,8 @@ public class AuthWebViewActivity extends Activity {
 
         tokenStorage = new TokenStorage(this);
 
+        styleRetryCount = (savedInstanceState != null) ? savedInstanceState.getInt("state_style_retries", 0) : 0;
+
         webView = (EinkWebView) findViewById(R.id.auth_webview);
         webviewHint = (TextView) findViewById(R.id.auth_webview_tip);
         btnClose = (Button) findViewById(R.id.btn_close_webview);
@@ -635,6 +637,14 @@ public class AuthWebViewActivity extends Activity {
             return true;
         }
         return super.onKeyUp(keyCode, event);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (outState != null) {
+            outState.putInt("state_style_retries", styleRetryCount);
+        }
     }
 
     @Override

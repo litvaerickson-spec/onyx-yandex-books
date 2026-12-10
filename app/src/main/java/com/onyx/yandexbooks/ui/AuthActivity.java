@@ -109,6 +109,8 @@ public class AuthActivity extends Activity {
         setContentView(R.layout.activity_auth);
         UiScaleHelper.enhanceEinkContrast(findViewById(android.R.id.content));
 
+        cloudRelayOptIn = (savedInstanceState != null && savedInstanceState.getBoolean("state_cloud_relay_opt_in", false));
+
         authScrollView = (EinkScrollView) findViewById(R.id.auth_scroll_view);
         qrImageView = (ImageView) findViewById(R.id.qr_image);
         localUrlTextView = (TextView) findViewById(R.id.local_url_text);
@@ -642,6 +644,14 @@ public class AuthActivity extends Activity {
             return true;
         }
         return super.onKeyUp(keyCode, event);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (outState != null) {
+            outState.putBoolean("state_cloud_relay_opt_in", cloudRelayOptIn);
+        }
     }
 
     @Override

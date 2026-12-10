@@ -25,8 +25,13 @@ public class YandexBooksApp extends Application {
         super.onCreate();
         setInstance(this);
 
-        // 0. Установка перехватчика падений и кольцевого диагностического буфера
+        com.onyx.yandexbooks.core.diag.CrashLoopGuard.markProcessStart();
+
+        // 0. Установка перехватчика падений, QA StrictMode (в debug/QA) и ANR-монитора
         com.onyx.yandexbooks.core.diag.CrashHandler.install(this);
+        com.onyx.yandexbooks.core.diag.QaStrictMode.installIfEnabled(this);
+        com.onyx.yandexbooks.core.diag.AnrWatchdog.startIfNeeded();
+        com.onyx.yandexbooks.core.diag.CrashLoopGuard.scheduleHealthyMark(this);
 
         // 1. Активация современного TLS 1.2 / TLS 1.3 через Conscrypt
         boolean securityInitialized = SecurityProvider.initializeSecurityProvider();
@@ -50,5 +55,26 @@ public class YandexBooksApp extends Application {
 
     public static YandexBooksApp getInstance() {
         return instance;
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE || level == TRIM_MEMORY_UI_HIDDEN) {
+            boolean aggressive = (level >= TRIM_MEMORY_RUNNING_LOW);
+            com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(aggressive);
+            if (aggressive) {
+                com.onyx.yandexbooks.core.ui.CoverLoader.clearAllCaches(this);
+                com.onyx.yandexbooks.core.typography.TeXHyphenator.getInstance().clearCache();
+            }
+        }
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(true);
+        com.onyx.yandexbooks.core.ui.CoverLoader.clearAllCaches(this);
+        com.onyx.yandexbooks.core.typography.TeXHyphenator.getInstance().clearCache();
     }
 }

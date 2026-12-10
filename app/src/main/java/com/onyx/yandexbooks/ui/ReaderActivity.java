@@ -251,6 +251,8 @@ public class ReaderActivity extends Activity {
     private volatile String initialBookTitle = "";
     private volatile String initialBookAuthor = "";
     private volatile String initialBookCover = "";
+    private int restoredChapterIndexFromState = -1;
+    private int restoredPageIndexFromState = 0;
     private boolean isActivityDestroyedCompat() {
         return android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed();
     }
@@ -346,13 +348,30 @@ public class ReaderActivity extends Activity {
 
         bookUuid = getIntent().getStringExtra("book_uuid");
         bookTitle = getIntent().getStringExtra("book_title");
-        initialBookTitle = bookTitle != null ? bookTitle : "";
         String intentAuthor = getIntent().getStringExtra("book_author");
-        initialBookAuthor = intentAuthor != null ? intentAuthor : "";
         String intentCover = getIntent().getStringExtra("book_cover");
+        if (savedInstanceState != null) {
+            if (bookUuid == null || bookUuid.isEmpty()) {
+                bookUuid = savedInstanceState.getString("state_book_uuid");
+            }
+            if (bookTitle == null || bookTitle.isEmpty()) {
+                bookTitle = savedInstanceState.getString("state_book_title");
+            }
+            if (intentAuthor == null || intentAuthor.isEmpty()) {
+                intentAuthor = savedInstanceState.getString("state_book_author");
+            }
+            if (intentCover == null || intentCover.isEmpty()) {
+                intentCover = savedInstanceState.getString("state_book_cover");
+            }
+            restoredChapterIndexFromState = savedInstanceState.getInt("state_chapter_index", -1);
+            restoredPageIndexFromState = savedInstanceState.getInt("state_page_index", 0);
+        }
+        initialBookTitle = bookTitle != null ? bookTitle : "";
+        initialBookAuthor = intentAuthor != null ? intentAuthor : "";
         initialBookCover = intentCover != null ? intentCover : "";
         com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().resetBookSessionCounters();
         isLocalOnlyBook = getIntent().getBooleanExtra(EXTRA_LOCAL_ONLY_BOOK, false)
+                || (savedInstanceState != null && savedInstanceState.getBoolean("state_local_only", false))
                 || LOCAL_USER_GUIDE_UUID.equals(bookUuid);
         String intentAudioUuid = getIntent().getStringExtra("linked_audio_uuid");
         if (intentAudioUuid != null && !intentAudioUuid.trim().isEmpty()) {
@@ -4954,6 +4973,15 @@ public class ReaderActivity extends Activity {
         int intentChapter = getIntent().getIntExtra("book_chapter", -1);
         int intentParagraph = getIntent().getIntExtra("book_paragraph", 0);
 
+        if (p == null && restoredChapterIndexFromState >= 0) {
+            targetChapter = Math.max(0, Math.min(restoredChapterIndexFromState, Math.max(0, chapters.size() - 1)));
+            targetPage = Math.max(0, restoredPageIndexFromState);
+            currentChapterIndex = targetChapter;
+            currentPageIndex = targetPage;
+            loadChapter(currentChapterIndex, currentPageIndex);
+            return;
+        }
+
         if (p != null) {
             percent = p.getPercent();
             sessionOpenLocalTs = p.getTimestamp();
@@ -7453,6 +7481,23 @@ public class ReaderActivity extends Activity {
                 }
             }
         });
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        if (!isInitialLoading && !isPaginating && userHasInteracted) {
+            saveLocalProgressOnly();
+        }
+        super.onSaveInstanceState(outState);
+        if (outState != null) {
+            outState.putString("state_book_uuid", bookUuid);
+            outState.putString("state_book_title", bookTitle);
+            outState.putString("state_book_author", initialBookAuthor);
+            outState.putString("state_book_cover", initialBookCover);
+            outState.putBoolean("state_local_only", isLocalOnlyBook);
+            outState.putInt("state_chapter_index", currentChapterIndex);
+            outState.putInt("state_page_index", currentPageIndex);
+        }
     }
 
     @Override

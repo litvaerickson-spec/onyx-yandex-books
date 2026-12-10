@@ -1026,6 +1026,32 @@ public class DeviceRuntimeHarness {
             }
         }
         System.out.println("[harness] v2.1.0 ServerTimeClock, ProgressOutboxController & TeXHyphenator Dalvik/ART: OK");
+
+        // 4. Phase 1 AtomicFileCompat crash-safe write + .bak fallback recovery on Dalvik/ART
+        File workTmp = new File("/data/local/tmp");
+        if (!workTmp.exists() || !workTmp.canWrite()) {
+            workTmp = new File(System.getProperty("java.io.tmpdir", "/data/local/tmp"));
+        }
+        File atomicTarget = new File(workTmp, "phase1_atomic_test.txt");
+        File atomicBak = new File(workTmp, "phase1_atomic_test.txt.bak");
+        try {
+            boolean wr = com.onyx.yandexbooks.core.storage.AtomicFileCompat.writeUtf8(atomicTarget, "v1-payload");
+            check(wr && atomicTarget.exists(), "AtomicFileCompat initial write must succeed");
+            check("v1-payload".equals(com.onyx.yandexbooks.core.storage.AtomicFileCompat.readUtf8(atomicTarget, 4096)),
+                    "AtomicFileCompat readUtf8 mismatch");
+            // Simulate swap crash: remove target and leave .bak
+            check(atomicTarget.delete(), "Test setup delete");
+            java.io.FileOutputStream bf = new java.io.FileOutputStream(atomicBak);
+            bf.write("bak-recovered".getBytes("UTF-8"));
+            bf.close();
+            check("bak-recovered".equals(com.onyx.yandexbooks.core.storage.AtomicFileCompat.readUtf8(atomicTarget, 4096)),
+                    "AtomicFileCompat must recover from .bak when primary is missing");
+            com.onyx.yandexbooks.core.storage.AtomicFileCompat.deleteWithBackup(atomicTarget);
+            check(!atomicTarget.exists() && !atomicBak.exists(), "deleteWithBackup must remove both files");
+        } finally {
+            com.onyx.yandexbooks.core.storage.AtomicFileCompat.deleteWithBackup(atomicTarget);
+        }
+        System.out.println("[harness] Phase 1 AtomicFileCompat & .bak recovery Dalvik/ART: OK");
     }
 
     public static void main(String[] args) throws Exception {
