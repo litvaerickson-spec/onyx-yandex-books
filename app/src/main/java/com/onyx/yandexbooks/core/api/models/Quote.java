@@ -1,5 +1,7 @@
 package com.onyx.yandexbooks.core.api.models;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.Serializable;
 
 /**
@@ -8,14 +10,14 @@ import java.io.Serializable;
 public class Quote implements Serializable {
     private static final long serialVersionUID = 1L;
     public long id;
-    public String bookUuid;
-    public String quoteUuid;
+    public @Nullable String bookUuid;
+    public @Nullable String quoteUuid;
     public int chapterIndex;
     public int startOffset;
     public int endOffset;
-    public String cfi;
-    public String text;
-    public String note;
+    public @Nullable String cfi;
+    public @Nullable String text;
+    public @Nullable String note;
     public long createdAt;
     public boolean synced;
 

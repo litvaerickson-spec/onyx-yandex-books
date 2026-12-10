@@ -3,6 +3,8 @@ package com.onyx.yandexbooks.core.auth;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Хранилище токенов авторизации OAuth.
  */
@@ -17,17 +19,19 @@ public class TokenStorage {
     private static final java.util.concurrent.atomic.AtomicLong AUTH_SESSION_EPOCH =
             new java.util.concurrent.atomic.AtomicLong(1L);
 
-    private final SharedPreferences prefs;
-    private String inMemoryAccessToken;
-    private String inMemoryRefreshToken;
+    private final @Nullable SharedPreferences prefs;
+    private @Nullable String inMemoryAccessToken;
+    private @Nullable String inMemoryRefreshToken;
     private long inMemoryExpiresAt;
     private String inMemoryUserLogin = "";
 
     public TokenStorage(Context context) {
         this.prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        this.inMemoryAccessToken = null;
+        this.inMemoryRefreshToken = null;
     }
 
-    private TokenStorage(String inMemoryAccessToken, String inMemoryUserLogin) {
+    private TokenStorage(@Nullable String inMemoryAccessToken, @Nullable String inMemoryUserLogin) {
         this.prefs = null;
         this.inMemoryAccessToken = inMemoryAccessToken;
         this.inMemoryRefreshToken = "";
@@ -60,11 +64,11 @@ public class TokenStorage {
         AUTH_SESSION_EPOCH.incrementAndGet();
     }
 
-    public synchronized String getAccessToken() {
+    public synchronized @Nullable String getAccessToken() {
         return prefs != null ? prefs.getString(KEY_ACCESS_TOKEN, null) : inMemoryAccessToken;
     }
 
-    public synchronized String getRefreshToken() {
+    public synchronized @Nullable String getRefreshToken() {
         return prefs != null ? prefs.getString(KEY_REFRESH_TOKEN, null) : inMemoryRefreshToken;
     }
 
@@ -94,7 +98,7 @@ public class TokenStorage {
         }
     }
 
-    public synchronized void setUserLogin(String login) {
+    public synchronized void setUserLogin(@Nullable String login) {
         if (prefs == null) {
             inMemoryUserLogin = login != null ? login : "";
         } else {

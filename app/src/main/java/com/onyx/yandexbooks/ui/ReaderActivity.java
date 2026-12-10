@@ -49,6 +49,8 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 
 import com.onyx.yandexbooks.R;
+import com.onyx.yandexbooks.core.reader.ReaderSessionFSM;
+import com.onyx.yandexbooks.ui.reader.ReaderTapZoneController;
 import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
 import com.onyx.yandexbooks.core.api.models.Book;
 import com.onyx.yandexbooks.core.api.models.Chapter;
@@ -2177,160 +2179,25 @@ public class ReaderActivity extends Activity {
         }
     }
 
+    private final ReaderTapZoneController.Host tapZoneHost = new ReaderTapZoneController.Host() {
+        @Override
+        public void applyEinkDialogWindowFlags(Dialog dialog) {
+            ReaderActivity.this.applyEinkDialogWindowFlags(dialog);
+        }
+
+        @Override
+        public void registerActiveDialog(Dialog dialog) {
+            ReaderActivity.this.registerActiveDialog(dialog);
+        }
+
+        @Override
+        public void applyTapZoneMode(String mode) {
+            ReaderActivity.this.applyTapZoneMode(mode);
+        }
+    };
+
     private void showTapZoneSettingsDialog() {
-        final Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        applyEinkDialogWindowFlags(dialog);
-
-        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float density = dm.density;
-        final LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (14 * density);
-        root.setPadding(pad, pad, pad, pad);
-
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setStroke((int) Math.max(2, 2 * density), Color.BLACK);
-        root.setBackground(bg);
-
-        TextView titleView = new TextView(this);
-        titleView.setText("Зоны касания экрана");
-        titleView.setTextSize(15);
-        titleView.setTypeface(null, Typeface.BOLD);
-        titleView.setTextColor(Color.BLACK);
-        titleView.setPadding(0, 0, 0, (int) (8 * density));
-        root.addView(titleView);
-
-        final com.onyx.yandexbooks.core.eink.EinkScrollView scroll = new com.onyx.yandexbooks.core.eink.EinkScrollView(this);
-        scroll.setVerticalScrollBarEnabled(true);
-        LinearLayout listContent = new LinearLayout(this);
-        listContent.setOrientation(LinearLayout.VERTICAL);
-
-        String cur = typographyConfig.getTapZoneMode();
-        final String[] modes = new String[]{
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ZONE_STANDARD,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ZONE_LEFT_HANDED,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ZONE_TOP_BACK_BOTTOM_FWD,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ZONE_CUSTOM
-        };
-        final String[] labels = new String[]{
-                "Стандарт (Лево=Назад, Право=Вперед)",
-                "Для левшей (Лево верх/низ=Вперед, центр=Назад)",
-                "Верх / Низ (Верх=Назад, Низ=Вперед)",
-                "Пользовательская сетка 3×3"
-        };
-
-        for (int i = 0; i < modes.length; i++) {
-            final String m = modes[i];
-            boolean selected = m.equalsIgnoreCase(cur);
-            Button btn = new Button(this);
-            btn.setText((selected ? "✓ " : "") + labels[i]);
-            btn.setTextSize(12.5f);
-            btn.setTypeface(null, Typeface.BOLD);
-            btn.setTextColor(selected ? Color.WHITE : Color.BLACK);
-            btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            btn.setBackgroundResource(selected ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
-            btn.setMinHeight((int) (42 * density));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(0, (int) (4 * density), 0, (int) (4 * density));
-            btn.setLayoutParams(lp);
-            int pH = (int) (10 * density);
-            int pV = (int) (6 * density);
-            btn.setPadding(pH, pV, pH, pV);
-            btn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    applyTapZoneMode(m);
-                    dialog.dismiss();
-                    if (com.onyx.yandexbooks.core.storage.AppSettings.TAP_ZONE_CUSTOM.equalsIgnoreCase(m)) {
-                        showCustomTapZoneGridDialog();
-                    }
-                }
-            });
-            listContent.addView(btn);
-        }
-
-        scroll.addView(listContent);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout bottomRow = new LinearLayout(this);
-        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        brLp.setMargins(0, (int) (8 * density), 0, 0);
-        bottomRow.setLayoutParams(brLp);
-
-        Button btnEditGrid = new Button(this);
-        btnEditGrid.setText("Настроить сетку 3×3");
-        btnEditGrid.setTextSize(12);
-        btnEditGrid.setTypeface(null, Typeface.BOLD);
-        btnEditGrid.setTextColor(Color.BLACK);
-        btnEditGrid.setBackgroundResource(R.drawable.btn_eink);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, (int) (40 * density), 1.0f);
-        gLp.setMargins(0, 0, (int) (6 * density), 0);
-        btnEditGrid.setLayoutParams(gLp);
-        btnEditGrid.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                showCustomTapZoneGridDialog();
-            }
-        });
-        bottomRow.addView(btnEditGrid);
-
-        Button btnClose = new Button(this);
-        btnClose.setText("Закрыть");
-        btnClose.setTextSize(12);
-        btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
-        btnClose.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (int) (40 * density)));
-        btnClose.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-            }
-        });
-        bottomRow.addView(btnClose);
-        root.addView(bottomRow);
-
-        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
-        dialog.setContentView(root);
-        final int maxW = (int) (dm.widthPixels * 0.90f);
-        final int maxH = (int) (dm.heightPixels * 0.90f);
-        root.measure(
-                View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(maxH * 2, View.MeasureSpec.AT_MOST)
-        );
-        final boolean needScroll = root.getMeasuredHeight() > maxH;
-        if (needScroll) {
-            scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-        }
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
-            @Override
-            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
-                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
-                        scroll.pageScrollEink(down);
-                    }
-                    return true;
-                }
-                return false;
-            }
-        });
-        registerActiveDialog(dialog);
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-        EpdController.requestFullRefresh(ReaderActivity.this, root);
+        ReaderTapZoneController.showTapZoneSettingsDialog(this, tapZoneHost, typographyConfig);
     }
 
     private void applyTapZoneMode(String mode) {
@@ -2344,236 +2211,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showCustomTapZoneGridDialog() {
-        final Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        applyEinkDialogWindowFlags(dialog);
-
-        final String[] zones = appSettings.getCustomTapZones();
-        final Button[] cellButtons = new Button[9];
-
-        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float density = dm.density;
-        final LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (14 * density);
-        root.setPadding(pad, pad, pad, pad);
-
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setStroke((int) Math.max(2, 2 * density), Color.BLACK);
-        root.setBackground(bg);
-
-        TextView titleView = new TextView(this);
-        titleView.setText("Кастомная сетка тапов (3×3)");
-        titleView.setTextSize(15);
-        titleView.setTypeface(null, Typeface.BOLD);
-        titleView.setTextColor(Color.BLACK);
-        root.addView(titleView);
-
-        TextView subView = new TextView(this);
-        subView.setText("Нажмите на любую из 9 зон для смены действия:");
-        subView.setTextSize(12);
-        subView.setTextColor(Color.BLACK);
-        subView.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
-        root.addView(subView);
-
-        final com.onyx.yandexbooks.core.eink.EinkScrollView scroll = new com.onyx.yandexbooks.core.eink.EinkScrollView(this);
-        scroll.setVerticalScrollBarEnabled(true);
-        LinearLayout gridContent = new LinearLayout(this);
-        gridContent.setOrientation(LinearLayout.VERTICAL);
-
-        for (int r = 0; r < 3; r++) {
-            LinearLayout rowLayout = new LinearLayout(this);
-            rowLayout.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (58 * density));
-            rLp.setMargins(0, (int) (2 * density), 0, (int) (2 * density));
-            rowLayout.setLayoutParams(rLp);
-
-            for (int c = 0; c < 3; c++) {
-                final int idx = r * 3 + c;
-                final Button cellBtn = new Button(this);
-                cellButtons[idx] = cellBtn;
-                cellBtn.setText(formatTapActionShortLabel(zones[idx]));
-                cellBtn.setTextSize(11);
-                cellBtn.setTypeface(null, Typeface.BOLD);
-                cellBtn.setTextColor(Color.BLACK);
-                cellBtn.setBackgroundResource(R.drawable.btn_eink);
-                cellBtn.setPadding((int) (4 * density), 0, (int) (4 * density), 0);
-                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
-                cLp.setMargins((int) (2 * density), 0, (int) (2 * density), 0);
-                cellBtn.setLayoutParams(cLp);
-                cellBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        zones[idx] = cycleTapZoneAction(zones[idx]);
-                        cellBtn.setText(formatTapActionShortLabel(zones[idx]));
-                    }
-                });
-                rowLayout.addView(cellBtn);
-            }
-            gridContent.addView(rowLayout);
-        }
-
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prLp.setMargins(0, (int) (8 * density), 0, (int) (4 * density));
-        presetRow.setLayoutParams(prLp);
-
-        Button btnPresetStd = new Button(this);
-        btnPresetStd.setText("Шаблон: Правша");
-        btnPresetStd.setTextSize(11);
-        btnPresetStd.setTextColor(Color.BLACK);
-        btnPresetStd.setBackgroundResource(R.drawable.btn_eink);
-        LinearLayout.LayoutParams p1Lp = new LinearLayout.LayoutParams(0, (int) (36 * density), 1.0f);
-        p1Lp.setMargins(0, 0, (int) (4 * density), 0);
-        btnPresetStd.setLayoutParams(p1Lp);
-        btnPresetStd.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String[] std = new String[]{
-                        "prev", "menu", "next",
-                        "prev", "menu", "next",
-                        "prev", "menu", "next"
-                };
-                for (int i = 0; i < 9; i++) {
-                    zones[i] = std[i];
-                    cellButtons[i].setText(formatTapActionShortLabel(zones[i]));
-                }
-            }
-        });
-        presetRow.addView(btnPresetStd);
-
-        Button btnPresetLeft = new Button(this);
-        btnPresetLeft.setText("Шаблон: Левша");
-        btnPresetLeft.setTextSize(11);
-        btnPresetLeft.setTextColor(Color.BLACK);
-        btnPresetLeft.setBackgroundResource(R.drawable.btn_eink);
-        btnPresetLeft.setLayoutParams(new LinearLayout.LayoutParams(0, (int) (36 * density), 1.0f));
-        btnPresetLeft.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String[] left = new String[]{
-                        "next", "menu", "next",
-                        "prev", "menu", "next",
-                        "next", "menu", "next"
-                };
-                for (int i = 0; i < 9; i++) {
-                    zones[i] = left[i];
-                    cellButtons[i].setText(formatTapActionShortLabel(zones[i]));
-                }
-            }
-        });
-        presetRow.addView(btnPresetLeft);
-        gridContent.addView(presetRow);
-
-        scroll.addView(gridContent);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        arLp.setMargins(0, (int) (4 * density), 0, 0);
-        actionRow.setLayoutParams(arLp);
-
-        Button btnSave = new Button(this);
-        btnSave.setText("Сохранить и включить 3×3");
-        btnSave.setTextSize(12);
-        btnSave.setTypeface(null, Typeface.BOLD);
-        btnSave.setTextColor(Color.BLACK);
-        btnSave.setBackgroundResource(R.drawable.btn_eink_primary);
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, (int) (40 * density), 1.0f);
-        sLp.setMargins(0, 0, (int) (6 * density), 0);
-        btnSave.setLayoutParams(sLp);
-        btnSave.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                appSettings.setCustomTapZones(zones);
-                applyTapZoneMode(com.onyx.yandexbooks.core.storage.AppSettings.TAP_ZONE_CUSTOM);
-                dialog.dismiss();
-            }
-        });
-        actionRow.addView(btnSave);
-
-        Button btnCancel = new Button(this);
-        btnCancel.setText("Отмена");
-        btnCancel.setTextSize(12);
-        btnCancel.setTextColor(Color.BLACK);
-        btnCancel.setBackgroundResource(R.drawable.btn_eink);
-        btnCancel.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (int) (40 * density)));
-        btnCancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-            }
-        });
-        actionRow.addView(btnCancel);
-        root.addView(actionRow);
-
-        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
-        dialog.setContentView(root);
-        final int maxW = (int) (dm.widthPixels * 0.90f);
-        final int maxH = (int) (dm.heightPixels * 0.90f);
-        root.measure(
-                View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(maxH * 2, View.MeasureSpec.AT_MOST)
-        );
-        final boolean needScroll = root.getMeasuredHeight() > maxH;
-        if (needScroll) {
-            scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-        }
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
-            @Override
-            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
-                if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                        || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                        boolean down = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
-                        scroll.pageScrollEink(down);
-                    }
-                    return true;
-                }
-                return false;
-            }
-        });
-        registerActiveDialog(dialog);
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(maxW, needScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-        EpdController.requestFullRefresh(ReaderActivity.this, root);
-    }
-
-    private static String cycleTapZoneAction(String cur) {
-        String[] order = new String[]{
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_NEXT,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_PREV,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_MENU,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_TOC,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_BOOKMARK,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_REFRESH,
-                com.onyx.yandexbooks.core.storage.AppSettings.TAP_ACTION_NONE
-        };
-        for (int i = 0; i < order.length; i++) {
-            if (order[i].equalsIgnoreCase(cur)) {
-                return order[(i + 1) % order.length];
-            }
-        }
-        return order[0];
-    }
-
-    private static String formatTapActionShortLabel(String action) {
-        if ("next".equalsIgnoreCase(action)) return "Вперед →";
-        if ("prev".equalsIgnoreCase(action)) return "← Назад";
-        if ("menu".equalsIgnoreCase(action)) return "Меню";
-        if ("toc".equalsIgnoreCase(action)) return "Оглавл.";
-        if ("bookmark".equalsIgnoreCase(action)) return "Закладка";
-        if ("refresh".equalsIgnoreCase(action)) return "Обновить";
-        return "Пусто";
+        ReaderTapZoneController.showCustomTapZoneGridDialog(this, tapZoneHost, appSettings);
     }
 
     private void updateTextAlignButtonText() {
@@ -4413,18 +4051,10 @@ public class ReaderActivity extends Activity {
 
     private double estimatePercentForChapter(int targetChapter) {
         if (chapters == null || chapters.isEmpty() || targetChapter <= 0) return 0.0;
-        int clamped = Math.min(targetChapter, chapters.size() - 1);
         if (chapterLengths == null || chapterLengths.length != chapters.size()) {
             calculateChapterLengths();
         }
-        if (chapterLengths != null && chapterLengths.length == chapters.size() && totalBookLength > 0) {
-            long acc = 0L;
-            for (int i = 0; i < clamped; i++) {
-                acc += chapterLengths[i];
-            }
-            return Math.min(98.9, Math.max(0.1, ((double) acc * 100.0) / (double) totalBookLength));
-        }
-        return Math.min(98.9, Math.max(0.1, ((double) clamped * 100.0) / (double) chapters.size()));
+        return ReaderSessionFSM.estimatePercentForChapter(targetChapter, chapters.size(), chapterLengths, totalBookLength);
     }
 
     private EpubParser.TocNode findTocNodeByTargetHref(List<EpubParser.TocNode> nodes, String rawTarget) {
@@ -6611,30 +6241,10 @@ public class ReaderActivity extends Activity {
     }
 
     private double calculateStablePercentForChapterPos(int chIdx, int charOffsetInCh, int chRawLen, int pIdx, int pCount) {
-        if (chapters != null && !chapters.isEmpty() && chIdx >= chapters.size() - 1
-                && pCount > 0 && pIdx >= pCount - 1) {
-            return 100.0;
-        }
-        if (totalBookLength > 0 && chapterLengths != null && chIdx >= 0 && chIdx < chapterLengths.length) {
-            long preceding = 0L;
-            for (int i = 0; i < chIdx; i++) {
-                preceding += chapterLengths[i];
-            }
-            double chFrac;
-            if (chRawLen > 0 && charOffsetInCh > 0) {
-                chFrac = Math.max(0.0, Math.min(1.0, (double) charOffsetInCh / (double) chRawLen));
-            } else if (pCount > 0) {
-                chFrac = Math.max(0.0, Math.min(1.0, (double) (pIdx + 1) / (double) pCount));
-            } else {
-                chFrac = 0.0;
-            }
-            double bytesPos = (double) preceding + chFrac * (double) chapterLengths[chIdx];
-            double p = (bytesPos / (double) totalBookLength) * 100.0;
-            return Math.min(100.0, Math.max(0.0, p));
-        }
-        if (totalBookPages <= 0) return 0.0;
-        double p = ((double) globalPageIndex / (double) totalBookPages) * 100.0;
-        return Math.min(100.0, Math.max(0.0, p));
+        int totalCh = (chapters != null) ? chapters.size() : 0;
+        return ReaderSessionFSM.calculateStablePercent(
+                chIdx, totalCh, chapterLengths, totalBookLength,
+                charOffsetInCh, chRawLen, pIdx, pCount, globalPageIndex, totalBookPages);
     }
 
     private double calculateCurrentGlobalPercent() {
@@ -7243,11 +6853,10 @@ public class ReaderActivity extends Activity {
 
     private boolean isProtectedFinishedPreview(double currentPercent) {
         if (isLocalOnlyBook || dbHelper == null || bookUuid == null || bookUuid.isEmpty()) return false;
-        if (currentPercent >= 99.0) return false;
         Book existing = dbHelper.getBookByUuid(bookUuid);
-        if (existing == null || !"done".equalsIgnoreCase(existing.getShelfType())) return false;
+        String shelf = existing != null ? existing.getShelfType() : null;
         long activeMs = com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().getCumulativeBookActiveMs();
-        return activeMs < com.onyx.yandexbooks.core.sync.ProgressOutboxController.REOPEN_FINISHED_THRESHOLD_MS;
+        return ReaderSessionFSM.isProtectedFinishedPreview(isLocalOnlyBook, shelf, currentPercent, activeMs);
     }
 
     private void saveLocalProgressOnly() {
@@ -7277,30 +6886,26 @@ public class ReaderActivity extends Activity {
         if (isLocalOnlyBook || dbHelper == null || bookUuid == null || bookUuid.isEmpty()) return;
         Book existing = dbHelper.getBookByUuid(bookUuid);
         long activeMs = com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().getCumulativeBookActiveMs();
-        if (existing == null) {
-            double progressDelta = Math.abs(currentPercent - sessionOpenLocalPct);
-            if (currentPercent <= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_MAX_PERCENT
-                    && (activeMs > com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS
-                    || progressDelta > com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_PROGRESS_DELTA_PCT)) {
-                Book nb = new Book(bookUuid, initialBookTitle, initialBookAuthor, initialBookCover);
-                nb.setDownloaded(true);
-                if (docUuid != null && !docUuid.isEmpty()) nb.setDocumentUuid(docUuid);
-                if (cfi != null && !cfi.isEmpty()) nb.setCfi(cfi);
-                nb.setPercent(currentPercent);
-                dbHelper.upsertPendingBookToLibrary(nb, "reading");
-                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("auto_add_to_library");
-            }
-            return;
-        }
-        String shelf = existing.getShelfType();
-        if ("to_read".equals(shelf)) {
-            if (userHasInteracted) {
-                dbHelper.markBookLocalStatus(bookUuid, "reading", "pending", calibratedNowMs);
-                com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("move_to_in_progress");
-            }
-        } else if ("done".equals(shelf)
-                && currentPercent < 99.5
-                && activeMs >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.REOPEN_FINISHED_THRESHOLD_MS) {
+        ReaderSessionFSM.CardTransitionAction action = ReaderSessionFSM.decideAutoCardTransition(
+                isLocalOnlyBook,
+                existing != null,
+                existing != null ? existing.getShelfType() : null,
+                userHasInteracted,
+                currentPercent,
+                sessionOpenLocalPct,
+                activeMs);
+        if (action == ReaderSessionFSM.CardTransitionAction.AUTO_ADD_TO_READING) {
+            Book nb = new Book(bookUuid, initialBookTitle, initialBookAuthor, initialBookCover);
+            nb.setDownloaded(true);
+            if (docUuid != null && !docUuid.isEmpty()) nb.setDocumentUuid(docUuid);
+            if (cfi != null && !cfi.isEmpty()) nb.setCfi(cfi);
+            nb.setPercent(currentPercent);
+            dbHelper.upsertPendingBookToLibrary(nb, "reading");
+            com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("auto_add_to_library");
+        } else if (action == ReaderSessionFSM.CardTransitionAction.MOVE_TO_IN_PROGRESS) {
+            dbHelper.markBookLocalStatus(bookUuid, "reading", "pending", calibratedNowMs);
+            com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("move_to_in_progress");
+        } else if (action == ReaderSessionFSM.CardTransitionAction.REOPEN_FINISHED) {
             dbHelper.markBookLocalStatus(bookUuid, "reading", "pending", calibratedNowMs);
             com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).triggerDirtyPush("reopen_finished");
         }
@@ -7384,7 +6989,7 @@ public class ReaderActivity extends Activity {
         if (!isLocalOnlyBook) {
             autoSaveHandler.postDelayed(periodicOutboxFlushRunnable, 60_000L);
             long elapsedNow = android.os.SystemClock.elapsedRealtime();
-            if (lastBackgroundElapsedMs > 0L && (elapsedNow - lastBackgroundElapsedMs) >= 900_000L
+            if (ReaderSessionFSM.shouldQuickSyncOnResume(elapsedNow, lastBackgroundElapsedMs)
                     && isNetworkAvailable() && dbHelper != null && apiClient != null) {
                 triggerForegroundResumeQuickSync();
             }

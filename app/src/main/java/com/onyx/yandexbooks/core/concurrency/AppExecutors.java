@@ -5,6 +5,8 @@ import android.os.Looper;
 
 import com.onyx.yandexbooks.core.diag.DiagLogger;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -21,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class AppExecutors {
 
     private static final String TAG = "AppExecutors";
-    private static volatile AppExecutors instance;
+    private static volatile @Nullable AppExecutors instance;
 
     private final ExecutorService dbWriteExecutor;
     private final ExecutorService syncExecutor;
@@ -32,7 +34,7 @@ public final class AppExecutors {
     private final ExecutorService ioExecutor;
     private final ExecutorService updateCheckExecutor;
     private final ExecutorService updateDownloadExecutor;
-    private final Handler mainHandler;
+    private final @Nullable Handler mainHandler;
 
     private AppExecutors() {
         this.dbWriteExecutor = newSingleDaemonExecutor("ybooks-db-write");
@@ -158,7 +160,7 @@ public final class AppExecutors {
         return updateDownloadExecutor;
     }
 
-    public void postToMain(Runnable r) {
+    public void postToMain(@Nullable Runnable r) {
         if (r == null) return;
         if (mainHandler != null) {
             mainHandler.post(r);

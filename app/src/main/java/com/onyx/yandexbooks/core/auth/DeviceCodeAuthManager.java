@@ -6,6 +6,7 @@ import android.util.Log;
 
 import com.onyx.yandexbooks.core.network.HttpClientFactory;
 
+import org.jspecify.annotations.Nullable;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -52,13 +53,13 @@ public class DeviceCodeAuthManager {
             new java.util.concurrent.atomic.AtomicInteger(0);
     private final java.util.concurrent.atomic.AtomicInteger pollGeneration =
             new java.util.concurrent.atomic.AtomicInteger(0);
-    private volatile Call activePollCall;
+    private volatile @Nullable Call activePollCall;
 
     public DeviceCodeAuthManager(TokenStorage tokenStorage) {
         this(tokenStorage, "");
     }
 
-    public DeviceCodeAuthManager(TokenStorage tokenStorage, String clientSecret) {
+    public DeviceCodeAuthManager(TokenStorage tokenStorage, @Nullable String clientSecret) {
         this.httpClient = HttpClientFactory.getClient();
         this.tokenStorage = tokenStorage;
         this.clientSecret = clientSecret != null ? clientSecret : "";

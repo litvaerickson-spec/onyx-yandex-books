@@ -2,6 +2,8 @@ package com.onyx.yandexbooks.core.util;
 
 import android.database.Cursor;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.Closeable;
 import java.io.File;
 
@@ -13,7 +15,7 @@ public final class IoQuietly {
 
     private IoQuietly() {}
 
-    public static void close(Closeable c) {
+    public static void close(@Nullable Closeable c) {
         if (c != null) {
             try {
                 c.close();
@@ -24,7 +26,7 @@ public final class IoQuietly {
         }
     }
 
-    public static void close(Cursor c) {
+    public static void close(@Nullable Cursor c) {
         if (c != null) {
             try {
                 c.close();
@@ -34,7 +36,7 @@ public final class IoQuietly {
         }
     }
 
-    public static void close(java.util.zip.ZipFile zf) {
+    public static void close(java.util.zip.@Nullable ZipFile zf) {
         if (zf != null) {
             try {
                 zf.close();
@@ -44,7 +46,7 @@ public final class IoQuietly {
         }
     }
 
-    public static void dismiss(android.app.Dialog dialog) {
+    public static void dismiss(android.app.@Nullable Dialog dialog) {
         if (dialog != null) {
             try {
                 if (dialog.isShowing()) {
@@ -56,7 +58,7 @@ public final class IoQuietly {
         }
     }
 
-    public static void cancel(okhttp3.Call call) {
+    public static void cancel(okhttp3.@Nullable Call call) {
         if (call != null) {
             try {
                 call.cancel();
@@ -66,7 +68,7 @@ public final class IoQuietly {
         }
     }
 
-    public static void endTransaction(android.database.sqlite.SQLiteDatabase db) {
+    public static void endTransaction(android.database.sqlite.@Nullable SQLiteDatabase db) {
         if (db != null) {
             try {
                 db.endTransaction();
@@ -76,7 +78,7 @@ public final class IoQuietly {
         }
     }
 
-    public static boolean delete(File file) {
+    public static boolean delete(@Nullable File file) {
         if (file == null || !file.exists()) {
             return false;
         }

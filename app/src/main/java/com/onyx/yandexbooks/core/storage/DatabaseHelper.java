@@ -10,6 +10,8 @@ import com.onyx.yandexbooks.core.api.models.Book;
 import com.onyx.yandexbooks.core.api.models.Chapter;
 import com.onyx.yandexbooks.core.api.models.Quote;
 import com.onyx.yandexbooks.core.api.models.ReadingProgress;
+import com.onyx.yandexbooks.core.storage.dao.BookmarkQuoteDao;
+import com.onyx.yandexbooks.core.storage.dao.DatabaseSchemaManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -56,7 +58,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     private static DatabaseHelper instance;
-    private volatile boolean v13TablesEnsured = false;
+    private final DatabaseSchemaManager schemaManager = new DatabaseSchemaManager();
+    private final BookmarkQuoteDao bookmarkQuoteDao = new BookmarkQuoteDao(this);
 
     public static synchronized DatabaseHelper getInstance(Context context) {
         if (instance == null) {
@@ -78,44 +81,15 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     public void onConfigure(SQLiteDatabase db) {
         super.onConfigure(db);
         if (db == null || db.isReadOnly()) return;
-        applySafePragmas(db);
-    }
-
-    private static void applySafePragmas(SQLiteDatabase db) {
-        String[] pragmas = new String[]{
-                "PRAGMA busy_timeout=5000",
-                "PRAGMA wal_autocheckpoint=1000"
-        };
-        for (int i = 0; i < pragmas.length; i++) {
-            Cursor c = null;
-            try {
-                c = db.rawQuery(pragmas[i], null);
-                if (c != null) {
-                    c.moveToFirst();
-                }
-            } catch (Throwable pragmaErr) {
-                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "PRAGMA skipped: " + pragmaErr.getMessage());
-            } finally {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-            }
-        }
+        DatabaseSchemaManager.applySafePragmas(db);
     }
 
     public synchronized boolean runQuickIntegrityCheck() {
-        Cursor c = null;
         try {
-            SQLiteDatabase db = getReadableDatabase();
-            c = db.rawQuery("PRAGMA quick_check", null);
-            if (c != null && c.moveToFirst()) {
-                String res = c.getString(0);
-                return "ok".equalsIgnoreCase(res != null ? res.trim() : "");
-            }
-            return false;
+            return schemaManager.runQuickIntegrityCheck(getReadableDatabase());
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.e("DatabaseHelper", "runQuickIntegrityCheck failed", t);
             return false;
-        } finally {
-            com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
     }
 
@@ -134,231 +108,24 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         ensureSchemaMigration(db);
     }
 
-    public static final String[] COLUMN_MIGRATIONS = {
-            "ALTER TABLE books ADD COLUMN card_id TEXT",
-            "ALTER TABLE books ADD COLUMN annotation TEXT",
-            "ALTER TABLE books ADD COLUMN document_uuid TEXT",
-            "ALTER TABLE books ADD COLUMN cfi TEXT",
-            "ALTER TABLE progress ADD COLUMN document_uuid TEXT",
-            "ALTER TABLE progress ADD COLUMN cfi TEXT",
-            "ALTER TABLE sync_queue ADD COLUMN document_uuid TEXT",
-            "ALTER TABLE sync_queue ADD COLUMN cfi TEXT",
-            "ALTER TABLE bookmarks ADD COLUMN timestamp INTEGER",
-            "ALTER TABLE bookmarks ADD COLUMN created_at INTEGER",
-            "ALTER TABLE chapters ADD COLUMN original_opf_spine_index INTEGER DEFAULT -1",
-            "ALTER TABLE chapters ADD COLUMN opf_item_id TEXT",
-            "ALTER TABLE chapters ADD COLUMN char_count INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN file_url TEXT",
-            "ALTER TABLE books ADD COLUMN is_user_book INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN linked_audio_uuid TEXT",
-            "ALTER TABLE books ADD COLUMN audio_percent REAL DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN series_uuid TEXT",
-            "ALTER TABLE books ADD COLUMN series_title TEXT",
-            "ALTER TABLE books ADD COLUMN series_order INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN series_order_label TEXT",
-            "ALTER TABLE books ADD COLUMN series_total INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN author_uuids TEXT",
-            "ALTER TABLE progress ADD COLUMN linked_audio_uuid TEXT",
-            "ALTER TABLE progress ADD COLUMN audio_percent REAL DEFAULT 0",
-            "ALTER TABLE progress ADD COLUMN audio_updated_at INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN changes_count INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN local_status TEXT DEFAULT 'updated'",
-            "ALTER TABLE books ADD COLUMN updated_at INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN added_at INTEGER DEFAULT 0",
-            "ALTER TABLE books ADD COLUMN manually_removed_download INTEGER DEFAULT 0"
-    };
+    public static final List<String> COLUMN_MIGRATIONS = DatabaseSchemaManager.COLUMN_MIGRATIONS;
 
-    public static final String CHAPTERS_COMPOSITE_DDL =
-            "CREATE TABLE IF NOT EXISTS chapters (" +
-                    "id TEXT," +
-                    "book_uuid TEXT," +
-                    "chapter_index INTEGER," +
-                    "title TEXT," +
-                    "content TEXT," +
-                    "is_downloaded INTEGER," +
-                    "original_opf_spine_index INTEGER DEFAULT -1," +
-                    "opf_item_id TEXT," +
-                    "char_count INTEGER DEFAULT 0," +
-                    "PRIMARY KEY (book_uuid, chapter_index)" +
-                    ")";
+    public static final String CHAPTERS_COMPOSITE_DDL = DatabaseSchemaManager.CHAPTERS_COMPOSITE_DDL;
 
     public void ensureSchemaMigration(SQLiteDatabase db) {
-        if (db == null || db.isReadOnly()) return;
-        for (String sql : COLUMN_MIGRATIONS) {
-            try {
-                db.execSQL(sql);
-            } catch (Throwable ignored) {}
-        }
-        ensureV12Tables(db);
-        ensureV13Tables(db);
-        try {
-            db.execSQL("UPDATE books SET is_user_book = 1 WHERE is_user_book = 0 AND (shelf_type = 'user_books' OR (file_url IS NOT NULL AND file_url != ''))");
-        } catch (Throwable ignored) {}
-        // Автовосстановление таблицы chapters, если осталась устаревшая схема с одиночным id TEXT PRIMARY KEY
-        Cursor schemaCur = null;
-        try {
-            schemaCur = db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='chapters'", null);
-            if (schemaCur != null && schemaCur.moveToFirst()) {
-                String ddl = schemaCur.getString(0);
-                if (ddl != null && !ddl.contains("PRIMARY KEY (book_uuid, chapter_index)")) {
-                    db.execSQL("DROP TABLE IF EXISTS chapters");
-                    db.execSQL("CREATE TABLE IF NOT EXISTS chapters (" +
-                            "id TEXT," +
-                            "book_uuid TEXT," +
-                            "chapter_index INTEGER," +
-                            "title TEXT," +
-                            "content TEXT," +
-                            "is_downloaded INTEGER," +
-                            "original_opf_spine_index INTEGER DEFAULT -1," +
-                            "opf_item_id TEXT," +
-                            "char_count INTEGER DEFAULT 0," +
-                            "PRIMARY KEY (book_uuid, chapter_index)" +
-                            ")");
-                }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (schemaCur != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(schemaCur);
-            }
-        }
-        ensureHiddenBooksTable(db);
-        ensureBookResetOverridesTable(db);
+        schemaManager.ensureSchemaMigration(db);
     }
 
     private void createTables(SQLiteDatabase db) {
-        // Таблица книг
-        db.execSQL("CREATE TABLE IF NOT EXISTS books (" +
-                "uuid TEXT PRIMARY KEY," +
-                "card_id TEXT," +
-                "title TEXT," +
-                "author TEXT," +
-                "annotation TEXT," +
-                "cover_url TEXT," +
-                "local_cover_path TEXT," +
-                "percent REAL," +
-                "total_chapters INTEGER," +
-                "current_chapter INTEGER," +
-                "current_paragraph INTEGER," +
-                "shelf_type TEXT," +
-                "is_downloaded INTEGER," +
-                "last_read_timestamp INTEGER," +
-                "document_uuid TEXT," +
-                "cfi TEXT," +
-                "file_url TEXT," +
-                "is_user_book INTEGER DEFAULT 0," +
-                "linked_audio_uuid TEXT," +
-                "audio_percent REAL DEFAULT 0," +
-                "audio_updated_at INTEGER DEFAULT 0," +
-                "series_uuid TEXT," +
-                "series_title TEXT," +
-                "series_order INTEGER DEFAULT 0," +
-                "series_order_label TEXT," +
-                "series_total INTEGER DEFAULT 0," +
-                "author_uuids TEXT," +
-                "changes_count INTEGER DEFAULT 0," +
-                "local_status TEXT DEFAULT 'updated'," +
-                "updated_at INTEGER DEFAULT 0," +
-                "added_at INTEGER DEFAULT 0," +
-                "manually_removed_download INTEGER DEFAULT 0" +
-                ")");
-        ensureV12Tables(db);
-        ensureV13Tables(db);
-
-        // Таблица глав (составной ключ исключает перезапись глав при открытии нескольких книг)
-        db.execSQL("CREATE TABLE IF NOT EXISTS chapters (" +
-                "id TEXT," +
-                "book_uuid TEXT," +
-                "chapter_index INTEGER," +
-                "title TEXT," +
-                "content TEXT," +
-                "is_downloaded INTEGER," +
-                "original_opf_spine_index INTEGER DEFAULT -1," +
-                "opf_item_id TEXT," +
-                "char_count INTEGER DEFAULT 0," +
-                "PRIMARY KEY (book_uuid, chapter_index)" +
-                ")");
-
-        // Таблица прогресса
-        db.execSQL("CREATE TABLE IF NOT EXISTS progress (" +
-                "book_uuid TEXT PRIMARY KEY," +
-                "percent REAL," +
-                "chapter_index INTEGER," +
-                "paragraph_index INTEGER," +
-                "page_index INTEGER," +
-                "timestamp INTEGER," +
-                "is_synced INTEGER," +
-                "document_uuid TEXT," +
-                "cfi TEXT," +
-                "linked_audio_uuid TEXT," +
-                "audio_percent REAL DEFAULT 0," +
-                "audio_updated_at INTEGER DEFAULT 0," +
-                "series_uuid TEXT," +
-                "series_title TEXT," +
-                "series_order INTEGER DEFAULT 0," +
-                "series_order_label TEXT," +
-                "series_total INTEGER DEFAULT 0," +
-                "author_uuids TEXT," +
-                "changes_count INTEGER DEFAULT 0," +
-                "local_status TEXT DEFAULT 'updated'," +
-                "updated_at INTEGER DEFAULT 0," +
-                "added_at INTEGER DEFAULT 0," +
-                "manually_removed_download INTEGER DEFAULT 0" +
-                ")");
-        ensureV12Tables(db);
-        ensureV13Tables(db);
-
-        // Очередь офлайн-синхронизации прогресса
-        db.execSQL("CREATE TABLE IF NOT EXISTS sync_queue (" +
-                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                "book_uuid TEXT," +
-                "percent REAL," +
-                "chapter_index INTEGER," +
-                "paragraph_index INTEGER," +
-                "timestamp INTEGER," +
-                "document_uuid TEXT," +
-                "cfi TEXT" +
-                ")");
-
-        // Закладки и цитаты пользователя
-        ensureBookmarksTable(db);
-        ensureQuotesTable(db);
-        ensureHiddenBooksTable(db);
-        ensurePendingShelfMovesTable(db);
-
-        // Гарантируем наличие всех колонок для баз, обновленных с предыдущих версий
-        ensureSchemaMigration(db);
+        schemaManager.createTables(db);
     }
 
     private void ensureBookmarksTable(SQLiteDatabase db) {
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS bookmarks (" +
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                    "book_uuid TEXT," +
-                    "chapter_index INTEGER," +
-                    "page_index INTEGER," +
-                    "title TEXT," +
-                    "snippet TEXT," +
-                    "timestamp INTEGER," +
-                    "created_at INTEGER" +
-                    ")");
-        } catch (Exception ignored) {}
+        BookmarkQuoteDao.ensureBookmarksTable(db);
     }
 
-    private volatile boolean pendingShelfMovesSchemaChecked = false;
-
     private void ensurePendingShelfMovesTable(SQLiteDatabase db) {
-        if (pendingShelfMovesSchemaChecked) return;
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS pending_shelf_moves (" +
-                    "uuid TEXT PRIMARY KEY," +
-                    "card_id TEXT," +
-                    "target_shelf TEXT," +
-                    "updated_at INTEGER DEFAULT 0" +
-                    ")");
-            pendingShelfMovesSchemaChecked = true;
-        } catch (Exception ignored) {}
+        schemaManager.ensurePendingShelfMovesTable(db);
     }
 
     public synchronized void enqueuePendingShelfMove(String uuid, String cardId, String targetShelf) {
@@ -445,46 +212,11 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     private void ensureHiddenBooksTable(SQLiteDatabase db) {
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS hidden_books (" +
-                    "uuid TEXT PRIMARY KEY," +
-                    "removed_at INTEGER" +
-                    ")");
-        } catch (Exception ignored) {}
+        schemaManager.ensureHiddenBooksTable(db);
     }
 
-    private volatile boolean resetOverridesSchemaChecked = false;
-
     private void ensureBookResetOverridesTable(SQLiteDatabase db) {
-        if (resetOverridesSchemaChecked) return;
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS book_reset_overrides (" +
-                    "uuid TEXT PRIMARY KEY," +
-                    "reset_ts INTEGER," +
-                    "target_shelf TEXT," +
-                    "needs_cloud_reset INTEGER DEFAULT 0" +
-                    ")");
-            boolean hasNeedsCloudReset = false;
-            Cursor c = null;
-            try {
-                c = db.rawQuery("PRAGMA table_info(book_reset_overrides)", null);
-                if (c != null) {
-                    int nameIdx = c.getColumnIndex("name");
-                    while (c.moveToNext()) {
-                        if (nameIdx >= 0 && "needs_cloud_reset".equalsIgnoreCase(c.getString(nameIdx))) {
-                            hasNeedsCloudReset = true;
-                            break;
-                        }
-                    }
-                }
-            } finally {
-                if (c != null) c.close();
-            }
-            if (!hasNeedsCloudReset) {
-                db.execSQL("ALTER TABLE book_reset_overrides ADD COLUMN needs_cloud_reset INTEGER DEFAULT 0");
-            }
-            resetOverridesSchemaChecked = true;
-        } catch (Exception ignored) {}
+        schemaManager.ensureBookResetOverridesTable(db);
     }
 
     private void recordBookResetOverrideInternal(SQLiteDatabase db, String uuid, String targetShelf, long ts) {
@@ -587,30 +319,12 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     private void ensureQuotesTable(SQLiteDatabase db) {
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS quotes (" +
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                    "book_uuid TEXT," +
-                    "quote_uuid TEXT," +
-                    "chapter_index INTEGER," +
-                    "start_offset INTEGER," +
-                    "end_offset INTEGER," +
-                    "cfi TEXT," +
-                    "text TEXT," +
-                    "note TEXT," +
-                    "created_at INTEGER," +
-                    "synced INTEGER DEFAULT 0" +
-                    ")");
-        } catch (Exception e) {
-            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "ensureQuotesTable failed: " + e.getMessage());
-        }
+        BookmarkQuoteDao.ensureQuotesTable(db);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        v13TablesEnsured = false;
-        pendingShelfMovesSchemaChecked = false;
-        resetOverridesSchemaChecked = false;
+        schemaManager.resetEnsuredFlags();
         createTables(db);
         ensureBookmarksTable(db);
         if (oldVersion < 4) {
@@ -674,9 +388,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
     @Override
     public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        v13TablesEnsured = false;
-        pendingShelfMovesSchemaChecked = false;
-        resetOverridesSchemaChecked = false;
+        schemaManager.resetEnsuredFlags();
         ensureSchemaMigration(db);
     }
 
@@ -1769,37 +1481,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     private void ensureV12Tables(SQLiteDatabase db) {
-        if (db == null) return;
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS user_bookshelves (" +
-                    "uuid TEXT PRIMARY KEY," +
-                    "title TEXT," +
-                    "kind TEXT," +
-                    "books_count INTEGER DEFAULT 0," +
-                    "creator_name TEXT," +
-                    "following INTEGER DEFAULT 0," +
-                    "updated_at INTEGER DEFAULT 0" +
-                    ")");
-            db.execSQL("CREATE TABLE IF NOT EXISTS bookshelf_items (" +
-                    "shelf_uuid TEXT," +
-                    "book_uuid TEXT," +
-                    "position INTEGER DEFAULT 0," +
-                    "PRIMARY KEY (shelf_uuid, book_uuid)" +
-                    ")");
-            db.execSQL("CREATE TABLE IF NOT EXISTS series_cache (" +
-                    "series_uuid TEXT PRIMARY KEY," +
-                    "title TEXT," +
-                    "authors TEXT," +
-                    "description TEXT," +
-                    "total_books INTEGER DEFAULT 0," +
-                    "following INTEGER DEFAULT 0," +
-                    "next_book_uuid TEXT," +
-                    "items_json TEXT," +
-                    "updated_at INTEGER DEFAULT 0" +
-                    ")");
-        } catch (Throwable t) {
-            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "ensureSeriesCacheTable failed: " + t.getMessage());
-        }
+        schemaManager.ensureV12Tables(db);
     }
 
     public synchronized void updateBookSeriesAndAuthorMeta(String bookUuid, String seriesUuid, String seriesTitle,
@@ -1999,13 +1681,13 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                                 "UNION SELECT series_uuid AS su FROM series_cache WHERE following = 1" +
                                 ")", null);
             } else if ("followed_authors".equals(shelfType)) {
-                if (!v13TablesEnsured) {
+                if (!schemaManager.isV13TablesEnsured()) {
                     ensureV13Tables(getWritableDatabase());
                 }
                 try {
                     c = db.rawQuery("SELECT COUNT(*) FROM followed_authors", null);
                 } catch (Throwable missingTbl) {
-                    v13TablesEnsured = false;
+                    schemaManager.invalidateV13TablesEnsured();
                     ensureV13Tables(getWritableDatabase());
                     c = db.rawQuery("SELECT COUNT(*) FROM followed_authors", null);
                 }
@@ -2578,292 +2260,58 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     public synchronized long addBookmark(String bookUuid, int chapterIndex, int pageIndex, String title, String snippet) {
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureBookmarksTable(db);
-            ContentValues cv = new ContentValues();
-            cv.put("book_uuid", bookUuid);
-            cv.put("chapter_index", chapterIndex);
-            cv.put("page_index", pageIndex);
-            cv.put("title", title);
-            cv.put("snippet", snippet);
-            cv.put("timestamp", System.currentTimeMillis());
-            return db.insert("bookmarks", null, cv);
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to add bookmark", e);
-            return -1;
-        }
+        return bookmarkQuoteDao.addBookmark(bookUuid, chapterIndex, pageIndex, title, snippet);
     }
 
     public synchronized List<Bookmark> getBookmarks(String bookUuid) {
-        List<Bookmark> list = new ArrayList<>();
-        Cursor c = null;
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureBookmarksTable(db);
-            c = db.rawQuery("SELECT * FROM bookmarks WHERE book_uuid = ? ORDER BY timestamp DESC", new String[]{bookUuid});
-            if (c != null) {
-                while (c.moveToNext()) {
-                    Bookmark b = new Bookmark();
-                    b.id = c.getLong(c.getColumnIndex("id"));
-                    b.bookUuid = c.getString(c.getColumnIndex("book_uuid"));
-                    b.chapterIndex = c.getInt(c.getColumnIndex("chapter_index"));
-                    b.pageIndex = c.getInt(c.getColumnIndex("page_index"));
-                    b.title = c.getString(c.getColumnIndex("title"));
-                    b.snippet = c.getString(c.getColumnIndex("snippet"));
-                    b.timestamp = c.getLong(c.getColumnIndex("timestamp"));
-                    list.add(b);
-                }
-            }
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to get bookmarks", e);
-        } finally {
-            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-        }
-        return list;
+        return bookmarkQuoteDao.getBookmarks(bookUuid);
     }
 
     public synchronized void deleteBookmark(long id) {
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureBookmarksTable(db);
-            db.delete("bookmarks", "id = ?", new String[]{String.valueOf(id)});
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to delete bookmark", e);
-        }
+        bookmarkQuoteDao.deleteBookmark(id);
     }
 
     public synchronized long insertQuote(Quote quote) {
-        if (quote == null || quote.bookUuid == null) return -1;
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureQuotesTable(db);
-            ContentValues cv = new ContentValues();
-            cv.put("book_uuid", quote.bookUuid);
-            cv.put("quote_uuid", quote.quoteUuid != null ? quote.quoteUuid : "");
-            cv.put("chapter_index", quote.chapterIndex);
-            cv.put("start_offset", quote.startOffset);
-            cv.put("end_offset", quote.endOffset);
-            cv.put("cfi", quote.cfi != null ? quote.cfi : "");
-            cv.put("text", quote.text != null ? quote.text : "");
-            cv.put("note", quote.note != null ? quote.note : "");
-            long now = quote.createdAt > 0 ? quote.createdAt : System.currentTimeMillis();
-            cv.put("created_at", now);
-            cv.put("synced", quote.synced ? 1 : 0);
-            long id = db.insert("quotes", null, cv);
-            quote.id = id;
-            quote.createdAt = now;
-            return id;
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to insert quote", e);
-            return -1;
-        }
+        return bookmarkQuoteDao.insertQuote(quote);
     }
 
     public synchronized List<Quote> getQuotesForBook(String bookUuid) {
-        List<Quote> list = new ArrayList<>();
-        if (bookUuid == null) return list;
-        Cursor c = null;
-        try {
-            SQLiteDatabase db = getReadableDatabase();
-            ensureQuotesTable(db);
-            c = db.rawQuery("SELECT * FROM quotes WHERE book_uuid = ? ORDER BY created_at DESC", new String[]{bookUuid});
-            if (c != null) {
-                while (c.moveToNext()) {
-                    list.add(readQuoteFromCursor(c));
-                }
-            }
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to get quotes", e);
-        } finally {
-            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-        }
-        return list;
+        return bookmarkQuoteDao.getQuotesForBook(bookUuid);
     }
 
     public synchronized List<Quote> getQuotesForChapter(String bookUuid, int chapterIndex) {
-        List<Quote> list = new ArrayList<>();
-        if (bookUuid == null) return list;
-        Cursor c = null;
-        try {
-            SQLiteDatabase db = getReadableDatabase();
-            ensureQuotesTable(db);
-            c = db.rawQuery(
-                    "SELECT * FROM quotes WHERE book_uuid = ? AND chapter_index = ? ORDER BY start_offset ASC",
-                    new String[]{bookUuid, String.valueOf(chapterIndex)}
-            );
-            if (c != null) {
-                while (c.moveToNext()) {
-                    list.add(readQuoteFromCursor(c));
-                }
-            }
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to get chapter quotes", e);
-        } finally {
-            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-        }
-        return list;
-    }
-
-    private Quote readQuoteFromCursor(Cursor c) {
-        Quote q = new Quote();
-        q.id = c.getLong(c.getColumnIndex("id"));
-        q.bookUuid = c.getString(c.getColumnIndex("book_uuid"));
-        q.quoteUuid = c.getString(c.getColumnIndex("quote_uuid"));
-        q.chapterIndex = c.getInt(c.getColumnIndex("chapter_index"));
-        q.startOffset = c.getInt(c.getColumnIndex("start_offset"));
-        q.endOffset = c.getInt(c.getColumnIndex("end_offset"));
-        q.cfi = c.getString(c.getColumnIndex("cfi"));
-        q.text = c.getString(c.getColumnIndex("text"));
-        q.note = c.getString(c.getColumnIndex("note"));
-        q.createdAt = c.getLong(c.getColumnIndex("created_at"));
-        q.synced = c.getInt(c.getColumnIndex("synced")) == 1;
-        return q;
+        return bookmarkQuoteDao.getQuotesForChapter(bookUuid, chapterIndex);
     }
 
     public synchronized void deleteQuote(long id) {
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureQuotesTable(db);
-            db.delete("quotes", "id = ?", new String[]{String.valueOf(id)});
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to delete quote", e);
-        }
+        bookmarkQuoteDao.deleteQuote(id);
     }
 
     public synchronized void markQuoteSynced(long id, String remoteQuoteUuid) {
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureQuotesTable(db);
-            ContentValues cv = new ContentValues();
-            cv.put("synced", 1);
-            if (remoteQuoteUuid != null && !remoteQuoteUuid.isEmpty()) {
-                cv.put("quote_uuid", remoteQuoteUuid);
-            }
-            db.update("quotes", cv, "id = ?", new String[]{String.valueOf(id)});
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to mark quote synced", e);
-        }
+        bookmarkQuoteDao.markQuoteSynced(id, remoteQuoteUuid);
     }
 
     public synchronized void upsertCloudQuotes(String bookUuid, List<Quote> cloudQuotes) {
-        if (bookUuid == null || cloudQuotes == null || cloudQuotes.isEmpty()) return;
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureQuotesTable(db);
-            List<Quote> existing = getQuotesForBook(bookUuid);
-            for (Quote cq : cloudQuotes) {
-                if (cq == null || cq.text == null || cq.text.trim().isEmpty()) continue;
-                boolean found = false;
-                for (Quote loc : existing) {
-                    if (cq.quoteUuid != null && !cq.quoteUuid.isEmpty() && cq.quoteUuid.equals(loc.quoteUuid)) {
-                        found = true;
-                        break;
-                    }
-                    if (loc.text != null && loc.text.trim().equals(cq.text.trim()) && loc.chapterIndex == cq.chapterIndex) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    cq.bookUuid = bookUuid;
-                    cq.synced = true;
-                    insertQuote(cq);
-                }
-            }
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to upsert cloud quotes", e);
-        }
+        bookmarkQuoteDao.upsertCloudQuotes(bookUuid, cloudQuotes);
     }
 
-    /**
-     * Заменяет синхронизированные облачные цитаты (synced = 1) только личными цитатами пользователя,
-     * сохраняя локальные несинхронизированные цитаты (synced = 0).
-     */
     public synchronized void replaceSyncedCloudQuotes(String bookUuid, List<Quote> personalCloudQuotes) {
-        if (bookUuid == null || bookUuid.isEmpty()) return;
-        SQLiteDatabase db = null;
-        try {
-            db = getWritableDatabase();
-            db.beginTransaction();
-            ensureQuotesTable(db);
-            db.delete("quotes", "book_uuid = ? AND synced = 1", new String[]{bookUuid});
-            if (personalCloudQuotes != null && !personalCloudQuotes.isEmpty()) {
-                upsertCloudQuotes(bookUuid, personalCloudQuotes);
-            }
-            db.setTransactionSuccessful();
-        } catch (Exception e) {
-            android.util.Log.e("DatabaseHelper", "Failed to replace synced cloud quotes", e);
-        } finally {
-            if (db != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.endTransaction(db);
-            }
-        }
+        bookmarkQuoteDao.replaceSyncedCloudQuotes(bookUuid, personalCloudQuotes);
     }
 
-    /**
-     * Однократная очистка облачных цитат (synced = 1) после обновления с 2.0.0,
-     * куда могли попасть чужие публичные цитаты из /books/{uuid}/quotes.
-     */
     public synchronized void purgeLegacyCloudQuotesIfNeeded(AppSettings settings) {
-        if (settings == null || settings.isQuotesPurgedV201()) return;
-        try {
-            SQLiteDatabase db = getWritableDatabase();
-            ensureQuotesTable(db);
-            db.delete("quotes", "synced = 1", null);
-            settings.setQuotesPurgedV201(true);
-        } catch (Exception e) {
-            android.util.Log.w("DatabaseHelper", "Failed to purge legacy cloud quotes", e);
-        }
+        bookmarkQuoteDao.purgeLegacyCloudQuotesIfNeeded(settings);
     }
 
     private void ensureV13Tables(SQLiteDatabase db) {
-        if (v13TablesEnsured || db == null || db.isReadOnly()) return;
-        try {
-            db.execSQL("CREATE TABLE IF NOT EXISTS books_progress (" +
-                    "book_uuid TEXT PRIMARY KEY," +
-                    "document_uuid TEXT," +
-                    "cfi_start TEXT," +
-                    "cfi_end TEXT," +
-                    "progress REAL DEFAULT 0," +
-                    "read_at_ms INTEGER DEFAULT 0," +
-                    "source TEXT DEFAULT 'LOCAL_CONSUMPTION'" +
-                    ")");
-            db.execSQL("CREATE TABLE IF NOT EXISTS books_reading (" +
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                    "book_uuid TEXT NOT NULL," +
-                    "document_uuid TEXT," +
-                    "cfi_start TEXT NOT NULL," +
-                    "cfi_end TEXT NOT NULL," +
-                    "read_at_ms INTEGER NOT NULL," +
-                    "timezone_id TEXT NOT NULL," +
-                    "timespent_ms INTEGER DEFAULT 0," +
-                    "session_id TEXT," +
-                    "consumption_type TEXT DEFAULT 'CONSUMPTION'" +
-                    ")");
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_books_reading_book ON books_reading(book_uuid, id)");
-            db.execSQL("CREATE TABLE IF NOT EXISTS sync_meta (" +
-                    "meta_key TEXT PRIMARY KEY," +
-                    "meta_value TEXT" +
-                    ")");
-            db.execSQL("CREATE TABLE IF NOT EXISTS followed_authors (" +
-                    "uuid TEXT PRIMARY KEY," +
-                    "name TEXT," +
-                    "avatar_url TEXT," +
-                    "works_count INTEGER DEFAULT 0," +
-                    "roles TEXT," +
-                    "muted INTEGER DEFAULT 0," +
-                    "updated_at INTEGER DEFAULT 0" +
-                    ")");
-            v13TablesEnsured = true;
-        } catch (Throwable ignored) {}
+        schemaManager.ensureV13Tables(db);
     }
 
     public synchronized String getSyncMeta(String key, String defaultVal) {
         if (key == null || key.isEmpty()) return defaultVal;
         Cursor c = null;
         try {
-            if (!v13TablesEnsured) {
+            if (!schemaManager.isV13TablesEnsured()) {
                 ensureV13Tables(getWritableDatabase());
             }
             SQLiteDatabase db = getReadableDatabase();
@@ -3422,7 +2870,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         List<ReadingOutboxRow> out = new ArrayList<>();
         Cursor c = null;
         try {
-            if (!v13TablesEnsured) {
+            if (!schemaManager.isV13TablesEnsured()) {
                 ensureV13Tables(getWritableDatabase());
             }
             SQLiteDatabase db = getReadableDatabase();
@@ -3451,7 +2899,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     public synchronized int getReadingOutboxCount() {
         Cursor c = null;
         try {
-            if (!v13TablesEnsured) {
+            if (!schemaManager.isV13TablesEnsured()) {
                 ensureV13Tables(getWritableDatabase());
             }
             SQLiteDatabase db = getReadableDatabase();
@@ -3484,7 +2932,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         if (bookUuid == null || bookUuid.isEmpty()) return null;
         Cursor c = null;
         try {
-            if (!v13TablesEnsured) {
+            if (!schemaManager.isV13TablesEnsured()) {
                 ensureV13Tables(getWritableDatabase());
             }
             SQLiteDatabase db = getReadableDatabase();
@@ -3625,7 +3073,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         List<AuthorInfo> out = new ArrayList<>();
         Cursor c = null;
         try {
-            if (!v13TablesEnsured) {
+            if (!schemaManager.isV13TablesEnsured()) {
                 ensureV13Tables(getWritableDatabase());
             }
             SQLiteDatabase db = getReadableDatabase();
@@ -4104,9 +3552,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             copyFileSafe(stagingDb, dstDb);
                             stagingDb.delete();
                         }
-                        v13TablesEnsured = false;
-                        pendingShelfMovesSchemaChecked = false;
-                        resetOverridesSchemaChecked = false;
+                        schemaManager.resetEnsuredFlags();
                         try {
                             SQLiteDatabase wdb = getWritableDatabase();
                             ensureSchemaMigration(wdb);

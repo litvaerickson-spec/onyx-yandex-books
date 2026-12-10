@@ -35,6 +35,7 @@ import com.onyx.yandexbooks.core.eink.EpdController;
 import com.onyx.yandexbooks.core.network.HttpClientFactory;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
 
+import org.jspecify.annotations.Nullable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -68,13 +69,13 @@ public class AppUpdateManager {
     private static final String GITHUB_LATEST_RELEASE_URL =
             "https://api.github.com/repos/litvaerickson-spec/onyx-yandex-books/releases/latest";
 
-    private static AppUpdateManager instance;
+    private static @Nullable AppUpdateManager instance;
     private final ExecutorService checkExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().updateCheck();
     private final ExecutorService downloadExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().updateDownload();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private volatile java.lang.ref.WeakReference<Dialog> activeModalDialogRef = null;
+    private volatile java.lang.ref.@Nullable WeakReference<Dialog> activeModalDialogRef = null;
 
-    private void registerActiveModal(Dialog dialog) {
+    private void registerActiveModal(@Nullable Dialog dialog) {
         activeModalDialogRef = dialog != null ? new java.lang.ref.WeakReference<Dialog>(dialog) : null;
     }
 
@@ -108,14 +109,14 @@ public class AppUpdateManager {
     }
 
     public static class ReleaseInfo {
-        public String tagName;       // e.g. "v1.3.0"
-        public String versionName;   // e.g. "1.3.0"
-        public String title;         // e.g. "v1.3.0 - ..."
-        public String body;          // Release notes / changelog
-        public String apkDownloadUrl;// Direct download URL
-        public String apkFileName;   // e.g. "yandex-books-lite-v1.3.0.apk"
+        public String tagName = "";       // e.g. "v1.3.0"
+        public String versionName = "";   // e.g. "1.3.0"
+        public String title = "";         // e.g. "v1.3.0 - ..."
+        public String body = "";          // Release notes / changelog
+        public String apkDownloadUrl = "";// Direct download URL
+        public String apkFileName = "";   // e.g. "yandex-books-lite-v1.3.0.apk"
         public long apkSize;         // bytes
-        public String expectedSha256;// optional SHA-256 hex digest from release/version.json
+        public String expectedSha256 = "";// optional SHA-256 hex digest from release/version.json
         public boolean prerelease;   // true для тестовых сборок (pre-release / beta / alpha / rc)
     }
 
@@ -225,11 +226,11 @@ public class AppUpdateManager {
         }
     }
 
-    public static String verifyDownloadedApkSecurity(Context context, File apkFile, String expectedSha256) {
-        if (!isValidApkArchive(apkFile)) {
+    public static @Nullable String verifyDownloadedApkSecurity(@Nullable Context context, @Nullable File apkFile, @Nullable String expectedSha256) {
+        if (apkFile == null || !isValidApkArchive(apkFile)) {
             return "Загруженный файл поврежден и не является корректным APK";
         }
-        if (!TextUtils.isEmpty(expectedSha256)) {
+        if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
             String actualSha = computeFileSha256(apkFile);
             if (actualSha.isEmpty() || !actualSha.equalsIgnoreCase(expectedSha256.trim())) {
                 return "Контрольная сумма SHA-256 загруженного APK не совпадает";
@@ -248,7 +249,7 @@ public class AppUpdateManager {
     }
 
     public interface UpdateCheckCallback {
-        void onResult(boolean updateAvailable, ReleaseInfo release, String message);
+        void onResult(boolean updateAvailable, @Nullable ReleaseInfo release, String message);
     }
 
     private AppUpdateManager() {}
@@ -380,7 +381,7 @@ public class AppUpdateManager {
      * Парсит объект релиза из JSON (поддерживает формат GitHub API Releases, а также статический version.json).
      * Возвращает null, если релиз является черновиком или не содержит валидного APK файла.
      */
-    public static ReleaseInfo parseReleaseFromJson(JSONObject json) {
+    public static @Nullable ReleaseInfo parseReleaseFromJson(@Nullable JSONObject json) {
         if (json == null) return null;
         if (json.optBoolean("draft", false)) return null;
 
@@ -446,7 +447,7 @@ public class AppUpdateManager {
      * Выбирает самую свежую версию из массива релизов GitHub API с учётом флага includePrereleases.
      * Если includePrereleases == false, тестовые сборки (prerelease == true или тег -beta/-alpha/-rc) пропускаются.
      */
-    public static ReleaseInfo selectLatestReleaseFromList(JSONArray array, boolean includePrereleases) {
+    public static @Nullable ReleaseInfo selectLatestReleaseFromList(@Nullable JSONArray array, boolean includePrereleases) {
         if (array == null) return null;
         ReleaseInfo foundRelease = null;
         for (int i = 0; i < array.length(); i++) {
@@ -613,8 +614,8 @@ public class AppUpdateManager {
         } catch (Throwable ignored) {}
     }
 
-    private void postResult(final UpdateCheckCallback callback, final boolean updateAvailable,
-                            final ReleaseInfo release, final String message) {
+    private void postResult(final @Nullable UpdateCheckCallback callback, final boolean updateAvailable,
+                            final @Nullable ReleaseInfo release, final String message) {
         if (callback == null) return;
         mainHandler.post(new Runnable() {
             @Override
@@ -1286,7 +1287,7 @@ public class AppUpdateManager {
      * Удаляет устаревшие установочные APK и .apk.tmp файлы нашего приложения
      * из указанной директории, сохраняя при необходимости keepFileName.
      */
-    public static ApkCleanupResult cleanupApksInDirectory(File dir, String keepFileName) {
+    public static ApkCleanupResult cleanupApksInDirectory(@Nullable File dir, @Nullable String keepFileName) {
         ApkCleanupResult result = new ApkCleanupResult();
         if (dir == null || !dir.exists() || !dir.isDirectory()) return result;
         File[] files = dir.listFiles();
@@ -1309,7 +1310,7 @@ public class AppUpdateManager {
      * Полная синхронная очистка устаревших APK нашего приложения из публичной папки Загрузок
      * и всех внутренних/внешних кэшей приложения, включая удаление записей из DownloadManager и MTP.
      */
-    public static ApkCleanupResult cleanupObsoleteApksSync(Context context, String explicitKeepFileName) {
+    public static ApkCleanupResult cleanupObsoleteApksSync(@Nullable Context context, @Nullable String explicitKeepFileName) {
         ApkCleanupResult total = new ApkCleanupResult();
         if (context == null) return total;
 
@@ -1421,7 +1422,7 @@ public class AppUpdateManager {
         } catch (Throwable ignored) {}
     }
 
-    private static String resolveProtectedDowngradeFileName(Context context) {
+    private static @Nullable String resolveProtectedDowngradeFileName(@Nullable Context context) {
         if (context == null) return null;
         try {
             android.content.SharedPreferences sp = context.getApplicationContext()
@@ -1563,7 +1564,7 @@ public class AppUpdateManager {
     }
 
     public interface ReleaseArchiveCallback {
-        void onResult(java.util.List<ReleaseInfo> releases, String errorMessage);
+        void onResult(java.util.List<ReleaseInfo> releases, @Nullable String errorMessage);
     }
 
     /**
@@ -1639,7 +1640,7 @@ public class AppUpdateManager {
 
         fetchAllReleases(activity, new ReleaseArchiveCallback() {
             @Override
-            public void onResult(final java.util.List<ReleaseInfo> releases, String errorMessage) {
+            public void onResult(final java.util.List<ReleaseInfo> releases, @Nullable String errorMessage) {
                 if (loading.isShowing()) {
                     com.onyx.yandexbooks.core.util.IoQuietly.dismiss(loading);
                 }
@@ -2138,7 +2139,7 @@ public class AppUpdateManager {
         return false;
     }
 
-    private static boolean registerApkInSystemDownloads(Context context, File apkFile, String tagName) {
+    private static boolean registerApkInSystemDownloads(@Nullable Context context, @Nullable File apkFile, @Nullable String tagName) {
         if (context == null || apkFile == null || !apkFile.exists()) return false;
         try {
             MediaScannerConnection.scanFile(

@@ -81,13 +81,30 @@ rm -f app/src/main/assets/user_guide.pdf
       [ -f "$j" ] && EXTRA_CP="${EXTRA_CP}:$j"
     done
   fi
+  JAVAC_LOG="build/javac_warnings.log"
   "$JAVA_HOME/bin/javac" \
-    -Xlint:all,-options -Werror \
+    -Xlint:all,-options \
     -source 8 -target 8 \
     -bootclasspath "$PLATFORM" \
     -cp "libs/okhttp-3.12.13.jar:libs/okio-1.15.0.jar:libs/zxing-core-3.4.1.jar:libs/conscrypt.jar${EXTRA_CP}" \
     -d build/classes \
-    $(find app/src/main/java -name "*.java")
+    $(find app/src/main/java -name "*.java") 2>&1 | tee "$JAVAC_LOG"
+  JAVAC_STATUS=${PIPESTATUS[0]}
+  if [ "$JAVAC_STATUS" -ne 0 ]; then
+    exit "$JAVAC_STATUS"
+  fi
+  python3 - "$JAVAC_LOG" <<'PYEOF'
+import re, sys
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    lines = f.read().splitlines()
+unexpected = [
+    ln for ln in lines
+    if "warning:" in ln and not re.search(r"unknown enum constant ElementType\.(TYPE_USE|MODULE)", ln)
+]
+if unexpected:
+    sys.stderr.write("Unexpected javac warnings (-Werror policy):\n" + "\n".join(unexpected) + "\n")
+    sys.exit(1)
+PYEOF
 
   echo "[2.5/6] Безопасная нормализация MethodParameters в constant pool для D8..."
   python3 -c "

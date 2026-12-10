@@ -8,6 +8,7 @@ import android.os.Looper;
 import com.onyx.yandexbooks.core.network.HttpClientFactory;
 import com.onyx.yandexbooks.core.storage.AppSettings;
 
+import org.jspecify.annotations.Nullable;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -226,7 +227,7 @@ public final class BugReportClient {
      * Сохраняет очищенный отчёт в /sdcard/Books/YandexBooks/bug_report_<ID>.txt
      * (или в каталог приложения, если внешнее хранилище недоступно).
      */
-    public static File saveReportToFile(Context context, BugReportPayload payload) {
+    public static @Nullable File saveReportToFile(@Nullable Context context, @Nullable BugReportPayload payload) {
         if (context == null || payload == null) return null;
         String safeId = payload.reportId.replace("#", "").replaceAll("[^A-Za-z0-9_-]", "");
         if (safeId.isEmpty()) safeId = String.valueOf(System.currentTimeMillis());

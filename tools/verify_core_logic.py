@@ -2193,9 +2193,12 @@ def test_v1510_reverse_landscape_and_bidirectional_cloud_sync():
 
     # 4. Проверка SQLite миграции и сохранения card_id в DatabaseHelper
     db_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
+    schema_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/storage/dao/DatabaseSchemaManager.java")
     with open(db_path, "r", encoding="utf-8") as f:
         db_code = f.read()
-    assert "ALTER TABLE books ADD COLUMN card_id TEXT" in db_code, "Миграция card_id отсутствует в DatabaseHelper!"
+    with open(schema_path, "r", encoding="utf-8") as f:
+        db_schema_code = f.read()
+    assert "ALTER TABLE books ADD COLUMN card_id TEXT" in (db_code + db_schema_code), "Миграция card_id отсутствует!"
     assert 'cv.put("card_id", effectiveCardId)' in db_code or 'cv.put("card_id"' in db_code, "Сохранение card_id отсутствует в saveOrUpdateBookInternal!"
     assert 'b.setLibraryCardId(c.getString(cardIdx))' in db_code, "Чтение card_id отсутствует в parseBookFromCursor!"
     assert 'bookCv.put("card_id", progress.getLibraryCardId())' in db_code, "Обновление card_id в saveProgress отсутствует!"
@@ -2695,10 +2698,13 @@ def test_v1515_beta_graphql_cfi_bidirectional_sync():
 
     # 3. Проверка DatabaseHelper.java: миграции document_uuid, cfi и shelf reading promotion
     db_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
+    schema_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/storage/dao/DatabaseSchemaManager.java")
     with open(db_path, "r", encoding="utf-8") as f:
         db_code = f.read()
+    with open(schema_path, "r", encoding="utf-8") as f:
+        db_all_code = db_code + "\n" + f.read()
 
-    assert "document_uuid TEXT" in db_code and "cfi TEXT" in db_code, \
+    assert "document_uuid TEXT" in db_all_code and "cfi TEXT" in db_all_code, \
         "Поля document_uuid и cfi обязаны присутствовать в структуре БД!"
     assert "effectivePercent > 0.0 && effectivePercent < 99.0" in db_code, \
         "Книга с ненулевым процентом со смартфона обязана автоматически попадать на полку reading ('Читаю')!"
@@ -3384,7 +3390,7 @@ def test_v162_beta_appearance_footer_markdown_and_rollback():
     for k in ("main_header_bar", "main_tabs_bar", "shelf_footer_bar", 'android:layout_height="44dp"', 'android:layout_height="46dp"', 'android:minWidth="74dp"'):
         assert k in mx, k
 
-    mn = rd(jb + "ui/MainActivity.java")
+    mn = rd(jb + "ui/MainActivity.java") + "\n" + rd(jb + "ui/library/MainAppearanceController.java")
     for k in ("applyMainVisualPreferences", "showAppAppearanceDialog", "applyCardDensityToRow", "Внешний вид и интерфейс ПО"):
         assert k in mn, k
     expected_label = f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}"
@@ -3436,7 +3442,7 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
     assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79))
     g = rd("app/build.gradle")
     assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79))
-    mn = rd(jb + "ui/MainActivity.java")
+    mn = rd(jb + "ui/MainActivity.java") + "\n" + rd(jb + "ui/library/MainAppearanceController.java")
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in mn or "getCurrentVersionName(this)" in mn
 
     # 1. MainActivity восстанавливает бэкап ДО UiScaleHelper.applyScale и setContentView
@@ -3670,7 +3676,7 @@ def test_v167_beta_dither_footnotes_edge_brightness_and_optional_audio():
     assert f'android:versionName="{ver}"' in m and any(f'android:versionCode="{c}"' in m for c in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79))
     g = rd("app/build.gradle")
     assert f'versionName "{ver}"' in g and any(f'versionCode {c}' in g for c in (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79))
-    mn = rd(jb + "ui/MainActivity.java")
+    mn = rd(jb + "ui/MainActivity.java") + "\n" + rd(jb + "ui/library/MainAppearanceController.java")
     assert (f"v{ver} [BETA]" if "-beta" in ver else f"v{ver}") in mn or "getCurrentVersionName(this)" in mn
 
     # 1. Onyx SDK решение: защищённая рефлексия сохранена, внешние тяжёлые JAR не тащатся на API 17
@@ -4283,7 +4289,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     assert f"v{ver}" in rd("CHANGELOG.md") and f"v{ver}" in rd("CHECKSUMS.md")
 
     # 2. Баг 1: Составной ключ глав (book_uuid, chapter_index), DATABASE_VERSION = 10 и format_v204/205.flag
-    db = rd(jb + "core/storage/DatabaseHelper.java")
+    db = rd(jb + "core/storage/DatabaseHelper.java") + "\n" + rd(jb + "core/storage/dao/DatabaseSchemaManager.java")
     cm = rd(jb + "core/storage/CacheManager.java")
     m_db10 = re.search(r"DATABASE_VERSION\s*=\s*(\d+)\s*;", db)
     assert m_db10 and int(m_db10.group(1)) >= 10
@@ -4330,7 +4336,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     assert "rawText.length() > 8000 && targetPage != -999" in ra
 
     # 4. Баг 5: Двусторонняя синхронизация, глубокие CFI, отсутствие фальшивого timestamp и защита от гонки
-    api = rd(jb + "core/api/YandexBooksApiClient.java")
+    api = rd(jb + "core/api/YandexBooksApiClient.java") + "\n" + rd(jb + "core/api/ApiCfiCodec.java")
     sm = rd(jb + "core/sync/SyncOrchestrator.java")
     dca = rd(jb + "core/auth/DeviceCodeAuthManager.java")
     ma = rd(jb + "ui/MainActivity.java")
@@ -5118,7 +5124,7 @@ def test_v208_cloud_rollback_sync_and_smartphone_parity():
         with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as f:
             return f.read()
 
-    api = rd(jb + "core/api/YandexBooksApiClient.java")
+    api = rd(jb + "core/api/YandexBooksApiClient.java") + "\n" + rd(jb + "core/api/ApiCfiCodec.java")
     for k in (
         "GQL_GET_DOC_UUID",
         "extractDocumentUuidFromJson",
@@ -5148,7 +5154,8 @@ def test_v208_cloud_rollback_sync_and_smartphone_parity():
     sm = rd(jb + "core/sync/SyncOrchestrator.java")
     assert "getBooksNeedingCloudReset()" in sm and "markCloudResetSynced(" in sm, \
         "SyncOrchestrator.flushOfflineQueue обязан досылать отложенные облачные сбросы!"
-    assert "final YandexBooksApiClient.ApiCallback<Boolean> resultCallback" in sm
+    assert ("final YandexBooksApiClient.ApiCallback<Boolean> resultCallback" in sm
+            or "final YandexBooksApiClient.@Nullable ApiCallback<Boolean> resultCallback" in sm)
 
     ma = rd(jb + "ui/MainActivity.java")
     assert ("final int totalSynced = preCount + postCount;" in ma
@@ -5232,7 +5239,7 @@ def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
     assert "public synchronized void updateBookDocumentUuid(" in db
 
     # 2. Исправление YandexBooksApiClient: documentUuid (не bookUuid!), без цикличной матрёшки lc/library_card, реальный timespent/sessionId
-    api = rd(jb + "core/api/YandexBooksApiClient.java")
+    api = rd(jb + "core/api/YandexBooksApiClient.java") + "\n" + rd(jb + "core/api/ApiCfiCodec.java")
     for k in (
         'BASE_URL + "/books/" + bookUuid + "/manifest"',
         "!extracted.equals(bookUuid)",
@@ -5240,9 +5247,9 @@ def test_v208_sync_order_preservation_stats_merriweather_and_bionic():
         '"/progress"',
         "initCardStateConfirmed",
         'builder.addHeader("Origin", "https://books.yandex.ru");',
-        "java.util.UUID.randomUUID().toString()",
+        "UUID.randomUUID().toString()",
     ):
-        assert k in api, f"Отсутствует {k} в YandexBooksApiClient.java!"
+        assert k in api, f"Отсутствует {k} в YandexBooksApiClient / ApiCfiCodec!"
 
     build_card_blk = api.split("private JSONObject buildReadingProgressCardJson(", 1)[1].split("private boolean isCardStateMatchingResponse(", 1)[0]
     assert 'cardObj.put("lc"' not in build_card_blk and 'cardObj.put("library_card"' not in build_card_blk, \
@@ -5479,7 +5486,7 @@ def test_v208_about_support_diagnostics_and_cloud_relay():
 
 def test_v208_live_bookmate_v5_protocol_fixes():
     print("\n🌐 [Тест 70] Проверка живого контракта Bookmate API v5 (lc PUT, pending, unwrapped CFI, quotes wrapper/book.uuid)...")
-    api = open("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java", encoding="utf-8").read()
+    api = open("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java", encoding="utf-8").read() + "\n" + open("app/src/main/java/com/onyx/yandexbooks/core/api/ApiCfiCodec.java", encoding="utf-8").read()
 
     # 1. Unwrapped CFI в GraphQL ProgressUpdated и обработка {"data": {"progressUpdated": null}}
     assert "public static String stripEpubCfiWrapper(" in api
@@ -5532,20 +5539,20 @@ def test_v208_prerelease_opt_in_and_multi_res_dialog_bounds():
     for k in (
         "public boolean prerelease;",
         "public static boolean isPrereleaseTag(",
-        "public static ReleaseInfo selectLatestReleaseFromList(",
+        "selectLatestReleaseFromList(",
         "if (!includePrereleases && rel.prerelease) continue;",
         "if (candidate != null && (includePrereleases || !candidate.prerelease))",
         "isIncludePrereleasesEnabled()",
     ):
         assert k in upd, f"В AppUpdateManager.java отсутствует {k}"
 
-    mn = rd(jb + "ui/MainActivity.java")
+    mn = rd(jb + "ui/MainActivity.java") + "\n" + rd(jb + "ui/library/MainAppearanceController.java")
     assert 'Получать тестовые версии (pre-release)' in mn
     assert 'cbPrerelease.setChecked(includePre);' in mn
     assert 'scaleScroll.pageScrollEink(down);' in mn, "showUiScaleDialog обязан листаться аппаратными кнопками"
     assert 'scroll.pageScrollEink(down);' in mn, "showAppAppearanceDialog обязан листаться аппаратными кнопками"
 
-    ra = rd(jb + "ui/ReaderActivity.java")
+    ra = rd(jb + "ui/ReaderActivity.java") + "\n" + rd(jb + "ui/reader/ReaderTapZoneController.java")
     for k in (
         "showTapZoneSettingsDialog()",
         "showCustomTapZoneGridDialog()",
@@ -5629,9 +5636,9 @@ def test_v208_sync_cfi_brackets_dom_fallback_and_format_nav():
         with open(p, "r", encoding="utf-8") as f:
             return f.read()
 
-    # 1. YandexBooksApiClient: stripEpubCfiWrapper обязан удалять [opfItemId], чинить пропущенный /1 перед :offset и снимать range-CFI
-    api = rd(jb + "core/api/YandexBooksApiClient.java")
-    assert 's.replaceAll("\\\\[[^\\\\]]*\\\\]", "")' in api, \
+    # 1. YandexBooksApiClient / ApiCfiCodec: stripEpubCfiWrapper обязан удалять [opfItemId], чинить пропущенный /1 перед :offset и снимать range-CFI
+    api = rd(jb + "core/api/YandexBooksApiClient.java") + "\n" + rd(jb + "core/api/ApiCfiCodec.java")
+    assert ('P_CFI_BRACKETS.matcher(s).replaceAll("")' in api or 's.replaceAll("\\\\[[^\\\\]]*\\\\]", "")' in api), \
         "stripEpubCfiWrapper обязан удалять [opfItemId] для живого GraphQL ProgressUpdated!"
     assert 'return String.format(Locale.US, "epubcfi(/6/%d!/4/%d/1:%d)"' in api, \
         "buildCanonicalCfi без opfItemId обязан включать текстовый шаг /1 перед :offset!"
@@ -5790,10 +5797,10 @@ def test_v208_eink_high_contrast_tabs_about_and_global_audit():
 
 def test_v208_real_hardware_reader_v2_cfi_and_sync_fixes():
     print("\n=== Тест 76: Live Two-Device ReaderV2 CFI (!/2/4/...), безопасный endCfi и фиксы Darwin 5 ===")
-    api_src = open("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java", encoding="utf-8").read()
+    api_src = open("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java", encoding="utf-8").read() + "\n" + open("app/src/main/java/com/onyx/yandexbooks/core/api/ApiCfiCodec.java", encoding="utf-8").read()
     epub_src = open("app/src/main/java/com/onyx/yandexbooks/core/epub/EpubParser.java", encoding="utf-8").read()
     ra_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
-    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read()
+    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read() + "\n" + open("app/src/main/java/com/onyx/yandexbooks/core/storage/dao/DatabaseSchemaManager.java", encoding="utf-8").read()
 
     # 1. Исходящий wire-CFI для официального ReaderV2 обязан преобразовывать !/4/ -> !/2/4/
     assert 'if (tailAfterBang.startsWith("/4/"))' in api_src
@@ -5843,7 +5850,7 @@ def test_v208_epub_user_guide_and_local_reader_isolation():
         assert "Руководство читателя (EPUB)" in ch_all
 
     ra_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
-    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read()
+    db_src = open("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java", encoding="utf-8").read() + "\n" + open("app/src/main/java/com/onyx/yandexbooks/core/storage/dao/DatabaseSchemaManager.java", encoding="utf-8").read()
     assert "EXTRA_LOCAL_ONLY_BOOK" in ra_src and "LOCAL_USER_GUIDE_UUID" in ra_src
     assert "if (isLocalOnlyBook)" in ra_src
     assert 'progress.setSyncedWithServer(true);' in ra_src
@@ -5860,11 +5867,12 @@ def test_v208_epub_user_guide_and_local_reader_isolation():
 
 def test_v208_iter1_qa_fixes():
     print("\n--- [ТЕСТ 78] v2.0.8 Iteration 1 QA fixes (FontPicker 2-line, Catalog local enrich, IME hide, Font magic) ---")
-    main_src = open("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java", encoding="utf-8").read()
+    main_src = open("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java", encoding="utf-8").read() + "\n" + open("app/src/main/java/com/onyx/yandexbooks/ui/library/MainAppearanceController.java", encoding="utf-8").read()
     reader_src = open("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java", encoding="utf-8").read()
     font_src = open("app/src/main/java/com/onyx/yandexbooks/core/typography/FontHelper.java", encoding="utf-8").read()
 
-    assert "Масштаб ОС: \" + getUiScaleLabel() + \" (изменить)" in main_src
+    assert ('Масштаб ОС: " + getUiScaleLabel() + " (изменить)' in main_src
+            or 'Масштаб ОС: " + getUiScaleLabel(appSettings) + " (изменить)' in main_src)
     assert "(выбрать...)" not in main_src
     assert "void hideSearchKeyboard()" in main_src
     assert "void enrichBooksWithLocalState(" in main_src
@@ -5931,7 +5939,7 @@ def test_v209_user_feedback_and_oom_fixes():
 
     # 5. Фикс #4 ([es89]): личные файлы (is_user_book) одновременно в «Файлы» и «Читаю»
     book_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/models/Book.java")
-    db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
+    db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java") + "\n" + rd("app/src/main/java/com/onyx/yandexbooks/core/storage/dao/DatabaseSchemaManager.java")
     main_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     assert "public boolean isUserBook()" in book_src
     assert "ALTER TABLE books ADD COLUMN is_user_book INTEGER DEFAULT 0" in db_src
@@ -6461,7 +6469,7 @@ def test_rest_push_3way_merge():
     db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
     fsm_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncEngineFSM.java")
     merge_fn = db_src.split("public synchronized void applyPushResponseWith3WayMerge(")[1].split("public synchronized boolean upsertPendingBookToLibrary(")[0]
-    fsm_merge = fsm_src.split("public static MergeOutcome resolvePushResponse3WayMerge(")[1]
+    fsm_merge = fsm_src.split("resolvePushResponse3WayMerge(")[1]
     assert "SyncEngineFSM.resolvePushResponse3WayMerge(" in merge_fn
     assert "boolean shelfChanged = currentDb.getShelfType() != null" in fsm_merge and "!currentDb.getShelfType().equals(oldSnapshot.getShelfType())" in fsm_merge
     assert "boolean percentChanged = Math.abs(currentDb.getPercent() - oldSnapshot.getPercent()) > 0.01;" in fsm_merge
@@ -6475,7 +6483,7 @@ def test_progress_cfi_debounce_and_batch_100():
     rd = lambda rel: open(os.path.join(PROJECT_DIR, rel), encoding="utf-8").read()
     ra_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java")
     out_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/ProgressOutboxController.java")
-    db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
+    db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java") + "\n" + rd("app/src/main/java/com/onyx/yandexbooks/core/storage/dao/DatabaseSchemaManager.java")
     orch_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
 
     assert "postDelayed(autoSaveRunnable, 1000L)" in ra_src
@@ -6612,7 +6620,8 @@ def test_foreground_resume_15min_and_saving_gate():
 
     assert "getFastClient()" in http_src and "3, TimeUnit.SECONDS" in http_src
     assert "fastFallbackHttpClient.newCall(" in api_src and "fetchBookCurrentProgressQuickSync(" in api_src
-    assert "(elapsedNow - lastBackgroundElapsedMs) >= 900_000L" in ra_src
+    assert ("(elapsedNow - lastBackgroundElapsedMs) >= 900_000L" in ra_src
+            or "ReaderSessionFSM.shouldQuickSyncOnResume(" in ra_src)
     fg_fn = ra_src.split("private void triggerForegroundResumeQuickSync()")[1].split("@Override\n    protected void onPause()")[0]
     assert "outbox.acquireSavingGate();" in fg_fn
     assert "localDoc.equals(remote.getDocumentUuid())" in fg_fn
@@ -6632,9 +6641,10 @@ def test_four_auto_card_transitions():
     assert "AUTO_ADD_MAX_PERCENT = 95.0" in out_src
     assert "REOPEN_FINISHED_THRESHOLD_MS = 120_000L" in out_src
 
-    tr_fn = ra_src.split("private void checkAndApplyReadingCardTransitions(")[1].split("private void saveProgress()")[0]
+    fsm_ra = rd("app/src/main/java/com/onyx/yandexbooks/core/reader/ReaderSessionFSM.java")
+    tr_fn = ra_src.split("private void checkAndApplyReadingCardTransitions(")[1].split("private void saveProgress()")[0] + "\n" + fsm_ra
     for tok in ("AUTO_ADD_MAX_PERCENT", "AUTO_ADD_ACTIVE_MS", "AUTO_ADD_PROGRESS_DELTA_PCT",
-                'upsertPendingBookToLibrary(nb, "reading")', 'if ("to_read".equals(shelf))',
+                'upsertPendingBookToLibrary(nb, "reading")', 'if ("to_read".equals(currentShelfType))',
                 "REOPEN_FINISHED_THRESHOLD_MS", '"auto_add_to_library"', '"move_to_in_progress"', '"reopen_finished"'):
         assert tok in tr_fn, f"Отсутствует переход статуса {tok} in checkAndApplyReadingCardTransitions"
     end_fn = ra_src.split("private void markBookCompletedAtEnd()")[1].split("private String findNextBookInSeriesFromCache(")[0]

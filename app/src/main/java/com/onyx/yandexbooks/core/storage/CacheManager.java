@@ -686,14 +686,14 @@ public class CacheManager {
         if (bookUuid == null || stageMessage == null) return;
         final List<PrepStageListener> listeners = inFlightStageListeners.get(bookUuid);
         if (listeners == null) return;
+        final List<PrepStageListener> snapshot;
+        synchronized (listeners) {
+            snapshot = new ArrayList<>(listeners);
+        }
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
-                List<PrepStageListener> copy;
-                synchronized (listeners) {
-                    copy = new ArrayList<>(listeners);
-                }
-                for (PrepStageListener l : copy) {
+                for (PrepStageListener l : snapshot) {
                     if (l != null) {
                         try { l.onStageChanged(stageMessage); } catch (Throwable ignored) {}
                     }
@@ -1306,17 +1306,20 @@ public class CacheManager {
         });
     }
 
+    private static List<BookReadyCallback> snapshotWaiters(List<BookReadyCallback> waiters) {
+        synchronized (waiters) {
+            return new ArrayList<>(waiters);
+        }
+    }
+
     private void notifyInFlightReady(final String bookUuid, final List<Chapter> chapters) {
         final List<BookReadyCallback> waiters = inFlightPrep.remove(bookUuid);
         inFlightStageListeners.remove(bookUuid);
         if (waiters == null) return;
+        final List<BookReadyCallback> copy = snapshotWaiters(waiters);
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
-                List<BookReadyCallback> copy;
-                synchronized (waiters) {
-                    copy = new ArrayList<>(waiters);
-                }
                 for (BookReadyCallback cb : copy) {
                     if (cb != null) {
                         try {
@@ -1335,13 +1338,10 @@ public class CacheManager {
         final List<BookReadyCallback> waiters = inFlightPrep.remove(bookUuid);
         inFlightStageListeners.remove(bookUuid);
         if (waiters == null) return;
+        final List<BookReadyCallback> copy = snapshotWaiters(waiters);
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
-                List<BookReadyCallback> copy;
-                synchronized (waiters) {
-                    copy = new ArrayList<>(waiters);
-                }
                 for (BookReadyCallback cb : copy) {
                     if (cb != null) {
                         try {

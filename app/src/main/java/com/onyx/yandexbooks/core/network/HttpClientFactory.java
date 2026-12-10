@@ -6,6 +6,8 @@ import android.util.Log;
 import com.onyx.yandexbooks.R;
 import com.onyx.yandexbooks.YandexBooksApp;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -44,10 +46,10 @@ import okhttp3.TlsVersion;
 public class HttpClientFactory {
 
     private static final String TAG = "HttpClientFactory";
-    private static OkHttpClient sharedClient;
-    private static OkHttpClient fastClient;
-    private static OkHttpClient downloadClient;
-    private static X509TrustManager sharedTrustManager;
+    private static @Nullable OkHttpClient sharedClient;
+    private static @Nullable OkHttpClient fastClient;
+    private static @Nullable OkHttpClient downloadClient;
+    private static @Nullable X509TrustManager sharedTrustManager;
 
     public static synchronized OkHttpClient getClient() {
         if (sharedClient == null) {
@@ -203,7 +205,7 @@ public class HttpClientFactory {
         };
     }
 
-    private static X509TrustManager loadSystemTrustManager() {
+    private static @Nullable X509TrustManager loadSystemTrustManager() {
         try {
             TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             tmf.init((KeyStore) null);
@@ -218,7 +220,7 @@ public class HttpClientFactory {
         return null;
     }
 
-    private static X509TrustManager loadBundledTrustManager(Context context) {
+    private static @Nullable X509TrustManager loadBundledTrustManager(@Nullable Context context) {
         if (context == null) return null;
         InputStream raw = null;
         BufferedReader reader = null;

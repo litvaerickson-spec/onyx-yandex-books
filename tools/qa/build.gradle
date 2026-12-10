@@ -72,9 +72,9 @@ tasks.withType(JavaCompile).configureEach {
     options.errorprone {
         disableWarningsInGeneratedCode = true
         excludedPaths = '.*/R\\.java$'
-        // NullAway: ERROR for null-marked packages, progressively expanded across Phases 1-4
-        check('NullAway', CheckSeverity.WARN)
-        option('NullAway:AnnotatedPackages', 'com.onyx.yandexbooks')
+        // NullAway: strict ERROR on all @NullMarked core packages (progressively expanded)
+        check('NullAway', CheckSeverity.ERROR)
+        option('NullAway:AnnotatedPackages', 'com.onyx.yandexbooks.core.util,com.onyx.yandexbooks.core.concurrency,com.onyx.yandexbooks.core.network,com.onyx.yandexbooks.core.diag,com.onyx.yandexbooks.core.sync,com.onyx.yandexbooks.core.auth,com.onyx.yandexbooks.core.update,com.onyx.yandexbooks.core.api.models,com.onyx.yandexbooks.core.storage.dao,com.onyx.yandexbooks.core.reader')
         option('NullAway:JSpecifyMode', 'true')
         option('NullAway:TreatGeneratedAsUnannotated', 'true')
     }

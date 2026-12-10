@@ -1,5 +1,7 @@
 package com.onyx.yandexbooks.core.api.models;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.Serializable;
 
 /**
@@ -7,25 +9,25 @@ import java.io.Serializable;
  */
 public class ReadingProgress implements Serializable {
     private static final long serialVersionUID = 1L;
-    private String bookUuid;
+    private @Nullable String bookUuid;
     private double percent;
     private int chapterIndex;
     private int paragraphIndex;
     private int pageIndex;
     private long timestamp;
     private boolean isSyncedWithServer;
-    private String libraryCardId;
-    private String cfi;
-    private String documentUuid;
-    private String linkedAudioUuid;
+    private @Nullable String libraryCardId;
+    private @Nullable String cfi;
+    private @Nullable String documentUuid;
+    private @Nullable String linkedAudioUuid;
     private double audioPercent;
     private long audioUpdatedAt;
     private long timespentMs;
-    private String sessionId;
+    private @Nullable String sessionId;
 
     public ReadingProgress() {}
 
-    public ReadingProgress(String bookUuid, double percent, int chapterIndex, int paragraphIndex, int pageIndex, long timestamp) {
+    public ReadingProgress(@Nullable String bookUuid, double percent, int chapterIndex, int paragraphIndex, int pageIndex, long timestamp) {
         this.bookUuid = bookUuid;
         this.percent = percent;
         this.chapterIndex = chapterIndex;
@@ -35,8 +37,8 @@ public class ReadingProgress implements Serializable {
         this.isSyncedWithServer = false;
     }
 
-    public String getBookUuid() { return bookUuid; }
-    public void setBookUuid(String bookUuid) { this.bookUuid = bookUuid; }
+    public @Nullable String getBookUuid() { return bookUuid; }
+    public void setBookUuid(@Nullable String bookUuid) { this.bookUuid = bookUuid; }
 
     public double getPercent() { return percent; }
     public void setPercent(double percent) { this.percent = percent; }
@@ -56,17 +58,17 @@ public class ReadingProgress implements Serializable {
     public boolean isSyncedWithServer() { return isSyncedWithServer; }
     public void setSyncedWithServer(boolean syncedWithServer) { isSyncedWithServer = syncedWithServer; }
 
-    public String getLibraryCardId() { return libraryCardId; }
-    public void setLibraryCardId(String libraryCardId) { this.libraryCardId = libraryCardId; }
+    public @Nullable String getLibraryCardId() { return libraryCardId; }
+    public void setLibraryCardId(@Nullable String libraryCardId) { this.libraryCardId = libraryCardId; }
 
-    public String getCfi() { return cfi; }
-    public void setCfi(String cfi) { this.cfi = cfi; }
+    public @Nullable String getCfi() { return cfi; }
+    public void setCfi(@Nullable String cfi) { this.cfi = cfi; }
 
-    public String getDocumentUuid() { return documentUuid; }
-    public void setDocumentUuid(String documentUuid) { this.documentUuid = documentUuid; }
+    public @Nullable String getDocumentUuid() { return documentUuid; }
+    public void setDocumentUuid(@Nullable String documentUuid) { this.documentUuid = documentUuid; }
 
-    public String getLinkedAudioUuid() { return linkedAudioUuid; }
-    public void setLinkedAudioUuid(String linkedAudioUuid) { this.linkedAudioUuid = linkedAudioUuid; }
+    public @Nullable String getLinkedAudioUuid() { return linkedAudioUuid; }
+    public void setLinkedAudioUuid(@Nullable String linkedAudioUuid) { this.linkedAudioUuid = linkedAudioUuid; }
 
     public double getAudioPercent() { return audioPercent; }
     public void setAudioPercent(double audioPercent) { this.audioPercent = audioPercent; }
@@ -77,6 +79,6 @@ public class ReadingProgress implements Serializable {
     public long getTimespentMs() { return timespentMs; }
     public void setTimespentMs(long timespentMs) { this.timespentMs = timespentMs; }
 
-    public String getSessionId() { return sessionId; }
-    public void setSessionId(String sessionId) { this.sessionId = sessionId; }
+    public @Nullable String getSessionId() { return sessionId; }
+    public void setSessionId(@Nullable String sessionId) { this.sessionId = sessionId; }
 }

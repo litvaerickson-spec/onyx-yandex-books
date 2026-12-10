@@ -4,6 +4,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -37,9 +39,9 @@ public class LocalAuthServer {
         void onTokenReceived(String token);
     }
 
-    private ServerSocket serverSocket;
-    private java.util.concurrent.Future<?> workerFuture;
-    private ExecutorService clientExecutor;
+    private @Nullable ServerSocket serverSocket;
+    private java.util.concurrent.@Nullable Future<?> workerFuture;
+    private @Nullable ExecutorService clientExecutor;
     private volatile boolean isRunning = false;
     private final int port;
     private final ServerCallback callback;
@@ -211,7 +213,7 @@ public class LocalAuthServer {
         }
     }
 
-    private static String extractFormField(String formBody, String key) {
+    private static @Nullable String extractFormField(@Nullable String formBody, @Nullable String key) {
         if (formBody == null || key == null) return null;
         String[] pairs = formBody.split("&");
         for (String pair : pairs) {
@@ -229,7 +231,7 @@ public class LocalAuthServer {
         return null;
     }
 
-    private void handleExtractedToken(OutputStream out, String extractedToken) throws Exception {
+    private void handleExtractedToken(OutputStream out, @Nullable String extractedToken) throws Exception {
         if (extractedToken != null) {
             final String token = extractedToken;
             sendHtmlResponse(out, buildSuccessHtmlPage());
@@ -373,7 +375,7 @@ public class LocalAuthServer {
     /**
      * Получение локального IPv4-адреса устройства в Wi-Fi сети.
      */
-    public static String getLocalIpAddress() {
+    public static @Nullable String getLocalIpAddress() {
         try {
             String fallback = null;
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {

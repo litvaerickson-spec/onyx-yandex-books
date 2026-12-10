@@ -28,6 +28,7 @@ public final class DiagLogger {
     private static volatile int ioFailureCount = 0;
     private static final Object LOCK = new Object();
     private static final Deque<String> RING = new ArrayDeque<String>(MAX_ENTRIES + 1);
+    @SuppressWarnings("NullAway")
     private static File persistFile = null;
     private static final java.util.concurrent.ExecutorService PERSIST_EXEC =
             java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -204,13 +205,17 @@ public final class DiagLogger {
                     direct.write(sb.toString().getBytes(utf8));
                     direct.flush();
                 } finally {
-                    closeQuiet(direct);
+                    if (direct != null) {
+                        closeQuiet(direct);
+                    }
                 }
             }
         } catch (Throwable err) {
             ioFailureCount++;
         } finally {
-            closeQuiet(fos);
+            if (fos != null) {
+                closeQuiet(fos);
+            }
             if (tmp != null && tmp.exists()) {
                 deleteQuiet(tmp);
             }

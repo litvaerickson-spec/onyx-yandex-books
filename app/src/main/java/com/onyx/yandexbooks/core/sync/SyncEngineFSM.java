@@ -3,6 +3,8 @@ package com.onyx.yandexbooks.core.sync;
 import com.onyx.yandexbooks.core.api.models.Book;
 import com.onyx.yandexbooks.core.api.models.ReadingProgress;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Детерминированный конечный автомат решений синхронизации (REST delta pull, 3-way push merge и конфликты прогресса).
  * Не зависит от Android SDK и тестируется через property-based (jqwik) симуляции.
@@ -26,20 +28,20 @@ public final class SyncEngineFSM {
 
     public static final class MergeOutcome {
         public final boolean localChangedInFlight;
-        public final String cardId;
+        public final @Nullable String cardId;
         public final long changesCount;
         public final long updatedAtMs;
-        public final String shelfType;
+        public final @Nullable String shelfType;
         public final double percent;
         public final boolean applyPercent;
         public final String localStatus;
 
         public MergeOutcome(
                 boolean localChangedInFlight,
-                String cardId,
+                @Nullable String cardId,
                 long changesCount,
                 long updatedAtMs,
-                String shelfType,
+                @Nullable String shelfType,
                 double percent,
                 boolean applyPercent,
                 String localStatus) {
@@ -75,7 +77,7 @@ public final class SyncEngineFSM {
         return DeltaAction.NOOP;
     }
 
-    public static ProgressDecision resolveProgressConflict(ReadingProgress local, ReadingProgress remote) {
+    public static ProgressDecision resolveProgressConflict(@Nullable ReadingProgress local, @Nullable ReadingProgress remote) {
         if (remote == null || (remote.getPercent() <= 0.0 && (remote.getCfi() == null || remote.getCfi().isEmpty()))) {
             return ProgressDecision.NO_OP;
         }
@@ -106,10 +108,10 @@ public final class SyncEngineFSM {
         return ProgressDecision.CONFLICT_DETECTED;
     }
 
-    public static MergeOutcome resolvePushResponse3WayMerge(
-            Book oldSnapshot,
-            Book currentDb,
-            Book serverResponse) {
+    public static @Nullable MergeOutcome resolvePushResponse3WayMerge(
+            @Nullable Book oldSnapshot,
+            @Nullable Book currentDb,
+            @Nullable Book serverResponse) {
         if (oldSnapshot == null || currentDb == null) {
             return null;
         }

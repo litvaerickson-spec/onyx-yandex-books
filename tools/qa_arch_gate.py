@@ -19,9 +19,10 @@ PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Monotonic ratchets — tightened at each Phase completion!
 # Starting baseline measured at v2.1.0 (commit 7587f6a)
 MAX_NEW_THREAD = 0
-MAX_EMPTY_CATCH = 270
+MAX_EMPTY_CATCH = 265
 MAX_SYNCMANAGER_REFS = 0
 MAX_NON_STATIC_PATTERN_COMPILE = 0
+MIN_NULLMARKED_PACKAGES = 10
 MAX_DEX_METHODS = 40000
 BANNED_SUBSTRING = "читалк"
 
@@ -55,6 +56,7 @@ def check_code_ratchets():
     empty_catch_cnt = 0
     sync_mgr_cnt = 0
     pattern_compile_in_methods = 0
+    nullmarked_pkg_cnt = 0
 
     re_new_thread = re.compile(r"\bnew\s+Thread\s*\(")
     re_empty_catch = re.compile(r"catch\s*\([^)]*\)\s*\{\s*\}")
@@ -62,6 +64,8 @@ def check_code_ratchets():
 
     for p in iter_java_files(src_root):
         txt = open(p, encoding="utf-8").read()
+        if os.path.basename(p) == "package-info.java" and "NullMarked" in txt:
+            nullmarked_pkg_cnt += 1
         if os.path.basename(p) != "AppExecutors.java":
             new_thread_cnt += len(re_new_thread.findall(txt))
         empty_catch_cnt += len(re_empty_catch.findall(txt))
@@ -76,7 +80,8 @@ def check_code_ratchets():
         f"[ARCH-METRICS] newThread={new_thread_cnt}/{MAX_NEW_THREAD} "
         f"emptyCatch={empty_catch_cnt}/{MAX_EMPTY_CATCH} "
         f"syncManagerRefs={sync_mgr_cnt}/{MAX_SYNCMANAGER_REFS} "
-        f"nonStaticPatternCompile={pattern_compile_in_methods}/{MAX_NON_STATIC_PATTERN_COMPILE}"
+        f"nonStaticPatternCompile={pattern_compile_in_methods}/{MAX_NON_STATIC_PATTERN_COMPILE} "
+        f"nullMarkedPackages={nullmarked_pkg_cnt}/{MIN_NULLMARKED_PACKAGES}"
     )
 
     errors = []
@@ -88,6 +93,8 @@ def check_code_ratchets():
         errors.append(f"SyncManager refs {sync_mgr_cnt} exceeded ratchet {MAX_SYNCMANAGER_REFS}")
     if pattern_compile_in_methods > MAX_NON_STATIC_PATTERN_COMPILE:
         errors.append(f"non-static Pattern.compile {pattern_compile_in_methods} exceeded ratchet {MAX_NON_STATIC_PATTERN_COMPILE}")
+    if nullmarked_pkg_cnt < MIN_NULLMARKED_PACKAGES:
+        errors.append(f"@NullMarked packages {nullmarked_pkg_cnt} below ratchet {MIN_NULLMARKED_PACKAGES}")
     return errors
 
 

@@ -10,6 +10,8 @@ import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -23,7 +25,7 @@ public class LocalFileProvider extends ContentProvider {
 
     public static final String AUTHORITY = "com.onyx.yandexbooks.fileprovider";
 
-    public static Uri getUriForFile(File file) {
+    public static @Nullable Uri getUriForFile(@Nullable File file) {
         if (file == null) return null;
         return new Uri.Builder()
                 .scheme("content")

@@ -26,7 +26,7 @@ public class ServerTimeClock {
     private static final String META_SYNCED_AT = "server_time_synced_at_ms";
     private static final String META_COUNTRY = "subscription_country";
 
-    private static ServerTimeClock instance;
+    private static final ServerTimeClock INSTANCE = new ServerTimeClock();
 
     private volatile long offsetMs = 0L;
     private volatile long syncedAtSystemMs = 0L;
@@ -36,11 +36,8 @@ public class ServerTimeClock {
     private volatile long lastPersistedOffsetMs = Long.MIN_VALUE;
     private volatile long lastPersistedAtMs = 0L;
 
-    public static synchronized ServerTimeClock getInstance() {
-        if (instance == null) {
-            instance = new ServerTimeClock();
-        }
-        return instance;
+    public static ServerTimeClock getInstance() {
+        return INSTANCE;
     }
 
     private ServerTimeClock() {

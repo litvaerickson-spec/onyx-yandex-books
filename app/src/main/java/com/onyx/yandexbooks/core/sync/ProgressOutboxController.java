@@ -9,6 +9,8 @@ import com.onyx.yandexbooks.core.diag.DiagLogger;
 import com.onyx.yandexbooks.core.network.ServerTimeClock;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TimeZone;
@@ -31,7 +33,7 @@ public class ProgressOutboxController {
     public static final double AUTO_ADD_MAX_PERCENT = 95.0;           // <= 95%
     public static final long REOPEN_FINISHED_THRESHOLD_MS = 120_000L; // >= 120 сек
 
-    private static ProgressOutboxController instance;
+    private static @Nullable ProgressOutboxController instance;
 
     public static synchronized ProgressOutboxController getInstance() {
         if (instance == null) {

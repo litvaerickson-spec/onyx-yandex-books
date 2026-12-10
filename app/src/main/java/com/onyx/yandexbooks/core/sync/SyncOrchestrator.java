@@ -18,6 +18,8 @@ import com.onyx.yandexbooks.core.diag.DiagLogger;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 import com.onyx.yandexbooks.core.util.IoQuietly;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -47,7 +49,7 @@ public class SyncOrchestrator {
         void onSyncFinished(int count);
     }
 
-    private static SyncOrchestrator instance;
+    private static @Nullable SyncOrchestrator instance;
     private static volatile TimeSource timeSource = TimeSource.SYSTEM;
     private static final ConcurrentHashMap<String, Long> RECENT_LOCAL_SAVES_ELAPSED =
             new ConcurrentHashMap<>();
@@ -61,7 +63,7 @@ public class SyncOrchestrator {
         return instance;
     }
 
-    public static void setTimeSourceForTest(TimeSource customTimeSource) {
+    public static void setTimeSourceForTest(@Nullable TimeSource customTimeSource) {
         timeSource = customTimeSource != null ? customTimeSource : TimeSource.SYSTEM;
     }
 
@@ -226,15 +228,15 @@ public class SyncOrchestrator {
         resetRecentSavesForLogout();
     }
 
-    public void saveAndSyncProgress(final ReadingProgress localProgress, boolean isOnline, final ConflictResolutionCallback callback) {
+    public void saveAndSyncProgress(final ReadingProgress localProgress, boolean isOnline, final @Nullable ConflictResolutionCallback callback) {
         saveAndSyncProgress(localProgress, isOnline, callback, null);
     }
 
     public void saveAndSyncProgress(
-            final ReadingProgress localProgress,
+            final @Nullable ReadingProgress localProgress,
             boolean isOnline,
-            final ConflictResolutionCallback callback,
-            final YandexBooksApiClient.ApiCallback<Boolean> resultCallback) {
+            final @Nullable ConflictResolutionCallback callback,
+            final YandexBooksApiClient.@Nullable ApiCallback<Boolean> resultCallback) {
         if (localProgress == null || localProgress.getBookUuid() == null) return;
         final DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
         try {
@@ -352,9 +354,9 @@ public class SyncOrchestrator {
         }
     }
 
-    public void evaluateProgressConflict(ReadingProgress local, ReadingProgress remote, ConflictResolutionCallback callback) {
+    public void evaluateProgressConflict(ReadingProgress local, @Nullable ReadingProgress remote, @Nullable ConflictResolutionCallback callback) {
         SyncEngineFSM.ProgressDecision decision = SyncEngineFSM.resolveProgressConflict(local, remote);
-        if (decision == SyncEngineFSM.ProgressDecision.NO_OP) {
+        if (remote == null || decision == SyncEngineFSM.ProgressDecision.NO_OP) {
             if (callback != null) callback.onProgressUpdated(local);
         } else if (decision == SyncEngineFSM.ProgressDecision.ACCEPT_REMOTE_PULL) {
             DatabaseHelper.getInstance(appContext).saveProgress(remote);
@@ -370,7 +372,7 @@ public class SyncOrchestrator {
         flushOfflineQueue(null);
     }
 
-    public void flushOfflineQueue(final SyncCompleteCallback onComplete) {
+    public void flushOfflineQueue(final @Nullable SyncCompleteCallback onComplete) {
         triggerFlushUpdates("legacy_flush");
         if (!isNetworkConnected(appContext)) {
             if (onComplete != null) onComplete.onSyncFinished(0);

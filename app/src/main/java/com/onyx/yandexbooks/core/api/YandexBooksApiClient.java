@@ -53,8 +53,6 @@ import okhttp3.Response;
  */
 public class YandexBooksApiClient {
 
-    private static final Pattern P_CFI_SPINE_STEP = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?");
-    private static final Pattern P_CFI_ELEM_DIGIT = Pattern.compile("/(\\d+)");
     private static final Pattern P_FRAG_DOC = Pattern.compile("(?:^|&)d=([A-Za-z0-9_-]+)");
 
     private static final String TAG = "YandexBooksApi";
@@ -844,278 +842,59 @@ public class YandexBooksApiClient {
         public String documentUuid = "";
     }
 
-    public static class CfiPosition {
-        public final int chapterIndex;
-        public final int paragraphIndex;
-        public final int charOffset;
-        public final String opfItemId;
-        public final String rawCfi;
-
+    public static class CfiPosition extends ApiCfiCodec.CfiPosition {
         public CfiPosition(int chapterIndex, int paragraphIndex, String rawCfi) {
-            this(chapterIndex, paragraphIndex, 0, "", rawCfi);
+            super(chapterIndex, paragraphIndex, rawCfi);
         }
 
         public CfiPosition(int chapterIndex, int paragraphIndex, int charOffset, String opfItemId, String rawCfi) {
-            this.chapterIndex = chapterIndex;
-            this.paragraphIndex = paragraphIndex;
-            this.charOffset = Math.max(0, charOffset);
-            this.opfItemId = opfItemId != null ? opfItemId : "";
-            this.rawCfi = rawCfi;
+            super(chapterIndex, paragraphIndex, charOffset, opfItemId, rawCfi);
         }
     }
 
     public static CfiPosition parseCfiPosition(String cfi) {
-        if (cfi == null || cfi.trim().isEmpty()) {
-            return new CfiPosition(0, 0, 0, "", "");
-        }
-        String clean = cfi.trim();
-        String[] parts = clean.split("!");
-        String spinePart = parts[0];
-        String elemPart = parts.length > 1 ? parts[1] : "";
-
-        int chapterIndex = 0;
-        String opfItemId = "";
-        Matcher mSpine = P_CFI_SPINE_STEP.matcher(spinePart);
-        int lastSpineNum = -1;
-        while (mSpine.find()) {
-            try {
-                lastSpineNum = Integer.parseInt(mSpine.group(1));
-                String idGroup = mSpine.group(2);
-                if (idGroup != null && !idGroup.isEmpty()) {
-                    opfItemId = idGroup;
-                }
-            } catch (Exception ignored) {}
-        }
-        if (lastSpineNum > 0) {
-            chapterIndex = Math.max(0, (lastSpineNum / 2) - 1);
-        }
-
-        int paragraphIndex = 0;
-        int charOffset = 0;
-        if (!elemPart.isEmpty()) {
-            // Bookmate v5 хранит range-CFI вида "/6/8!,/4/2/1:0,/4/2/1:1" или "/6/8!/,/2/4/10[id],/2/4/10[id]"
-            String normalizedElem = elemPart;
-            if (normalizedElem.startsWith("/,")) {
-                normalizedElem = normalizedElem.substring(2);
-            } else if (normalizedElem.startsWith(",")) {
-                normalizedElem = normalizedElem.substring(1);
-            }
-            int commaIdx = normalizedElem.indexOf(',');
-            if (commaIdx > 0) {
-                normalizedElem = normalizedElem.substring(0, commaIdx);
-            }
-            int colonIdx = normalizedElem.indexOf(':');
-            String elemPath = (colonIdx >= 0) ? normalizedElem.substring(0, colonIdx) : normalizedElem;
-            if (colonIdx >= 0) {
-                String offsetPart = normalizedElem.substring(colonIdx + 1).replaceAll("[^0-9]", "");
-                if (!offsetPart.isEmpty()) {
-                    try {
-                        charOffset = Integer.parseInt(offsetPart);
-                    } catch (Exception ignored) {}
-                }
-            }
-            Matcher mElem = P_CFI_ELEM_DIGIT.matcher(elemPath);
-            List<Integer> rawSteps = new ArrayList<>();
-            while (mElem.find()) {
-                try {
-                    rawSteps.add(Integer.parseInt(mElem.group(1)));
-                } catch (Exception ignored) {}
-            }
-            // Поддержка обоих корневых префиксов:
-            // - официальный ReaderV2 Яндекс Книг: /2/4/... (<html>=/2, <body>=/4)
-            // - стандартный EPUB 3 CFI: /4/... (<body>=/4)
-            int bodyStartStepIdx = 0;
-            if (rawSteps.size() >= 2 && rawSteps.get(0) == 2 && rawSteps.get(1) == 4) {
-                bodyStartStepIdx = 2;
-            } else if (!rawSteps.isEmpty() && rawSteps.get(0) == 4) {
-                bodyStartStepIdx = 1;
-            }
-            int targetElemNum = -1;
-            List<Integer> evenAfterBody = new ArrayList<>();
-            int lastRawStep = rawSteps.isEmpty() ? -1 : rawSteps.get(rawSteps.size() - 1);
-            for (int si = bodyStartStepIdx; si < rawSteps.size(); si++) {
-                int n = rawSteps.get(si);
-                // Чётные шаги (>= 2) — DOM-элементы внутри <body>
-                // (берём последний чётный шаг, чтобы не застревать на обёртке <div class="section">/2)
-                if (n % 2 == 0 || targetElemNum < 0) {
-                    targetElemNum = n;
-                }
-                if (n % 2 == 0) {
-                    evenAfterBody.add(n);
-                }
-            }
-            // Если внутри абзаца CFI зашёл во вложенный инлайновый тег (например .../4/2/34/2/1:15),
-            // не сбрасываем абзац /34 до 0 из-за инлайн-обёртки /2 перед текстовым узлом /1
-            if (evenAfterBody.size() >= 3 && lastRawStep >= 1 && (lastRawStep % 2 == 1)) {
-                int trailingEven = evenAfterBody.get(evenAfterBody.size() - 1);
-                int parentEven = evenAfterBody.get(evenAfterBody.size() - 2);
-                if (trailingEven == 2 && parentEven >= 4) {
-                    targetElemNum = parentEven;
-                }
-            }
-            if (targetElemNum > 0) {
-                paragraphIndex = Math.max(0, (targetElemNum / 2) - 1);
-            }
-        }
-
-        return new CfiPosition(chapterIndex, paragraphIndex, charOffset, opfItemId, clean);
+        ApiCfiCodec.CfiPosition res = ApiCfiCodec.parseCfiPosition(cfi);
+        return new CfiPosition(res.chapterIndex, res.paragraphIndex, res.charOffset, res.opfItemId, res.rawCfi);
     }
 
     public static String buildCanonicalCfiWithDomPath(int originalOpfSpineIndex, String opfItemId, String domElemPath, int charOffset) {
-        if (domElemPath != null && domElemPath.startsWith("/4/")) {
-            int spineCfiIndex = Math.max(2, (Math.max(0, originalOpfSpineIndex) + 1) * 2);
-            int safeChar = Math.max(0, charOffset);
-            if (opfItemId != null && !opfItemId.isEmpty()) {
-                return String.format(Locale.US, "epubcfi(/6/%d[%s]!%s/1:%d)",
-                        spineCfiIndex, opfItemId, domElemPath, safeChar);
-            }
-            return String.format(Locale.US, "epubcfi(/6/%d!%s/1:%d)",
-                    spineCfiIndex, domElemPath, safeChar);
-        }
-        return buildCanonicalCfi(originalOpfSpineIndex, opfItemId, 0, charOffset);
+        return ApiCfiCodec.buildCanonicalCfiWithDomPath(originalOpfSpineIndex, opfItemId, domElemPath, charOffset);
     }
 
     public static String buildCanonicalCfi(int originalOpfSpineIndex, String opfItemId, int paragraphDomIndex, int charOffset) {
-        int spineCfiIndex = Math.max(2, (Math.max(0, originalOpfSpineIndex) + 1) * 2);
-        int pCfiIndex = Math.max(2, (Math.max(0, paragraphDomIndex) + 1) * 2);
-        int safeChar = Math.max(0, charOffset);
-        if (opfItemId != null && !opfItemId.isEmpty()) {
-            return String.format(Locale.US, "epubcfi(/6/%d[%s]!/4/%d/1:%d)",
-                    spineCfiIndex, opfItemId, pCfiIndex, safeChar);
-        }
-        return String.format(Locale.US, "epubcfi(/6/%d!/4/%d/1:%d)",
-                spineCfiIndex, pCfiIndex, safeChar);
+        return ApiCfiCodec.buildCanonicalCfi(originalOpfSpineIndex, opfItemId, paragraphDomIndex, charOffset);
     }
 
     public static String buildCanonicalCfiEnd(int originalOpfSpineIndex, String opfItemId, int paragraphDomIndex, int charOffset) {
-        int safeStart = Math.max(0, charOffset);
-        int safeEnd = (safeStart == 0) ? 1 : safeStart;
-        return buildCanonicalCfi(originalOpfSpineIndex, opfItemId, paragraphDomIndex, safeEnd);
+        return ApiCfiCodec.buildCanonicalCfiEnd(originalOpfSpineIndex, opfItemId, paragraphDomIndex, charOffset);
     }
 
     public static String buildCanonicalCfiEndFromStart(String startCfi, int fallbackSpine, String fallbackItemId, int fallbackPar, int fallbackOffset) {
-        if (startCfi != null && startCfi.startsWith("epubcfi(") && startCfi.endsWith(")")) {
-            int bang = startCfi.indexOf('!');
-            int colon = startCfi.lastIndexOf(':');
-            if (bang > 0 && colon > bang && colon < startCfi.length() - 1) {
-                String numPart = startCfi.substring(colon + 1, startCfi.length() - 1).trim();
-                try {
-                    int baseOff = Math.max(0, Integer.parseInt(numPart));
-                    // Не прибавляем +100, т.к. короткие абзацы диалогов (<100 символов) вызывают
-                    // IndexSizeError / ErrorDecodeCFI в официальном ReaderV2 при Range.setEnd()!
-                    int safeEnd = (baseOff == 0) ? 1 : baseOff;
-                    return startCfi.substring(0, colon + 1) + safeEnd + ")";
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-        return buildCanonicalCfiEnd(fallbackSpine, fallbackItemId, fallbackPar, fallbackOffset);
+        return ApiCfiCodec.buildCanonicalCfiEndFromStart(startCfi, fallbackSpine, fallbackItemId, fallbackPar, fallbackOffset);
     }
 
     public static String generateCfi(int chapterIndex, int paragraphIndex) {
-        int itemNum = Math.max(2, (chapterIndex + 1) * 2);
-        int pNum = Math.max(2, (paragraphIndex + 1) * 2);
-        return "epubcfi(/6/" + itemNum + "!/4/" + pNum + "/1:0)";
+        return ApiCfiCodec.generateCfi(chapterIndex, paragraphIndex);
     }
 
     public static String generateCfiEnd(int chapterIndex, int paragraphIndex) {
-        int itemNum = Math.max(2, (chapterIndex + 1) * 2);
-        int pNum = Math.max(2, (paragraphIndex + 1) * 2);
-        return "epubcfi(/6/" + itemNum + "!/4/" + pNum + "/1:100)";
+        return ApiCfiCodec.generateCfiEnd(chapterIndex, paragraphIndex);
     }
 
     private static String normalizeOutgoingCfi(String rawCfi, int chapterIndex, int paragraphIndex) {
-        if (rawCfi == null || rawCfi.trim().isEmpty()) {
-            return generateCfi(chapterIndex, paragraphIndex);
-        }
-        String trimmed = rawCfi.trim();
-        if (trimmed.startsWith("epubcfi(")) {
-            return trimmed;
-        }
-        if (trimmed.startsWith("/")) {
-            return "epubcfi(" + trimmed + ")";
-        }
-        return trimmed;
+        return ApiCfiCodec.normalizeOutgoingCfi(rawCfi, chapterIndex, paragraphIndex);
     }
 
-    /**
-     * Нормализует CFI для нативного GraphQL ProgressUpdated и REST Bookmate v5:
-     * живой сервер Яндекс Книг принимает чистый путь вида "/6/8!/4/2/1:0" без обёртки "epubcfi(...)",
-     * без ID-утверждений в квадратных скобках "[opfItemId]" (с ними ProgressUpdated молча игнорирует позицию!)
-     * и без range-суффикса "!,start,end".
-     */
     public static String stripEpubCfiWrapper(String cfi) {
-        if (cfi == null) return "";
-        String s = cfi.trim();
-        if (s.startsWith("epubcfi(") && s.endsWith(")") && s.length() > 9) {
-            s = s.substring(8, s.length() - 1).trim();
-        }
-        // Если пришёл Bookmate range-CFI "/6/8!,/4/2/1:0,/4/2/1:1" или "/6/8!/,/4/2/1:0,/4/2/1:1",
-        // берём стартовую позицию "/6/8!/4/2/1:0"
-        int bangIdx = s.indexOf('!');
-        if (bangIdx > 0 && bangIdx + 1 < s.length()) {
-            String prefix = s.substring(0, bangIdx + 1);
-            String tail = s.substring(bangIdx + 1);
-            if (tail.startsWith("/,")) {
-                tail = tail.substring(2);
-            } else if (tail.startsWith(",")) {
-                tail = tail.substring(1);
-            }
-            int nextComma = tail.indexOf(',');
-            if (nextComma > 0) {
-                tail = tail.substring(0, nextComma);
-            }
-            s = prefix + tail;
-        }
-        // КРИТИЧНО: живой сервер Bookmate/Яндекс Книг в ProgressUpdated молча отбрасывает CFI с [id]
-        // (возвращает HTTP 200 {"data":{"progressUpdated":null}}, но оставляет позицию на 1-й странице /6/2!).
-        // Удаляем все утверждения в квадратных скобках [opfItemId] / [domId].
-        if (s.indexOf('[') >= 0) {
-            s = s.replaceAll("\\[[^\\]]*\\]", "");
-        }
-        // КРИТИЧНО (подтверждено на реальном Xiaomi Pad 6 / ru.plus.bookmate v6.85):
-        // официальный движок ReaderV2 отсчитывает корень документа от <html> (/2) -> <body> (/4),
-        // т.е. ожидает путь вида "/6/10!/2/4/2/24/1:0". Стандартный EPUB CFI "!/4/..." вызывает
-        // ReaderV2.JsError.ErrorDecodeCFI и откат на начало главы! Преобразуем "!/4/" -> "!/2/4/" идемпотентно.
-        int postBangIdx = s.indexOf('!');
-        if (postBangIdx > 0 && postBangIdx + 3 < s.length()) {
-            String tailAfterBang = s.substring(postBangIdx + 1);
-            if (tailAfterBang.startsWith("/4/")) {
-                s = s.substring(0, postBangIdx + 1) + "/2" + tailAfterBang;
-            }
-        }
-        // Восстанавливаем пропущенный текстовый узел /1 перед :offset (например /2/4/10:0 -> /2/4/10/1:0)
-        int colonIdx = s.lastIndexOf(':');
-        if (colonIdx > 0) {
-            String beforeColon = s.substring(0, colonIdx);
-            int lastSlash = beforeColon.lastIndexOf('/');
-            if (lastSlash >= 0 && lastSlash + 1 < beforeColon.length()) {
-                String lastStepStr = beforeColon.substring(lastSlash + 1);
-                try {
-                    int lastStep = Integer.parseInt(lastStepStr);
-                    if (lastStep >= 2 && (lastStep % 2 == 0)) {
-                        s = beforeColon + "/1" + s.substring(colonIdx);
-                    }
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-        return s;
+        return ApiCfiCodec.stripEpubCfiWrapper(cfi);
     }
 
     public static String formatIsoWithTimezone(long timestamp) {
-        long effectiveTs = timestamp > 0 ? timestamp : System.currentTimeMillis();
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
-        TimeZone tz = TimeZone.getDefault();
-        sdf.setTimeZone(tz);
-        String base = sdf.format(new Date(effectiveTs));
-        int offsetMillis = tz.getOffset(effectiveTs);
-        int offsetHours = Math.abs(offsetMillis) / (3600 * 1000);
-        int offsetMins = (Math.abs(offsetMillis) % (3600 * 1000)) / (60 * 1000);
-        String sign = offsetMillis >= 0 ? "+" : "-";
-        return String.format(Locale.US, "%s%s%02d:%02d", base, sign, offsetHours, offsetMins);
+        return ApiCfiCodec.formatIsoWithTimezone(timestamp);
     }
 
     public static String generateSessionId() {
-        return java.util.UUID.randomUUID().toString();
+        return ApiCfiCodec.generateSessionId();
     }
 
     private static String extractDocumentUuidFromJson(JSONObject obj) {
