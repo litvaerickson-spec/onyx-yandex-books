@@ -2975,12 +2975,8 @@ public class EpubParser {
                     } else {
                         charInPara = domLoc.charOffsetInInline;
                     }
-                    int blkPrefixLen = 0;
-                    if (!rawLine.isEmpty() && rawLine.charAt(0) == EpubFormatting.BLK_START) {
-                        int be = rawLine.indexOf(EpubFormatting.BLK_END);
-                        if (be >= 0) blkPrefixLen = be + 1;
-                    }
-                    int target = pos + blkPrefixLen + Math.min(Math.max(0, rawLine.length() - blkPrefixLen - 1), Math.max(0, charInPara));
+                    int inLineIdx = EpubFormatting.mapCleanCharOffsetInLine(rawLine, Math.max(0, charInPara));
+                    int target = pos + Math.min(Math.max(0, rawLine.length() - 1), Math.max(0, inLineIdx));
                     return Math.min(lineEnd, Math.max(pos, target));
                 }
             }

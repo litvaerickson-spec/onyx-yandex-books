@@ -1312,9 +1312,6 @@ public class YandexBooksApiClient {
             if (bObj.has("can_be_read") && !bObj.isNull("can_be_read") && !bObj.optBoolean("can_be_read", true)) {
                 return true;
             }
-            if (!bObj.has("can_be_read") && bObj.optBoolean("can_be_listened", false) && !bObj.has("document_uuid")) {
-                return true;
-            }
         }
         return false;
     }
@@ -5317,7 +5314,7 @@ public class YandexBooksApiClient {
         }
     }
 
-    private static BookshelfInfo parseBookshelfObject(JSONObject o, String defaultKind) {
+    public static @org.jspecify.annotations.Nullable BookshelfInfo parseBookshelfObject(JSONObject o, String defaultKind) {
         if (o == null) return null;
         String uuid = o.optString("uuid", "").trim();
         if (uuid.isEmpty() || "null".equalsIgnoreCase(uuid)) return null;
@@ -5327,7 +5324,9 @@ public class YandexBooksApiClient {
         info.following = o.optBoolean("following", false);
         info.editable = o.optBoolean("editable", "own".equals(defaultKind));
         info.kind = info.editable ? "own" : defaultKind;
-        info.booksCount = o.optInt("books_count", o.optInt("posts_count", 0));
+        int bc = o.optInt("books_count", 0);
+        int pc = o.optInt("posts_count", 0);
+        info.booksCount = Math.max(bc, pc);
         JSONObject creator = o.optJSONObject("creator");
         info.creatorName = creator != null ? creator.optString("name", creator.optString("login", "")) : "";
         return info;
@@ -5376,18 +5375,23 @@ public class YandexBooksApiClient {
         List<BookshelfInfo> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         boolean anyOk = false;
-        for (int page = 1; page <= 20; page++) {
+        for (int page = 1; page <= 50; page++) {
             if (!isEpochActive(requestEpoch)) return null;
             String url = BASE_URL + "/profile/bookshelves?per_page=50&page=" + page;
             Response resp = null;
             try {
                 resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
-                if (resp.code() == 401) { checkAuthExpired(401, null, requestEpoch); break; }
-                if (!resp.isSuccessful()) break;
+                int code = resp.code();
+                if (code == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                if (!resp.isSuccessful()) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchUserBookshelvesSync /profile p=" + page + " http=" + code);
+                    break;
+                }
                 anyOk = true;
                 String body = resp.body() != null ? resp.body().string() : "";
                 JSONObject json = new JSONObject(body);
                 JSONArray arr = json.optJSONArray("bookshelves");
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "fetchUserBookshelvesSync /profile p=" + page + " arrLen=" + (arr != null ? arr.length() : -1));
                 if (arr == null || arr.length() == 0) break;
                 int rawAdded = 0;
                 for (int i = 0; i < arr.length(); i++) {
@@ -5398,11 +5402,54 @@ public class YandexBooksApiClient {
                         rawAdded++;
                     }
                 }
-                if (rawAdded == 0 && arr.length() < 50) break;
+                if (rawAdded == 0 || arr.length() < 20) break;
             } catch (Exception e) {
                 return anyOk ? out : null;
             } finally {
                 if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
+            }
+        }
+        // Дополнительно сверяем /users/{login}/bookshelves (часть полок профиля отдаётся там)
+        String login = ensureUserLoginSync();
+        if (login != null && !login.isEmpty() && isEpochActive(requestEpoch)) {
+            String encLogin;
+            try {
+                encLogin = java.net.URLEncoder.encode(login, "UTF-8").replace("+", "%20");
+            } catch (Exception e) {
+                encLogin = login;
+            }
+            for (int page = 1; page <= 25; page++) {
+                if (!isEpochActive(requestEpoch)) return anyOk ? out : null;
+                String url = BASE_URL + "/users/" + encLogin + "/bookshelves?per_page=50&page=" + page;
+                Response resp = null;
+                try {
+                    resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
+                    int uCode = resp.code();
+                    if (uCode == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                    if (!resp.isSuccessful()) {
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchUserBookshelvesSync /users p=" + page + " http=" + uCode);
+                        break;
+                    }
+                    anyOk = true;
+                    String body = resp.body() != null ? resp.body().string() : "";
+                    JSONArray arr = new JSONObject(body).optJSONArray("bookshelves");
+                    com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "fetchUserBookshelvesSync /users p=" + page + " arrLen=" + (arr != null ? arr.length() : -1));
+                    if (arr == null || arr.length() == 0) break;
+                    int rawAdded = 0;
+                    for (int i = 0; i < arr.length(); i++) {
+                        BookshelfInfo info = parseBookshelfObject(arr.optJSONObject(i), "own");
+                        if (info != null && seen.add(info.uuid)) {
+                            info.kind = "own";
+                            out.add(info);
+                            rawAdded++;
+                        }
+                    }
+                    if (rawAdded == 0 || arr.length() < 20) break;
+                } catch (Exception ignored) {
+                    break;
+                } finally {
+                    if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
+                }
             }
         }
         return anyOk ? out : null;
@@ -5436,18 +5483,23 @@ public class YandexBooksApiClient {
         List<BookshelfInfo> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         boolean anyOk = false;
-        for (int page = 1; page <= 20; page++) {
+        for (int page = 1; page <= 50; page++) {
             if (!isEpochActive(requestEpoch)) return null;
             String url = BASE_URL + "/users/" + encLogin + "/bookshelves/following?per_page=50&page=" + page;
             Response resp = null;
             try {
                 resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
-                if (resp.code() == 401) { checkAuthExpired(401, null, requestEpoch); break; }
-                if (!resp.isSuccessful()) break;
+                int code = resp.code();
+                if (code == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                if (!resp.isSuccessful()) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchUserBookshelvesSync /profile p=" + page + " http=" + code);
+                    break;
+                }
                 anyOk = true;
                 String body = resp.body() != null ? resp.body().string() : "";
                 JSONObject json = new JSONObject(body);
                 JSONArray arr = json.optJSONArray("bookshelves");
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "fetchUserBookshelvesSync /profile p=" + page + " arrLen=" + (arr != null ? arr.length() : -1));
                 if (arr == null || arr.length() == 0) break;
                 int rawAdded = 0;
                 for (int i = 0; i < arr.length(); i++) {
@@ -5458,7 +5510,7 @@ public class YandexBooksApiClient {
                         rawAdded++;
                     }
                 }
-                if (rawAdded == 0 && arr.length() < 50) break;
+                if (rawAdded == 0 || arr.length() < 20) break;
             } catch (Exception e) {
                 return anyOk ? out : null;
             } finally {
@@ -5497,38 +5549,148 @@ public class YandexBooksApiClient {
                 }
                 List<Book> out = new ArrayList<>();
                 java.util.Set<String> seen = new java.util.HashSet<>();
+                java.util.Set<String> seenRawIds = new java.util.HashSet<>();
                 boolean anyOk = false;
-                for (int page = 1; page <= 25; page++) {
+                for (int page = 1; page <= 100; page++) {
                     if (!isEpochActive(requestEpoch)) return;
                     Response resp = null;
                     try {
-                        String url = BASE_URL + "/bookshelves/" + shelfUuid + "/books?per_page=30&page=" + page;
+                        String url = BASE_URL + "/bookshelves/" + shelfUuid + "/books?per_page=50&page=" + page;
                         resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
-                        if (resp.code() == 401) { checkAuthExpired(401, null, requestEpoch); break; }
-                        if (!resp.isSuccessful()) break;
+                        int bCode = resp.code();
+                        if (bCode == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                        if (!resp.isSuccessful()) {
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "getBookshelfBooks /books p=" + page + " http=" + bCode);
+                            break;
+                        }
                         anyOk = true;
                         String body = resp.body() != null ? resp.body().string() : "";
                         JSONArray arr = new JSONObject(body).optJSONArray("books");
                         if (arr == null || arr.length() == 0) break;
-                        int added = 0;
+                        int freshRaw = 0;
+                        int skippedFilter = 0;
+                        int skippedParse = 0;
                         for (int i = 0; i < arr.length(); i++) {
                             JSONObject bObj = arr.optJSONObject(i);
                             if (bObj == null) continue;
-                            if (isNonTextOrAudioBookCard(bObj, bObj, false)) continue;
+                            String rawId = bObj.optString("uuid", "").trim();
+                            if (!rawId.isEmpty() && seenRawIds.add(rawId)) {
+                                freshRaw++;
+                            }
+                            if (isNonTextOrAudioBookCard(bObj, bObj, false)) {
+                                skippedFilter++;
+                                continue;
+                            }
                             JSONObject wrap = new JSONObject();
                             wrap.put("book", bObj);
                             Book b = parseBookFromCard(wrap);
                             if (b != null && b.getUuid() != null && seen.add(b.getUuid())) {
                                 out.add(b);
-                                added++;
+                            } else if (b == null) {
+                                skippedParse++;
                             }
                         }
-                        if (added == 0 && arr.length() < 30) break;
+                        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "getBookshelfBooks /books p=" + page
+                                + " arr=" + arr.length() + " freshRaw=" + freshRaw
+                                + " skipFilter=" + skippedFilter + " skipParse=" + skippedParse + " out=" + out.size());
+                        if (freshRaw == 0 || arr.length() < 20) break;
                     } catch (Exception e) {
                         if (!anyOk) {
                             postErrorIfEpoch(callback, "Ошибка загрузки книг полки: " + e.getMessage(), requestEpoch);
                             return;
                         }
+                        break;
+                    } finally {
+                        if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
+                    }
+                }
+                // Добираем записи из /bookshelves/{uuid}/posts (если на полке есть текстовые сериалы или посты, отсутствующие в /books)
+                java.util.Set<String> seenPostIds = new java.util.HashSet<>();
+                for (int page = 1; page <= 60; page++) {
+                    if (!isEpochActive(requestEpoch)) return;
+                    Response resp = null;
+                    try {
+                        String url = BASE_URL + "/bookshelves/" + shelfUuid + "/posts?per_page=50&page=" + page;
+                        resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
+                        int pCode = resp.code();
+                        if (pCode == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                        if (!resp.isSuccessful()) {
+                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "getBookshelfBooks /posts p=" + page + " http=" + pCode);
+                            break;
+                        }
+                        anyOk = true;
+                        String body = resp.body() != null ? resp.body().string() : "";
+                        JSONArray posts = new JSONObject(body).optJSONArray("posts");
+                        if (posts == null || posts.length() == 0) break;
+                        int freshPosts = 0;
+                        int postSkipRType = 0;
+                        int postSkipFilter = 0;
+                        int postAudioLinked = 0;
+                        int postAudioOnly = 0;
+                        int audioLookups = 0;
+                        StringBuilder skippedTypes = new StringBuilder();
+                        for (int i = 0; i < posts.length(); i++) {
+                            JSONObject p = posts.optJSONObject(i);
+                            if (p == null) continue;
+                            String pId = optCleanString(p, "uuid");
+                            if (pId.isEmpty()) pId = optCleanString(p, "id");
+                            if (!pId.isEmpty() && seenPostIds.add(pId)) {
+                                freshPosts++;
+                            }
+                            String rType = optCleanString(p, "resource_type").toLowerCase(Locale.US);
+                            boolean isAudioPost = "audiobook".equals(rType) || "audio_book".equals(rType) || "audio".equals(rType);
+                            if (!isAudioPost && !rType.isEmpty() && !"book".equals(rType) && !"text_book".equals(rType)
+                                    && !"textbook".equals(rType) && !"text_serial".equals(rType) && !"serial".equals(rType)) {
+                                postSkipRType++;
+                                if (skippedTypes.length() < 80) {
+                                    if (skippedTypes.length() > 0) skippedTypes.append(',');
+                                    skippedTypes.append(rType);
+                                }
+                                continue;
+                            }
+                            JSONObject res = p.optJSONObject("resource");
+                            if (res == null) res = p.optJSONObject("book");
+                            if (res == null) res = p.optJSONObject("audiobook");
+                            if (res == null) continue;
+                            if (isAudioPost || (res.optBoolean("can_be_listened", false) && !res.optBoolean("can_be_read", false))) {
+                                if (audioLookups >= 40) continue;
+                                String abUuid = optCleanString(res, "uuid");
+                                if (abUuid.isEmpty()) continue;
+                                audioLookups++;
+                                List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(abUuid, res);
+                                if (linked.isEmpty()) {
+                                    postAudioOnly++;
+                                } else {
+                                    for (int li = 0; li < linked.size(); li++) {
+                                        String textUuid = linked.get(li);
+                                        if (textUuid == null || textUuid.isEmpty() || seen.contains(textUuid)) continue;
+                                        BookLookupResult lr = fetchBookDetailsForRecoverySync(textUuid);
+                                        if (lr.book != null && lr.book.getUuid() != null && seen.add(lr.book.getUuid())) {
+                                            out.add(lr.book);
+                                            postAudioLinked++;
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            if (isNonTextOrAudioBookCard(res, res, false)) {
+                                postSkipFilter++;
+                                continue;
+                            }
+                            JSONObject wrap = new JSONObject();
+                            wrap.put("book", res);
+                            Book b = parseBookFromCard(wrap);
+                            if (b != null && b.getUuid() != null && seen.add(b.getUuid())) {
+                                out.add(b);
+                            }
+                        }
+                        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "getBookshelfBooks /posts p=" + page
+                                + " posts=" + posts.length() + " fresh=" + freshPosts
+                                + " audioLinked=" + postAudioLinked + " audioOnly=" + postAudioOnly
+                                + " skipRT=" + postSkipRType + "(" + skippedTypes.toString() + ")"
+                                + " skipFilt=" + postSkipFilter + " out=" + out.size());
+                        if (freshPosts == 0 || posts.length() < 20) break;
+                    } catch (Exception ignored) {
                         break;
                     } finally {
                         if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
@@ -5793,6 +5955,55 @@ public class YandexBooksApiClient {
     private static class BookLookupResult {
         int httpCode;
         Book book;
+    }
+
+    private List<String> fetchLinkedTextBookUuidsForAudiobookSync(String abUuid, @org.jspecify.annotations.Nullable JSONObject inlineObj) {
+        List<String> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (inlineObj != null) {
+            for (String key : new String[]{"linked_book_uuids", "linked_textbook_uuids"}) {
+                JSONArray arr = inlineObj.optJSONArray(key);
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String u = arr.optString(i, "").trim();
+                        if (!u.isEmpty() && !"null".equalsIgnoreCase(u) && seen.add(u)) {
+                            out.add(u);
+                        }
+                    }
+                }
+            }
+            if (!out.isEmpty()) return out;
+        }
+        if (abUuid == null || abUuid.trim().isEmpty()) return out;
+        long epoch = currentAuthEpoch();
+        Response resp = null;
+        try {
+            Request req = createAuthRequestBuilder(BASE_URL + "/audiobooks/" + abUuid.trim()).get().build();
+            resp = httpClient.newCall(req).execute();
+            if (resp.code() == 401) {
+                checkAuthExpired(401, null, epoch);
+                return out;
+            }
+            if (!resp.isSuccessful() || resp.body() == null) return out;
+            JSONObject root = new JSONObject(resp.body().string());
+            JSONObject ab = root.optJSONObject("audiobook");
+            if (ab == null) ab = root;
+            for (String key : new String[]{"linked_book_uuids", "linked_textbook_uuids"}) {
+                JSONArray arr = ab.optJSONArray(key);
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String u = arr.optString(i, "").trim();
+                        if (!u.isEmpty() && !"null".equalsIgnoreCase(u) && seen.add(u)) {
+                            out.add(u);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
+        }
+        return out;
     }
 
     private BookLookupResult fetchBookDetailsForRecoverySync(String bookUuid) {
@@ -6199,6 +6410,16 @@ public class YandexBooksApiClient {
             com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
             java.util.concurrent.atomic.AtomicInteger appliedCountOut,
             List<String> removedCacheBookUuidsOut) {
+        return fetchLibraryCardsDeltaSync(fullSync, startChangesCount, db, appliedCountOut, removedCacheBookUuidsOut, true);
+    }
+
+    public boolean fetchLibraryCardsDeltaSync(
+            boolean fullSync,
+            long startChangesCount,
+            com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
+            java.util.concurrent.atomic.AtomicInteger appliedCountOut,
+            List<String> removedCacheBookUuidsOut,
+            boolean reconcileWithFullSources) {
         if (db == null) return false;
         long epoch = currentAuthEpoch();
         long cursor = Math.max(0L, startChangesCount);
@@ -6220,12 +6441,18 @@ public class YandexBooksApiClient {
                     return false;
                 }
                 if (!resp.isSuccessful() || resp.body() == null) {
-                    return false;
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "delta " + opPath + " cursor=" + cursor + " http=" + code);
+                    if (!fullSync) return false;
+                    completedCleanly = false;
+                    break;
                 }
                 Reader bodyReader = new BufferedReader(new InputStreamReader(resp.body().byteStream(), "UTF-8"), 8192);
                 JsonReader jr = new JsonReader(bodyReader);
                 long maxPageChanges = cursor;
                 int rawItems = 0;
+                int removedItems = 0;
+                int parsedItems = 0;
+                int skippedItems = 0;
                 try {
                     jr.setLenient(true);
                     if (jr.peek() == JsonToken.BEGIN_OBJECT) {
@@ -6252,6 +6479,7 @@ public class YandexBooksApiClient {
                                                 bu = optCleanString(card.optJSONObject("text_book"), "uuid");
                                             }
                                             if (!bu.isEmpty()) {
+                                                removedItems++;
                                                 Book rem = new Book();
                                                 rem.setUuid(bu);
                                                 rem.setRemoved(true);
@@ -6267,6 +6495,7 @@ public class YandexBooksApiClient {
                                         } else {
                                             Book parsed = parseBookFromCard(card);
                                             if (parsed != null && parsed.getUuid() != null) {
+                                                parsedItems++;
                                                 if (activeSnapshotUuids != null) {
                                                     activeSnapshotUuids.add(parsed.getUuid());
                                                 }
@@ -6274,6 +6503,8 @@ public class YandexBooksApiClient {
                                                 if (db.applyRemoteLibraryCardWithConflictRulesTracked(parsed, false)) {
                                                     appliedCount++;
                                                 }
+                                            } else {
+                                                skippedItems++;
                                             }
                                         }
                                     } else {
@@ -6290,6 +6521,9 @@ public class YandexBooksApiClient {
                 } finally {
                     com.onyx.yandexbooks.core.util.IoQuietly.close(jr);
                 }
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "delta " + opPath + " iter=" + iter
+                        + " raw=" + rawItems + " parsed=" + parsedItems
+                        + " rem=" + removedItems + " skip=" + skippedItems + " nextCur=" + maxPageChanges);
                 if (rawItems == 0 || maxPageChanges <= cursor) {
                     completedCleanly = true;
                     break;
@@ -6302,10 +6536,20 @@ public class YandexBooksApiClient {
                 if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
-        if (completedCleanly && maxSeenChanges > startChangesCount) {
+        boolean restCompletedCleanly = completedCleanly;
+        if (restCompletedCleanly && maxSeenChanges > startChangesCount) {
             db.updateMaxLibraryChangesCount(maxSeenChanges);
         }
-        if (completedCleanly && fullSync && activeSnapshotUuids != null && !activeSnapshotUuids.isEmpty()) {
+        // При полной синхронизации добираем любые карточки из GraphQL UserLibraryCards (в т.ч. TextSerial и книги витрины смартфона)
+        // и /profile/library_cards до prune, чтобы ни одна книга с полки смартфона не пропала.
+        if (fullSync && reconcileWithFullSources && isEpochActive(epoch)) {
+            int extraApplied = reconcileLibraryFromProfileAndGraphQlSync(db, activeSnapshotUuids);
+            if (extraApplied > 0) {
+                appliedCount += extraApplied;
+                completedCleanly = true;
+            }
+        }
+        if (restCompletedCleanly && fullSync && activeSnapshotUuids != null && !activeSnapshotUuids.isEmpty()) {
             List<String> pruned = db.pruneCatalogBooksAbsentFromSnapshot(activeSnapshotUuids);
             if (pruned != null && !pruned.isEmpty()) {
                 appliedCount += pruned.size();
@@ -6314,10 +6558,312 @@ public class YandexBooksApiClient {
                 }
             }
         }
+        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG,
+                "LibraryDelta(" + (fullSync ? "FULL" : "INC") + ") ok=" + completedCleanly
+                        + " applied=" + appliedCount
+                        + (activeSnapshotUuids != null ? (" snapshot=" + activeSnapshotUuids.size()) : ""));
         if (appliedCountOut != null) {
             appliedCountOut.set(appliedCount);
         }
         return completedCleanly;
+    }
+
+    /**
+     * Дополнительная сверка библиотеки через GraphQL UserLibraryCards (TextBook + TextSerial) и REST /profile/library_cards.
+     */
+    private int reconcileLibraryFromProfileAndGraphQlSync(
+            com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
+            java.util.Set<String> snapshotUuidsOut) {
+        if (db == null) return 0;
+        long epoch = currentAuthEpoch();
+        int applied = 0;
+        // 0. Сверяем счётчики профиля /profile/counters (без ПДн — только числа)
+        Response cntResp = null;
+        try {
+            cntResp = httpClient.newCall(createAuthRequestBuilder(BASE_URL + "/profile/counters").get().build()).execute();
+            if (cntResp.isSuccessful() && cntResp.body() != null) {
+                JSONObject cj = new JSONObject(cntResp.body().string());
+                JSONObject c = cj.optJSONObject("counters");
+                if (c == null) c = cj;
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "counters total=" + c.optInt("total", -1)
+                        + " reading=" + c.optInt("reading", -1)
+                        + " later=" + c.optInt("read_later", -1)
+                        + " finished=" + c.optInt("finished", -1)
+                        + " added=" + c.optInt("added", -1)
+                        + " shelves=" + c.optInt("bookshelves", -1)
+                        + " folShelves=" + c.optInt("following_bookshelves", -1)
+                        + " folSeries=" + c.optInt("following_series", -1)
+                        + " uploaded=" + c.optInt("uploaded", -1));
+            } else {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "counters http=" + cntResp.code());
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (cntResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(cntResp);
+        }
+
+        // 1. REST GET /profile/library_cards?per_page=50&page=...
+        java.util.Set<String> seenRestRaw = new java.util.HashSet<>();
+        java.util.Set<String> seenRestBook = new java.util.HashSet<>();
+        for (int page = 1; page <= LIBRARY_MAX_PAGES; page++) {
+            if (!isEpochActive(epoch)) break;
+            Response resp = null;
+            try {
+                String url = BASE_URL + "/profile/library_cards?per_page=50&page=" + page;
+                Request req = createAuthRequestBuilder(url).get().build();
+                resp = httpClient.newCall(req).execute();
+                int pLibCode = resp.code();
+                if (pLibCode == 401) { checkAuthExpired(401, null, epoch); break; }
+                if (!resp.isSuccessful() || resp.body() == null) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "reconcile /profile/library_cards p=" + page + " http=" + pLibCode);
+                    break;
+                }
+                List<Book> pageBooks = new ArrayList<>();
+                Reader br = new BufferedReader(new InputStreamReader(resp.body().byteStream(), "UTF-8"), 8192);
+                int[] stats = streamLibraryPageInto(br, pageBooks, seenRestBook, seenRestRaw);
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "reconcile /profile/library_cards p=" + page
+                        + " raw=" + stats[0] + " parsed=" + pageBooks.size());
+                for (int i = 0; i < pageBooks.size(); i++) {
+                    Book b = pageBooks.get(i);
+                    if (b == null || b.getUuid() == null || b.getUuid().isEmpty()) continue;
+                    if (snapshotUuidsOut != null) snapshotUuidsOut.add(b.getUuid());
+                    if (db.applyRemoteLibraryCardWithConflictRulesTracked(b, false)) {
+                        applied++;
+                    }
+                }
+                if (stats[0] == 0 || (stats[1] == 0 && stats[3] == 0)) break;
+            } catch (Throwable ignored) {
+                break;
+            } finally {
+                if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
+            }
+        }
+
+        // 2. GraphQL UserLibraryCards (TextBook + TextSerial с витрины «Мои книги»)
+        String cursor = "";
+        for (int pass = 0; pass < 60; pass++) {
+            if (!isEpochActive(epoch)) break;
+            try {
+                JSONObject reqBody = GraphQLQueries.buildUserLibraryCardsBody(cursor, null, "UPDATED_AT", 50);
+                String respStr = executeGraphQLWithFallbackSync(reqBody);
+                if (respStr == null || !respStr.trim().startsWith("{")) break;
+                if (containsGraphQlTokenExpired(respStr)) {
+                    checkAuthExpired(401, respStr, epoch);
+                    break;
+                }
+                JSONObject root = new JSONObject(respStr.trim());
+                JSONArray errs = root.optJSONArray("errors");
+                if (errs != null && errs.length() > 0) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "reconcile UserLibraryCards GQL errs=" + errs.toString());
+                    break;
+                }
+                JSONObject data = root.optJSONObject("data");
+                JSONObject user = data != null ? data.optJSONObject("user") : null;
+                JSONObject lib = user != null ? user.optJSONObject("library") : null;
+                JSONObject cardsObj = lib != null ? lib.optJSONObject("libraryCards") : null;
+                if (cardsObj == null) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "reconcile UserLibraryCards cardsObj=null");
+                    break;
+                }
+                JSONArray pageArr = cardsObj.optJSONArray("page");
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "reconcile UserLibraryCards pass=" + pass
+                        + " count=" + cardsObj.optInt("count", -1)
+                        + " pageLen=" + (pageArr != null ? pageArr.length() : -1));
+                if (pageArr == null || pageArr.length() == 0) break;
+                for (int i = 0; i < pageArr.length(); i++) {
+                    JSONObject card = pageArr.optJSONObject(i);
+                    if (card == null) continue;
+                    String cardUuid = optCleanString(card, "uuid");
+                    String status = optCleanString(card, "status").toUpperCase(Locale.US);
+                    boolean isFinished = card.optBoolean("isFinished", false);
+                    double cardPct = normalizeGraphQlProgressPercent(card.optDouble("progress", 0.0), isFinished);
+                    long updatedMs = ServerTimeClock.parseIso8601ToEpochMs(optCleanString(card, "updatedAt"));
+                    JSONArray items = card.optJSONArray("items");
+                    if (items == null) continue;
+                    for (int j = 0; j < items.length(); j++) {
+                        JSONObject item = items.optJSONObject(j);
+                        if (item == null) continue;
+                        String tn = item.optString("__typename", "");
+                        if (!"TextBook".equals(tn) && !"TextSerial".equals(tn)) continue;
+                        Book parsed = parseGraphQlTextBookSnippet(item);
+                        if (parsed == null || parsed.getUuid() == null || parsed.getUuid().isEmpty()) continue;
+                        if (!cardUuid.isEmpty()) parsed.setLibraryCardId(cardUuid);
+                        if (updatedMs > 0L) parsed.setUpdatedAtMs(updatedMs);
+                        if ("FINISHED".equals(status) || isFinished) {
+                            parsed.setShelfType("done");
+                            parsed.setPercent(100.0);
+                        } else if ("IN_PROGRESS".equals(status)) {
+                            parsed.setShelfType("reading");
+                            if (cardPct > parsed.getPercent()) parsed.setPercent(cardPct);
+                        } else if ("PENDING".equals(status)) {
+                            parsed.setShelfType("to_read");
+                        }
+                        if (snapshotUuidsOut != null) snapshotUuidsOut.add(parsed.getUuid());
+                        if (db.applyRemoteLibraryCardWithConflictRulesTracked(parsed, false)) {
+                            applied++;
+                        }
+                    }
+                }
+                String nextCursor = optCleanString(cardsObj, "cursor");
+                if (nextCursor.isEmpty() || nextCursor.equals(cursor)) break;
+                cursor = nextCursor;
+            } catch (Throwable ignored) {
+                break;
+            }
+        }
+
+        // 3. REST /audio_cards/full_sync -> подтягиваем текстовые издания (linked_book_uuids) для аудиокарточек пользователя
+        java.util.Set<String> checkedAudioUuids = new java.util.HashSet<>();
+        long audioCursor = 0L;
+        int audioRawTotal = 0;
+        int audioLinkedAdded = 0;
+        int audioOnlyCount = 0;
+        int detailFetchCount = 0;
+        for (int iter = 0; iter < 30; iter++) {
+            if (!isEpochActive(epoch) || detailFetchCount >= 60) break;
+            Response aResp = null;
+            try {
+                String aUrl = BASE_URL + "/audio_cards/full_sync?changes_count=" + audioCursor;
+                aResp = httpClient.newCall(createAuthRequestBuilder(aUrl).get().build()).execute();
+                if (aResp.code() == 401) { checkAuthExpired(401, null, epoch); break; }
+                if (!aResp.isSuccessful() || aResp.body() == null) break;
+                JSONObject aRoot = new JSONObject(aResp.body().string());
+                JSONArray aArr = aRoot.optJSONArray("audio_cards");
+                if (aArr == null || aArr.length() == 0) break;
+                long maxAudioChanges = audioCursor;
+                for (int i = 0; i < aArr.length(); i++) {
+                    JSONObject ac = aArr.optJSONObject(i);
+                    if (ac == null) continue;
+                    audioRawTotal++;
+                    long cc = ac.optLong("changes_count", 0L);
+                    if (cc > maxAudioChanges) maxAudioChanges = cc;
+                    String stateRaw = optCleanString(ac, "state").toLowerCase(Locale.US);
+                    if ("removed".equals(stateRaw) || ac.optBoolean("removed", false)) continue;
+                    JSONObject abObj = ac.optJSONObject("audiobook");
+                    if (abObj == null) abObj = ac.optJSONObject("audio_book");
+                    String abUuid = optCleanString(ac, "audiobook_uuid");
+                    if (abUuid.isEmpty() && abObj != null) abUuid = optCleanString(abObj, "uuid");
+                    if (abUuid.isEmpty() || !checkedAudioUuids.add(abUuid)) continue;
+                    if (detailFetchCount >= 60) break;
+                    detailFetchCount++;
+                    List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(abUuid, abObj);
+                    if (linked.isEmpty()) {
+                        audioOnlyCount++;
+                        continue;
+                    }
+                    String mappedShelf = "to_read";
+                    if ("reading".equals(stateRaw)) mappedShelf = "reading";
+                    else if ("finished".equals(stateRaw)) mappedShelf = "done";
+                    long accessedSec = ac.optLong("accessed_at", ac.optLong("updated_at", 0L));
+                    long cardTsMs = accessedSec > 10_000_000_000L ? accessedSec : accessedSec * 1000L;
+                    for (int li = 0; li < linked.size(); li++) {
+                        String textUuid = linked.get(li);
+                        if (textUuid == null || textUuid.isEmpty()) continue;
+                        if (snapshotUuidsOut != null && snapshotUuidsOut.contains(textUuid)) continue;
+                        if (detailFetchCount >= 60) break;
+                        detailFetchCount++;
+                        BookLookupResult lr = fetchBookDetailsForRecoverySync(textUuid);
+                        Book tb = lr.book;
+                        if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
+                        if (tb.getLibraryCardId() == null || tb.getLibraryCardId().isEmpty()) {
+                            tb.setShelfType(mappedShelf);
+                            if (cardTsMs > tb.getUpdatedAtMs()) tb.setUpdatedAtMs(cardTsMs);
+                        }
+                        if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
+                        if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
+                            applied++;
+                            audioLinkedAdded++;
+                        }
+                    }
+                }
+                if (maxAudioChanges <= audioCursor) break;
+                audioCursor = maxAudioChanges;
+            } catch (Throwable ignored) {
+                break;
+            } finally {
+                if (aResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(aResp);
+            }
+        }
+        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "reconcile /audio_cards raw=" + audioRawTotal
+                + " linkedAdded=" + audioLinkedAdded + " audioOnly=" + audioOnlyCount);
+
+        // 4. GraphQL GetContentsFromTimestamp(1970): добираем книги с progress.inLibrary=true, отсутствующие в REST
+        String cftCursor = "";
+        int cftAdded = 0;
+        for (int pass = 0; pass < 30; pass++) {
+            if (!isEpochActive(epoch) || detailFetchCount >= 80) break;
+            try {
+                JSONObject cftReq = GraphQLQueries.buildGetContentsFromTimestampBody(cftCursor, "1970-01-01T00:00:00.000Z");
+                String cftStr = executeGraphQLWithFallbackSync(cftReq);
+                if (cftStr == null || !cftStr.trim().startsWith("{")) break;
+                if (containsGraphQlTokenExpired(cftStr)) {
+                    checkAuthExpired(401, cftStr, epoch);
+                    break;
+                }
+                JSONObject cj = new JSONObject(cftStr.trim());
+                JSONObject data = cj.optJSONObject("data");
+                JSONObject cft = data != null ? data.optJSONObject("contentsFromTimestamp") : null;
+                JSONArray cpage = cft != null ? cft.optJSONArray("page") : null;
+                if (cpage == null || cpage.length() == 0) break;
+                for (int i = 0; i < cpage.length(); i++) {
+                    JSONObject it = cpage.optJSONObject(i);
+                    if (it == null) continue;
+                    JSONObject pr = it.optJSONObject("progress");
+                    if (pr == null || !pr.optBoolean("inLibrary", false)) continue;
+                    String tn = it.optString("__typename", "");
+                    JSONObject bObj = it.optJSONObject("book");
+                    String u = bObj != null ? optCleanString(bObj, "uuid") : "";
+                    if (u.isEmpty()) continue;
+                    if ("TextBook".equals(tn) || "TextSerial".equals(tn)) {
+                        if (snapshotUuidsOut != null && snapshotUuidsOut.contains(u)) continue;
+                        if (detailFetchCount >= 80) break;
+                        detailFetchCount++;
+                        BookLookupResult lr = fetchBookDetailsForRecoverySync(u);
+                        Book tb = lr.book;
+                        if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
+                        if (tb.getLibraryCardId() == null || tb.getLibraryCardId().isEmpty()) {
+                            boolean fin = pr.optBoolean("finished", false);
+                            double pct = pr.optDouble("progress", 0.0);
+                            if (fin) {
+                                tb.setShelfType("done");
+                                tb.setPercent(100.0);
+                            } else if (pct > 0.0) {
+                                tb.setShelfType("reading");
+                            }
+                        }
+                        if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
+                        if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
+                            applied++;
+                            cftAdded++;
+                        }
+                    } else if ("AudioBook".equals(tn) && checkedAudioUuids.add(u) && detailFetchCount < 80) {
+                        detailFetchCount++;
+                        List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(u, null);
+                        for (int li = 0; li < linked.size(); li++) {
+                            String lu = linked.get(li);
+                            if (lu == null || lu.isEmpty() || (snapshotUuidsOut != null && snapshotUuidsOut.contains(lu))) continue;
+                            if (detailFetchCount >= 80) break;
+                            detailFetchCount++;
+                            BookLookupResult lr = fetchBookDetailsForRecoverySync(lu);
+                            Book tb = lr.book;
+                            if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
+                            if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
+                            if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
+                                applied++;
+                                cftAdded++;
+                            }
+                        }
+                    }
+                }
+                String nextC = optCleanString(cft, "cursor");
+                if (nextC.isEmpty() || nextC.equals(cftCursor)) break;
+                cftCursor = nextC;
+            } catch (Throwable ignored) {
+                break;
+            }
+        }
+        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "reconcile CFT1970 added=" + cftAdded);
+        return applied;
     }
 
     /**

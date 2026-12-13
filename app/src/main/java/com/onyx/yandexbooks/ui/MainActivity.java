@@ -796,41 +796,12 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
-                if (!isNetworkAvailable()) {
-                    EinkNotice.show(MainActivity.this, "Синхронизация",
-                            "Нет подключения к интернету.\nВесь прогресс чтения сохранён локально и автоматически отправится в облако при подключении к Wi-Fi.");
-                    return;
-                }
-                SyncOrchestrator.getInstance(MainActivity.this).runWhenIdle(new Runnable() {
-                    @Override
-                    public void run() {
-                        SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback() {
-                            @Override
-                            public void onSyncFinished(final int preCount) {
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (!isActivityAlive()) return;
-                                        com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(MainActivity.this)
-                                                .triggerFullSync("menu_manual_sync");
-                                        refreshBooksFromLocalCache(currentShelf);
-                                        if ("my_books".equals(currentShelf)) {
-                                            refreshMyBooksCloudCountsAsync();
-                                            updateMyBooksHubCounts();
-                                        }
-                                        EinkNotice.show(MainActivity.this, "Синхронизация",
-                                                preCount > 0
-                                                        ? ("Двусторонняя синхронизация запущена.\nОтправлено локальных обновлений: " + preCount + ".")
-                                                        : "Двусторонняя синхронизация с сервером Яндекс Книг запущена.\nПолки и прогресс обновляются.");
-                                    }
-                                });
-                            }
-                        });
-                    }
-                });
+                startInteractiveSync("menu_manual_sync");
             }
         }, density);
         listLayout.addView(btnSync);
+
+        // Вспомогательный обработчик интерактивной синхронизации полок/библиотеки находится в startInteractiveSync
 
         Button btnUiScale = createMenuButton("Внешний вид и интерфейс ПО", new View.OnClickListener() {
             @Override
@@ -4677,6 +4648,142 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void startInteractiveSync(final String reason) {
+        if (!isNetworkAvailable()) {
+            EinkNotice.show(MainActivity.this, "Синхронизация",
+                    "Нет подключения к интернету.\nВесь прогресс сохранён локально и автоматически отправится в облако при подключении к Wi-Fi.");
+            return;
+        }
+        final Dialog syncDialog = new Dialog(MainActivity.this);
+        syncDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        applyEinkDialogWindowFlags(syncDialog);
+        final float density = getResources().getDisplayMetrics().density;
+        final DisplayMetrics dm = getResources().getDisplayMetrics();
+
+        final LinearLayout root = new LinearLayout(MainActivity.this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.dialog_notice_bg);
+        int pad = (int) (14 * density);
+        root.setPadding(pad, pad, pad, pad);
+
+        final TextView titleView = new TextView(MainActivity.this);
+        titleView.setText("Синхронизация");
+        titleView.setTextSize(15);
+        titleView.setTypeface(null, Typeface.BOLD);
+        titleView.setTextColor(Color.BLACK);
+        titleView.setPadding(0, 0, 0, (int) (6 * density));
+        root.addView(titleView);
+
+        View div = new View(MainActivity.this);
+        div.setBackgroundColor(Color.BLACK);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) Math.max(1, density));
+        dlp.setMargins(0, 0, 0, (int) (8 * density));
+        root.addView(div, dlp);
+
+        final TextView msgView = new TextView(MainActivity.this);
+        msgView.setText("Запуск синхронизации с Яндекс Книгами...\n• Отправка локальных изменений в облако...");
+        msgView.setTextSize(13f);
+        msgView.setTextColor(Color.BLACK);
+        msgView.setLineSpacing(0f, 1.25f);
+        msgView.setPadding(0, 0, 0, (int) (12 * density));
+        root.addView(msgView);
+
+        final Button actionBtn = new Button(MainActivity.this);
+        actionBtn.setText("Скрыть");
+        actionBtn.setTextSize(13);
+        actionBtn.setTypeface(null, Typeface.BOLD);
+        actionBtn.setTextColor(Color.BLACK);
+        actionBtn.setBackgroundResource(R.drawable.btn_eink);
+        actionBtn.setMinHeight((int) (38 * density));
+        actionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                syncDialog.dismiss();
+            }
+        });
+        root.addView(actionBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
+        syncDialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        registerActiveDialog(syncDialog);
+        syncDialog.show();
+        if (syncDialog.getWindow() != null) {
+            syncDialog.getWindow().setLayout((int) (dm.widthPixels * 0.88), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        EpdController.requestFullRefresh(MainActivity.this, root);
+
+        final SyncOrchestrator orch = SyncOrchestrator.getInstance(MainActivity.this);
+        orch.runWhenIdle(new Runnable() {
+            @Override
+            public void run() {
+                orch.flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback() {
+                    @Override
+                    public void onSyncFinished(final int flushedPreCount) {
+                        orch.runInteractiveManualSync(reason, new SyncOrchestrator.ManualSyncListener() {
+                            @Override
+                            public void onStageChanged(final String stageMessage) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (!isActivityAlive() || !syncDialog.isShowing()) return;
+                                        msgView.setText("Выполняется синхронизация...\n• " + stageMessage);
+                                        EpdController.requestFullRefresh(MainActivity.this, msgView);
+                                    }
+                                });
+                            }
+
+                            @Override
+                            public void onCompleted(final SyncOrchestrator.SyncSummary summary) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (!isActivityAlive()) return;
+                                        refreshBooksFromLocalCache(currentShelf);
+                                        refreshMyBooksCloudCountsAsync();
+                                        updateMyBooksHubCounts();
+                                        updateTabBadges();
+                                        updateShelfFooter();
+
+                                        if (!syncDialog.isShowing()) {
+                                            return;
+                                        }
+                                        actionBtn.setText("ОК");
+                                        if (summary != null && summary.success) {
+                                            titleView.setText("Синхронизация завершена");
+                                            int totalPushed = Math.max(0, flushedPreCount + summary.localPushedCount);
+                                            StringBuilder sb = new StringBuilder();
+                                            sb.append("Данные обновлены с сервера Яндекс Книг.\n\n");
+                                            sb.append("• Всего книг в библиотеке: ").append(summary.totalLibraryBooks).append("\n");
+                                            sb.append("• Читаю: ").append(summary.readingCount)
+                                              .append(" · В планах: ").append(summary.toReadCount)
+                                              .append(" · Закончено: ").append(summary.doneCount).append("\n");
+                                            sb.append("• Мои полки: ").append(summary.ownShelvesCount)
+                                              .append(" · Серии: ").append(summary.followedSeriesCount)
+                                              .append(" · Авторы: ").append(summary.followedAuthorsCount).append("\n");
+                                            sb.append("• Обновлено карточек: ").append(summary.cardsApplied)
+                                              .append(" · позиций чтения: ").append(summary.progressApplied);
+                                            if (totalPushed > 0) {
+                                                sb.append("\n• Отправлено в облако: ").append(totalPushed);
+                                            }
+                                            msgView.setText(sb.toString());
+                                        } else {
+                                            titleView.setText("Ошибка синхронизации");
+                                            String err = (summary != null && !summary.errorMessage.isEmpty())
+                                                    ? summary.errorMessage
+                                                    : "Не удалось завершить обмен с сервером.";
+                                            msgView.setText(err + "\n\nЛокальные книги и прогресс сохранены.");
+                                        }
+                                        EpdController.requestFullRefresh(MainActivity.this, root);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
     private void setupMyBooksAndFilters() {
         if (filterAllBtn != null) {
             filterAllBtn.setOnClickListener(new View.OnClickListener() {
@@ -4767,27 +4874,7 @@ public class MainActivity extends Activity {
             myBooksBtnSync.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (!isNetworkAvailable()) {
-                        EinkNotice.show(MainActivity.this, "Синхронизация", "Нет подключения к интернету.");
-                        return;
-                    }
-                    SyncOrchestrator.getInstance(MainActivity.this)
-                            .triggerFullSync("my_books_pull_to_refresh");
-                    SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue(new SyncOrchestrator.SyncCompleteCallback() {
-                        @Override
-                        public void onSyncFinished(int count) {
-                            runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (!isActivityAlive()) return;
-                                    refreshMyBooksCloudCountsAsync();
-                                    updateMyBooksHubCounts();
-                                    updateTabBadges();
-                                    EinkNotice.show(MainActivity.this, "Синхронизация", "Полки, подписки и прогресс обновляются с сервера Яндекс Книг.");
-                                }
-                            });
-                        }
-                    });
+                    startInteractiveSync("my_books_pull_to_refresh");
                 }
             });
         }

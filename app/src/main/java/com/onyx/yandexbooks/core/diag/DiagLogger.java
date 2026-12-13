@@ -129,6 +129,10 @@ public final class DiagLogger {
         final long nowMs = System.currentTimeMillis();
         String ts = formatTime(nowMs);
         String line = "[" + ts + "] " + body;
+        try {
+            android.util.Log.i("YBDiag", body);
+        } catch (Throwable ignored) {
+        }
         boolean enqueuePersist = false;
         synchronized (LOCK) {
             // Защита от замусоривания кольцевого буфера повторяющимися однотипными ошибками (только для E/-сообщений в пределах 3 последних записей),

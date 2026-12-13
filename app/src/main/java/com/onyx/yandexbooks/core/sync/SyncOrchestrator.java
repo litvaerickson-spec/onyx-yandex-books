@@ -128,12 +128,59 @@ public class SyncOrchestrator {
     private final ExecutorService executor = AppExecutors.getInstance().sync();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    public static final class SyncSummary {
+        public final boolean success;
+        public final boolean forcedFull;
+        public final int localPushedCount;
+        public final int cardsApplied;
+        public final int progressApplied;
+        public final int totalLibraryBooks;
+        public final int readingCount;
+        public final int toReadCount;
+        public final int doneCount;
+        public final int ownShelvesCount;
+        public final int followedShelvesCount;
+        public final int followedSeriesCount;
+        public final int followedAuthorsCount;
+        public final String errorMessage;
+
+        public SyncSummary(boolean success, boolean forcedFull, int localPushedCount,
+                           int cardsApplied, int progressApplied, int totalLibraryBooks,
+                           int readingCount, int toReadCount, int doneCount,
+                           int ownShelvesCount, int followedShelvesCount,
+                           int followedSeriesCount, int followedAuthorsCount,
+                           @Nullable String errorMessage) {
+            this.success = success;
+            this.forcedFull = forcedFull;
+            this.localPushedCount = localPushedCount;
+            this.cardsApplied = cardsApplied;
+            this.progressApplied = progressApplied;
+            this.totalLibraryBooks = totalLibraryBooks;
+            this.readingCount = readingCount;
+            this.toReadCount = toReadCount;
+            this.doneCount = doneCount;
+            this.ownShelvesCount = ownShelvesCount;
+            this.followedShelvesCount = followedShelvesCount;
+            this.followedSeriesCount = followedSeriesCount;
+            this.followedAuthorsCount = followedAuthorsCount;
+            this.errorMessage = errorMessage != null ? errorMessage : "";
+        }
+    }
+
+    public interface ManualSyncListener {
+        void onStageChanged(String stageMessage);
+        void onCompleted(SyncSummary summary);
+    }
+
     private final AtomicBoolean pendingFull = new AtomicBoolean(false);
+    private final AtomicBoolean pendingForceFull = new AtomicBoolean(false);
     private final AtomicBoolean pendingFlush = new AtomicBoolean(false);
     private final AtomicBoolean pendingDirty = new AtomicBoolean(false);
     private final AtomicBoolean workerScheduled = new AtomicBoolean(false);
     private final AtomicBoolean connectivityRegistered = new AtomicBoolean(false);
     private volatile boolean wasConnectedBefore = false;
+    private final java.util.concurrent.CopyOnWriteArrayList<ManualSyncListener> manualListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private final java.util.concurrent.CopyOnWriteArrayList<SyncObserver> observers =
             new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -212,6 +259,81 @@ public class SyncOrchestrator {
         mainHandler.removeCallbacks(flushDebounceRunnable);
         pendingFull.set(true);
         scheduleWorker();
+    }
+
+    /**
+     * Запускает принудительную полную синхронизацию (минуя NOOP по changes_count) с поэтапным отчётом для UI.
+     */
+    public void runInteractiveManualSync(final String reason, final @Nullable ManualSyncListener listener) {
+        DiagLogger.i(TAG, "runInteractiveManualSync: " + reason);
+        if (!isNetworkConnected(appContext)) {
+            if (listener != null) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        listener.onCompleted(new SyncSummary(false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                "Нет подключения к интернету."));
+                    }
+                });
+            }
+            return;
+        }
+        TokenStorage ts = new TokenStorage(appContext);
+        if (!ts.isAuthorized()) {
+            if (listener != null) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        listener.onCompleted(new SyncSummary(false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                "Требуется авторизация в аккаунте Яндекс Книг."));
+                    }
+                });
+            }
+            return;
+        }
+        if (listener != null) {
+            manualListeners.add(listener);
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    listener.onStageChanged("Подготовка синхронизации...");
+                }
+            });
+        }
+        mainHandler.removeCallbacks(flushDebounceRunnable);
+        pendingForceFull.set(true);
+        pendingFull.set(true);
+        scheduleWorker();
+    }
+
+    private void notifyManualStage(final String msg) {
+        if (manualListeners.isEmpty()) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                for (ManualSyncListener l : manualListeners) {
+                    try {
+                        l.onStageChanged(msg);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    private void finishManualListeners(final SyncSummary summary) {
+        if (manualListeners.isEmpty()) return;
+        final List<ManualSyncListener> snapshot = new java.util.ArrayList<>(manualListeners);
+        manualListeners.clear();
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                for (ManualSyncListener l : snapshot) {
+                    try {
+                        l.onCompleted(summary);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
     }
 
     public void triggerFlushUpdates(String reason) {
@@ -629,13 +751,20 @@ public class SyncOrchestrator {
         while (pendingFull.get() || pendingFlush.get() || pendingDirty.get()) {
             if (!isNetworkConnected(appContext)) {
                 wasConnectedBefore = false;
+                pendingForceFull.set(false);
+                finishManualListeners(new SyncSummary(false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        "Потеряно подключение к интернету."));
                 return false;
             }
             TokenStorage ts = new TokenStorage(appContext);
             if (!ts.isAuthorized()) {
+                pendingForceFull.set(false);
+                finishManualListeners(new SyncSummary(false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        "Сессия не авторизована."));
                 return false;
             }
-            boolean doFull = pendingFull.getAndSet(false);
+            boolean doForceFull = pendingForceFull.getAndSet(false);
+            boolean doFull = pendingFull.getAndSet(false) || doForceFull;
             boolean doFlush = pendingFlush.getAndSet(false);
             boolean doDirty = pendingDirty.getAndSet(false);
             long startEpoch = TokenStorage.getCurrentAuthEpoch();
@@ -645,6 +774,8 @@ public class SyncOrchestrator {
             String mode = doFull ? "FULL" : (doFlush ? "FLUSH_UPDATES" : "SEND_DIRTY_OBJECTS");
             boolean libChanged = false;
             boolean progChanged = false;
+            int localPushedCount = 0;
+            String cycleError = null;
             java.util.concurrent.atomic.AtomicInteger libAppliedCount = new java.util.concurrent.atomic.AtomicInteger(0);
             java.util.concurrent.atomic.AtomicInteger progAppliedCount = new java.util.concurrent.atomic.AtomicInteger(0);
             java.util.List<String> removedBookUuids = new java.util.ArrayList<>();
@@ -655,8 +786,14 @@ public class SyncOrchestrator {
                         api.refreshProfileSubscriptionSync();
                     }
 
-                    // 1. REST Delta Pull (sync_state -> NOOP / incremental_sync / full_sync)
-                    runRestDeltaPull(api, db, libAppliedCount, removedBookUuids);
+                    // 1. REST + GraphQL Pull карточек библиотеки (принудительный при ручной синхронизации)
+                    if (doForceFull) {
+                        notifyManualStage("Загрузка библиотеки (REST + GraphQL)...");
+                    }
+                    boolean restOk = runRestDeltaPull(api, db, libAppliedCount, removedBookUuids, doForceFull);
+                    if (doForceFull && !restOk) {
+                        cycleError = "Не удалось загрузить карточки библиотеки с сервера.";
+                    }
                     if (libAppliedCount.get() > 0) {
                         libChanged = true;
                     }
@@ -667,15 +804,34 @@ public class SyncOrchestrator {
                             cm.deleteBookCache(removedBookUuids.get(r), null);
                         }
                     }
-                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) return false;
+                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                        finishManualListeners(new SyncSummary(false, doForceFull, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                "Сессия устарела, войдите в аккаунт повторно."));
+                        return false;
+                    }
 
                     // 2. REST Push локальных pending-карточек (DELETE -> POST+422 -> PUT + 3-way merge)
+                    if (doForceFull) {
+                        notifyManualStage("Отправка локальных изменений полок...");
+                    }
+                    int preResets = db.getBooksNeedingCloudReset().size();
+                    int preQueue = db.getUnsyncedProgressList().size();
+                    localPushedCount = preResets + preQueue;
                     if (runPendingCardsPush(api, db)) {
                         libChanged = true;
+                        localPushedCount++;
                     }
-                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) return false;
+                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                        finishManualListeners(new SyncSummary(false, doForceFull, localPushedCount,
+                                libAppliedCount.get(), progAppliedCount.get(), 0, 0, 0, 0, 0, 0, 0, 0,
+                                "Сессия устарела, войдите в аккаунт повторно."));
+                        return false;
+                    }
 
                     // 3. Progress V3: PUSH строго до PULL
+                    if (doForceFull) {
+                        notifyManualStage("Синхронизация позиций чтения...");
+                    }
                     boolean outboxFlushed = ProgressOutboxController.getInstance().flushOutboxSync(db, api);
                     if (outboxFlushed && TokenStorage.getCurrentAuthEpoch() == startEpoch
                             && api.pullContentsFromTimestampSync(db, progAppliedCount)) {
@@ -692,10 +848,40 @@ public class SyncOrchestrator {
                 }
 
                 if (doFull && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
+                    if (doForceFull) {
+                        notifyManualStage("Обновление ваших полок, серий и авторов...");
+                    }
                     syncBookshelvesAndAuthorsBlocking(api, db, startEpoch);
                 }
             } catch (Throwable t) {
                 DiagLogger.w(TAG, "Cycle error (" + mode + "): " + t.getMessage());
+                cycleError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            }
+
+            if ((doForceFull || !manualListeners.isEmpty()) && !pendingFull.get()) {
+                int allCnt = db.getBooksCountByShelf("all");
+                int readCnt = db.getBooksCountByShelf("reading");
+                int toReadCnt = db.getBooksCountByShelf("to_read");
+                int doneCnt = db.getBooksCountByShelf("done");
+                int ownShelves = db.getBookshelvesByKind("own").size();
+                int folShelves = db.getBookshelvesByKind("followed").size();
+                int serCnt = db.getBooksCountByShelf("series_count");
+                int authCnt = db.getBooksCountByShelf("followed_authors");
+                finishManualListeners(new SyncSummary(
+                        cycleError == null,
+                        doForceFull,
+                        localPushedCount,
+                        libAppliedCount.get(),
+                        progAppliedCount.get(),
+                        allCnt,
+                        readCnt,
+                        toReadCnt,
+                        doneCnt,
+                        ownShelves,
+                        folShelves,
+                        serCnt,
+                        authCnt,
+                        cycleError));
             }
 
             if (TokenStorage.getCurrentAuthEpoch() == startEpoch && (libChanged || progChanged || doFull)) {
@@ -723,9 +909,10 @@ public class SyncOrchestrator {
             YandexBooksApiClient api,
             DatabaseHelper db,
             java.util.concurrent.atomic.AtomicInteger appliedOut,
-            List<String> removedCacheUuidsOut) {
+            List<String> removedCacheUuidsOut,
+            boolean forceFull) {
         YandexBooksApiClient.SyncStateResult st = api.fetchSyncStateSync();
-        if (!st.success) return false;
+        if (!st.success && !forceFull) return false;
         long lastSyncSec = 0L;
         try {
             lastSyncSec = Long.parseLong(db.getSyncMeta("rest_last_sync_time", "0"));
@@ -734,8 +921,9 @@ public class SyncOrchestrator {
         }
         long localMaxChanges = db.getMaxLibraryChangesCount();
 
-        SyncEngineFSM.DeltaAction action = SyncEngineFSM.decideDeltaSync(
-                lastSyncSec, st.fullSyncBefore, localMaxChanges, st.changesCount);
+        SyncEngineFSM.DeltaAction action = forceFull
+                ? SyncEngineFSM.DeltaAction.FULL_SYNC
+                : SyncEngineFSM.decideDeltaSync(lastSyncSec, st.fullSyncBefore, localMaxChanges, st.changesCount);
         boolean pulled = false;
         if (action == SyncEngineFSM.DeltaAction.FULL_SYNC) {
             if (api.fetchLibraryCardsDeltaSync(true, 0L, db, appliedOut, removedCacheUuidsOut)) {
@@ -752,6 +940,7 @@ public class SyncOrchestrator {
         } else {
             // NOOP: changes_count совпадает — пропускаем скачивание полностью
             if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
+            pulled = true;
         }
         return pulled;
     }

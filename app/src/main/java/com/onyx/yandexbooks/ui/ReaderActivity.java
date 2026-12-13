@@ -4608,6 +4608,10 @@ public class ReaderActivity extends Activity {
             targetChapter = spineIndexToChapterIndex(p.getChapterIndex());
             targetPage = p.getPageIndex();
             targetParagraph = p.getParagraphIndex();
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "resolveInit dbCh=" + p.getChapterIndex()
+                    + " uiCh=" + targetChapter + " dbPg=" + targetPage
+                    + " dbPar=" + targetParagraph + " pct=" + String.format(Locale.US, "%.2f", percent)
+                    + " synced=" + p.isSyncedWithServer() + " hasCfi=" + (p.getCfi() != null && !p.getCfi().isEmpty()));
             // Если в локальной БД уже сохранён точный page_index с этого устройства (> 0),
             // НЕ перезаписываем targetChapter/targetParagraph грубым шагом DOM из CFI!
             if (targetPage <= 0 && p.getCfi() != null && !p.getCfi().isEmpty()) {
@@ -4705,6 +4709,7 @@ public class ReaderActivity extends Activity {
 
         // ПРИОРИТЕТ 1: Точная локальная страница, сохранённая на этом устройстве (0% потерь при выходе и повторном входе)
         if (p != null && !intentOverrideApplied && targetChapter >= 0 && chapters != null && targetChapter < chapters.size() && targetPage > 0) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "resolveInit P1 exact ch=" + targetChapter + " pg=" + targetPage);
             currentChapterIndex = targetChapter;
             currentPageIndex = targetPage;
             loadChapter(currentChapterIndex, currentPageIndex);
@@ -4972,10 +4977,19 @@ public class ReaderActivity extends Activity {
             return;
         }
 
-        // Подавляем ложное срабатывание при минимальной разнице позиций (< 1.5% в той же главе)
+        boolean sameChapterEarlier = (targetChapter == currentChapterIndex) && (
+                (finalCharOff >= 0 && curPageStartOff > 0 && finalCharOff < curPageStartOff)
+                || (targetParagraph < curPar)
+        );
+        // Подавляем ложное срабатывание при минимальной разнице позиций (< 1.5% / 1-2 страницы в той же главе)
         if (Math.abs(cloudPercent - curPercent) < 1.5
                 && (targetChapter < 0 || targetChapter == currentChapterIndex)
-                && Math.abs(targetParagraph - curPar) <= 2) {
+                && (sameChapterEarlier
+                        ? ((curPageStartOff <= 0 || finalCharOff < 0 || (curPageStartOff - finalCharOff) <= 2500)
+                                && Math.abs(curPar - targetParagraph) <= 3)
+                        : Math.abs(targetParagraph - curPar) <= 2)) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "applyCloud skip microDelta ch=" + currentChapterIndex
+                    + " pg=" + currentPageIndex + " curOff=" + curPageStartOff + " cldOff=" + finalCharOff);
             return;
         }
 
@@ -4984,10 +4998,12 @@ public class ReaderActivity extends Activity {
 
         if ((targetChapter >= 0 && targetChapter > currentChapterIndex)
                 || (targetChapter == currentChapterIndex && targetParagraph > curPar + 1)
+                || (targetChapter == currentChapterIndex && finalCharOff > curPageEndOff + 120 && curPageEndOff >= 0)
                 || cloudPercent > curPercent + 0.5) {
             isForward = true;
         } else if ((targetChapter >= 0 && targetChapter < currentChapterIndex)
                 || (targetChapter == currentChapterIndex && targetParagraph + 1 < curPar)
+                || sameChapterEarlier
                 || cloudPercent < curPercent - 2.0) {
             isBackward = true;
         }
@@ -5055,18 +5071,26 @@ public class ReaderActivity extends Activity {
         boolean isNewer = false;
         boolean hasLocalPageOrChapter = (local != null && (local.getPageIndex() > 0 || local.getChapterIndex() > 0))
                 || currentPageIndex > 0;
-        if (allowDirectJump && cloudTs > localTs && cloudTs > 0 && (isForward || isBackward)) {
-            isNewer = true;
-        } else if (local == null) {
-            isNewer = (cloudPercent > 0.05 || targetChapter > 0 || targetParagraph > 0 || (cloudProgress.getCfi() != null && !cloudProgress.getCfi().isEmpty()));
-        } else if (cloudTs > localTs && cloudTs > 0) {
-            isNewer = true;
-        } else if (isForward && (local.isSyncedWithServer() || (curPercent <= 0.5 && !hasLocalPageOrChapter)) && (cloudTs >= localTs || cloudTs == 0)) {
-            isNewer = true;
+        if (!isBackward && !sameChapterEarlier) {
+            if (allowDirectJump && cloudTs > localTs && cloudTs > 0 && isForward) {
+                isNewer = true;
+            } else if (local == null) {
+                isNewer = (cloudPercent > 0.05 || targetChapter > 0 || targetParagraph > 0 || (cloudProgress.getCfi() != null && !cloudProgress.getCfi().isEmpty()));
+            } else if (cloudTs > localTs && cloudTs > 0 && (!hasLocalPageOrChapter || isForward)) {
+                isNewer = true;
+            } else if (isForward && (local.isSyncedWithServer() || (curPercent <= 0.5 && !hasLocalPageOrChapter)) && (cloudTs >= localTs || cloudTs == 0)) {
+                isNewer = true;
+            }
         }
 
         if (isNewer) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "applyCloud jump ch=" + currentChapterIndex
+                    + "->" + targetChapter + " par=" + curPar + "->" + targetParagraph
+                    + " off=" + finalCharOff + " pct=" + String.format(Locale.US, "%.2f->%.2f", curPercent, cloudPercent));
             navigateToResolvedProgress(cloudProgress, targetChapter, targetParagraph, cloudPercent, finalCharOff);
+        } else {
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "applyCloud keepLocal ch=" + currentChapterIndex
+                    + " pg=" + currentPageIndex + " back=" + isBackward + " sameEar=" + sameChapterEarlier);
         }
     }
 
@@ -6862,18 +6886,15 @@ public class ReaderActivity extends Activity {
 
     private void saveLocalProgressOnly() {
         try {
-            com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
-                    com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
-            if (outbox.isSavingGateLocked()) {
-                outbox.markPendingSaveWhileGated();
-                return;
-            }
             double percent = calculateCurrentGlobalPercent();
             if (isProtectedFinishedPreview(percent)) {
                 return;
             }
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
             ReadingProgress progress = buildCurrentProgressSnapshot(percent, now, false);
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "saveLocal ch=" + currentChapterIndex
+                    + " pg=" + currentPageIndex + " par=" + progress.getParagraphIndex()
+                    + " pct=" + String.format(Locale.US, "%.2f", percent));
             SyncOrchestrator.markBookSavedRecently(bookUuid);
             if (dbHelper != null) {
                 dbHelper.saveProgress(progress);
@@ -7037,7 +7058,9 @@ public class ReaderActivity extends Activity {
                                 try {
                                     if (!isFinishing() && !isActivityDestroyedCompat()) {
                                         boolean allowDirectJump = !interactedDuringForegroundSync;
-                                        if (allowDirectJump && dbHelper != null) {
+                                        double curLocalPct = calculateCurrentGlobalPercent();
+                                        boolean notBehindLocal = (remote.getPercent() >= curLocalPct - 0.1) || (curLocalPct <= 0.5 && currentPageIndex == 0);
+                                        if (allowDirectJump && notBehindLocal && dbHelper != null) {
                                             dbHelper.applyRemoteProgressV3(
                                                     bookUuid, remote.getDocumentUuid(), remoteCfi, remoteCfi,
                                                     remote.getPercent(), remote.getTimestamp(), "REMOTE_GQL", true,

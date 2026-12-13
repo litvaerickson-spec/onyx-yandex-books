@@ -1,11 +1,15 @@
 package com.onyx.yandexbooks;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
 import com.onyx.yandexbooks.core.diag.DiagLogger;
+import com.onyx.yandexbooks.core.epub.EpubFormatting;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
 
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 class Phase5ReliabilityTest {
@@ -42,5 +46,57 @@ class Phase5ReliabilityTest {
                 "25 MB APK requires 3x = 75 MB free");
         assertTrue(AppUpdateManager.hasSufficientStorageBytes(75L * mb, 25L * mb),
                 "75 MB free satisfies 25 MB APK");
+    }
+
+    @Test
+    void formattingTokenOffsetMapperMatchesCleanCharacterIndices() {
+        String styledLine = EpubFormatting.BLK_START + "P:L" + EpubFormatting.BLK_END
+                + "\uE010Привет\uE011, "
+                + EpubFormatting.LINK_START + "n1" + EpubFormatting.LINK_SEP + "сноска" + EpubFormatting.LINK_END
+                + " мир!";
+        String clean = EpubFormatting.stripFormattingTokens(styledLine);
+        assertEquals("Привет, сноска мир!", clean);
+
+        int rawAtSpace = EpubFormatting.mapCleanCharOffsetInLine(styledLine, "Привет, сноска ".length());
+        assertEquals('м', styledLine.charAt(rawAtSpace),
+                "Mapped raw index must point directly at 'м' in мир despite block header, style tokens, and link wrapper");
+    }
+
+    @Test
+    void compactShelfBookWithSynthesisIsNotDroppedAsAudiobook() throws Exception {
+        JSONObject compactBook = new JSONObject()
+                .put("uuid", "bk_123")
+                .put("type", "Book")
+                .put("can_be_listened", true);
+        assertFalse(YandexBooksApiClient.isNonTextOrAudioBookCard(compactBook, compactBook, false),
+                "Text book summary omitting can_be_read and document_uuid must not be misclassified as audio");
+
+        JSONObject realAudio = new JSONObject()
+                .put("uuid", "au_123")
+                .put("type", "AudioBook")
+                .put("can_be_listened", true);
+        assertTrue(YandexBooksApiClient.isNonTextOrAudioBookCard(realAudio, realAudio, false),
+                "Explicit AudioBook type must still be filtered");
+    }
+
+    @Test
+    void bookshelfUsesPostsCountWhenAudiobookPostsExist() throws Exception {
+        JSONObject shelfJson = new JSONObject()
+                .put("uuid", "shelf_1")
+                .put("title", "Саморазвитие")
+                .put("books_count", 1)
+                .put("posts_count", 3)
+                .put("editable", true);
+        YandexBooksApiClient.BookshelfInfo info = YandexBooksApiClient.parseBookshelfObject(shelfJson, "own");
+        assertTrue(info != null);
+        assertEquals(3, info.booksCount,
+                "Shelf count must include audiobook posts resolvable to linked text books");
+
+        com.onyx.yandexbooks.core.sync.SyncOrchestrator.SyncSummary okSummary =
+                new com.onyx.yandexbooks.core.sync.SyncOrchestrator.SyncSummary(
+                        true, true, 1, 2, 1, 16, 1, 12, 3, 1, 5, 0, 2, "");
+        assertTrue(okSummary.success);
+        assertEquals(16, okSummary.totalLibraryBooks);
+        assertEquals(2, okSummary.cardsApplied);
     }
 }

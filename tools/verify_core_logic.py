@@ -5159,7 +5159,8 @@ def test_v208_cloud_rollback_sync_and_smartphone_parity():
 
     ma = rd(jb + "ui/MainActivity.java")
     assert ("final int totalSynced = preCount + postCount;" in ma
-            or ('triggerFullSync("menu_manual_sync")' in ma and "flushOfflineQueue(" in ma)), \
+            or ('triggerFullSync("menu_manual_sync")' in ma and "flushOfflineQueue(" in ma)
+            or ('startInteractiveSync("menu_manual_sync")' in ma and "flushOfflineQueue(" in ma)), \
         "MainActivity.btnSync обязан запускать полную двустороннюю синхронизацию и очистку очереди!"
     reset_blk = ma.split("private void resetBookProgressAndMoveToPlans", 1)[1].split("private void updateShelfButtonStyles", 1)[0]
     assert 'sendReadingProgress(zeroProg, "want_to_read"' in reset_blk and "markCloudResetSynced" in reset_blk, \
@@ -6853,8 +6854,10 @@ def test_v210_deep_audit_hardening():
     assert 'row.documentUuid = (docUuid != null && !docUuid.isEmpty() && !docUuid.equals(bookUuid)) ? docUuid : "";' in out
 
     # 3. SyncOrchestrator offline flag preservation and strict outbox->pull gate
-    assert ('if (!isNetworkConnected(appContext)) {\n                return false;\n            }' in orch
-            or 'if (!isNetworkConnected(appContext)) {\n                wasConnectedBefore = false;\n                return false;\n            }' in orch)
+    offline_drain_fn = orch.split("private boolean drainPendingCycles()")[1].split("TokenStorage ts =")[0]
+    assert "!isNetworkConnected(appContext)" in offline_drain_fn
+    assert "wasConnectedBefore = false;" in offline_drain_fn
+    assert "return false;" in offline_drain_fn
     assert "if (outboxFlushed && TokenStorage.getCurrentAuthEpoch() == startEpoch" in orch
 
     # 4. DatabaseHelper fixes: rest_max_changes_count, updated_at in progress, no double percent*100, safe logout order

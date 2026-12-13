@@ -3018,11 +3018,36 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
             com.onyx.yandexbooks.core.api.YandexBooksApiClient.CfiPosition parsed =
                     com.onyx.yandexbooks.core.api.YandexBooksApiClient.parseCfiPosition(cfiStart);
-            ReadingProgress rp = new ReadingProgress(bookUuid, pct, parsed.chapterIndex, parsed.paragraphIndex, 0, remoteReadAtMs);
-            rp.setCfi(cfiStart);
-            rp.setDocumentUuid(docUuid);
-            rp.setSyncedWithServer(true);
-            internalSaveProgress(rp);
+            boolean sameCfiAsLocal = legacyP != null
+                    && cfiStart != null && !cfiStart.isEmpty()
+                    && legacyP.getCfi() != null && !legacyP.getCfi().isEmpty()
+                    && com.onyx.yandexbooks.core.api.YandexBooksApiClient.stripEpubCfiWrapper(cfiStart)
+                            .equals(com.onyx.yandexbooks.core.api.YandexBooksApiClient.stripEpubCfiWrapper(legacyP.getCfi()));
+            boolean preserveLocalExactPage = legacyP != null && legacyP.getPageIndex() > 0 && (
+                    sameCfiAsLocal
+                    || (Math.abs(pct - legacyP.getPercent()) <= 0.15
+                            && parsed.chapterIndex == legacyP.getChapterIndex()
+                            && Math.abs(parsed.paragraphIndex - legacyP.getParagraphIndex()) <= 1)
+            );
+            // Если на другом устройстве книгу лишь открыли с более ранней позиции (напр. -1..2% без завершения)
+            // при уже сохранённом более дальнем локальном прогрессе с точной страницей — сохраняем локальную позицию.
+            boolean cloudStrictlyBehindLocalPage = !finished && legacyP != null && legacyP.getPageIndex() > 0
+                    && pct < legacyP.getPercent() - 0.1
+                    && (parsed.chapterIndex <= legacyP.getChapterIndex());
+
+            if (!cloudStrictlyBehindLocalPage) {
+                int targetCh = preserveLocalExactPage ? legacyP.getChapterIndex() : parsed.chapterIndex;
+                int targetPar = preserveLocalExactPage ? legacyP.getParagraphIndex() : parsed.paragraphIndex;
+                int targetPage = preserveLocalExactPage ? legacyP.getPageIndex() : 0;
+                double targetPct = preserveLocalExactPage ? legacyP.getPercent() : pct;
+                String targetCfi = (cfiStart != null && !cfiStart.isEmpty())
+                        ? cfiStart : (legacyP != null ? legacyP.getCfi() : null);
+                ReadingProgress rp = new ReadingProgress(bookUuid, targetPct, targetCh, targetPar, targetPage, remoteReadAtMs);
+                rp.setCfi(targetCfi);
+                rp.setDocumentUuid(docUuid);
+                rp.setSyncedWithServer(true);
+                internalSaveProgress(rp);
+            }
 
             if (inLibrary && curBook != null) {
                 ContentValues bCv = new ContentValues();

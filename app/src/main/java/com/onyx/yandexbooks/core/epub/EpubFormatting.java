@@ -816,6 +816,62 @@ public class EpubFormatting {
         return sb.toString();
     }
 
+    /**
+     * Переводит индекс в очищенном тексте абзаца обратно в индекс внутри исходной строки с форматированием.
+     */
+    public static int mapCleanCharOffsetInLine(String rawLine, int targetCleanOffset) {
+        if (rawLine == null || rawLine.isEmpty()) return 0;
+        int len = rawLine.length();
+        int targetClean = Math.max(0, targetCleanOffset);
+        int i = 0;
+        if (rawLine.charAt(0) == BLK_START) {
+            int blkEnd = rawLine.indexOf(BLK_END, 1);
+            if (blkEnd >= 0 && blkEnd <= 24) {
+                i = blkEnd + 1;
+            }
+        }
+        if (targetClean == 0) {
+            while (i < len && (rawLine.charAt(i) == BLK_END || rawLine.charAt(i) == PAGE_BREAK_CHAR
+                    || (rawLine.charAt(i) >= '\uE010' && rawLine.charAt(i) <= '\uE019'))) {
+                i++;
+            }
+            return i;
+        }
+        int cleanSeen = 0;
+        while (i < len) {
+            char c = rawLine.charAt(i);
+            if (c == BLK_START) {
+                int end = rawLine.indexOf(BLK_END, i + 1);
+                if (end >= 0 && end - i <= 24) {
+                    i = end + 1;
+                    continue;
+                }
+            } else if (c == BLK_END || c == PAGE_BREAK_CHAR || (c >= '\uE010' && c <= '\uE019')) {
+                i++;
+                continue;
+            } else if (c == LINK_START) {
+                int sep = rawLine.indexOf(LINK_SEP, i + 1);
+                int end = rawLine.indexOf(LINK_END, i + 1);
+                if (sep > i && end > sep) {
+                    for (int k = sep + 1; k < end; k++) {
+                        char lc = rawLine.charAt(k);
+                        if (lc >= '\uE010' && lc <= '\uE019') continue;
+                        if (cleanSeen >= targetClean) return k;
+                        cleanSeen++;
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            }
+            if (cleanSeen >= targetClean) {
+                return i;
+            }
+            cleanSeen++;
+            i++;
+        }
+        return len;
+    }
+
     public static int mapCleanFractionToRawOffset(String richText, double fraction) {
         if (richText == null || richText.isEmpty()) return 0;
         double clamped = Math.max(0.0, Math.min(1.0, fraction));
