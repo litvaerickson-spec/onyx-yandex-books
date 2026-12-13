@@ -2169,6 +2169,48 @@ public class YandexBooksApiClient {
         return login != null && !login.isEmpty();
     }
 
+    /**
+     * Загружает счётчик активных дней чтения за месяц с Яндекс Книг (GET /engagement) и сохраняет в sync_meta.
+     */
+    public boolean fetchEngagementStatsSync(com.onyx.yandexbooks.core.sync.SyncLibraryStore db) {
+        if (db == null) return false;
+        long epoch = currentAuthEpoch();
+        String url = (endpointOverrides != null && endpointOverrides.restGatewayUrl != null)
+                ? (endpointOverrides.restGatewayUrl + "/engagement")
+                : "https://api-gateway-rest.bookmate.yandex.net/engagement";
+        Response resp = null;
+        try {
+            resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
+            if (resp.code() == 401) {
+                checkAuthExpired(401, null, epoch);
+                return false;
+            }
+            if (!resp.isSuccessful() || resp.body() == null || !isEpochActive(epoch)) {
+                return false;
+            }
+            JSONObject obj = new JSONObject(resp.body().string());
+            int days = Math.max(0, obj.optInt("daysReadingInMonth", obj.optInt("days_reading_in_month", 0)));
+            long updatedMs = 0L;
+            String updStr = optCleanString(obj, "updatedAt");
+            if (updStr.isEmpty()) updStr = optCleanString(obj, "updated_at");
+            if (!updStr.isEmpty()) {
+                updatedMs = ServerTimeClock.parseIso8601ToEpochMs(updStr);
+            }
+            if (updatedMs <= 0L) {
+                updatedMs = ServerTimeClock.getInstance().calibratedNowMs();
+            }
+            db.setSyncMeta("engagement_days_month", String.valueOf(days));
+            db.setSyncMeta("engagement_updated_at", String.valueOf(updatedMs));
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "engagement daysInMonth=" + days);
+            return true;
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchEngagementStatsSync failed: " + t.getMessage());
+            return false;
+        } finally {
+            if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
+        }
+    }
+
     private String fetchProfileAndLoginSync(boolean forceProfileRefresh) {
         String cached = tokenStorage != null ? tokenStorage.getUserLogin() : "";
         if (!forceProfileRefresh && cached != null && !cached.trim().isEmpty()) {

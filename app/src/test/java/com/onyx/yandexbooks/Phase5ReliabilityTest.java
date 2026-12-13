@@ -99,4 +99,50 @@ class Phase5ReliabilityTest {
         assertEquals(16, okSummary.totalLibraryBooks);
         assertEquals(2, okSummary.cardsApplied);
     }
+
+    @Test
+    void readingStatsCalculatorAggregatesDayHoursStreaksAndAwards() {
+        java.util.List<com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice> slices =
+                new java.util.ArrayList<>();
+        slices.add(new com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice(
+                "2026-12-09", 17, "b1", "После бала", "Лев Толстой", "sess-1", 1000L, 28L * 60_000L));
+        slices.add(new com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice(
+                "2026-12-09", 17, "b1", "После бала", "Лев Толстой", "sess-1", 1500L, 28L * 60_000L));
+        slices.add(new com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice(
+                "2026-12-09", 18, "b2", "Хозяин гиблого места", "Лена Обухова", "sess-2", 2000L, 27L * 60_000L));
+
+        java.util.Set<String> activeDays = new java.util.HashSet<>();
+        activeDays.add("2026-12-08");
+        activeDays.add("2026-12-09");
+
+        com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.DaySummary day =
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildDaySummary(
+                        "2026-12-09", slices, activeDays);
+
+        assertEquals(83L * 60_000L, day.totalMs);
+        assertEquals("1 ч 23 мин",
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDurationHuman(day.totalMs));
+        assertEquals(2, day.booksCount);
+        assertEquals(2, day.sessionsCount);
+        assertEquals(2, day.streakDays);
+        assertEquals(56L * 60_000L, day.hourlyMs[17]);
+        assertEquals(27L * 60_000L, day.hourlyMs[18]);
+        assertEquals("После бала", day.books.get(0).title);
+
+        java.util.Map<String, Long> totals = new java.util.HashMap<>();
+        totals.put("2026-12-07", 20L * 60_000L);
+        totals.put("2026-12-08", 40L * 60_000L);
+        totals.put("2026-12-09", 83L * 60_000L);
+        com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.OverallStatsSummary ov =
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildOverallSummary(
+                        totals, 1, 2, 16, 3, 5000L, "2026-12-09");
+        assertEquals(3, ov.currentStreakDays);
+        assertEquals(3, ov.bestStreakDays);
+        assertEquals(7, ov.weekSeries.size());
+
+        java.util.List<com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.AwardItem> awards =
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildAwards(ov);
+        assertTrue(awards.get(0).unlocked, "Первая прочитанная книга должна разблокироваться при finishedBooksCount=1");
+        assertTrue(awards.get(3).unlocked, "Награда серии 3 дня должна разблокироваться");
+    }
 }

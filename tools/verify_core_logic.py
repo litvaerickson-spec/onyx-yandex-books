@@ -6884,6 +6884,8 @@ def test_v210_deep_audit_hardening():
     assert 'dbHelper.updateBookShelf(bookUuid, "reading");' not in load_fn
     assert "isOfflineSubscriptionGraceValid(" in ma
     assert "markBookPendingDelete(book.getUuid())" in ma
+    assert '"Статистика чтения"' in ma and "ReadingStatsDialog.show(" in ma
+    assert "reading_stats_log" in db and "fetchEngagementStatsSync" in api
     print("✅ Тест 102 (анти-ANR, V3 outbox/REST паритет, безопасный логаут и офлайн-грация) успешно пройден!")
 
 

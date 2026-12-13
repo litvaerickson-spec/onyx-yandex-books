@@ -805,6 +805,15 @@ public class MainActivity extends Activity {
         }, density);
         listLayout.addView(btnSync);
 
+        Button btnReadingStats = createMenuButton("Статистика чтения", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                com.onyx.yandexbooks.ui.library.ReadingStatsDialog.show(MainActivity.this, dbHelper);
+            }
+        }, density);
+        listLayout.addView(btnReadingStats);
+
         // Вспомогательный обработчик интерактивной синхронизации полок/библиотеки находится в startInteractiveSync
 
         Button btnUiScale = createMenuButton("Внешний вид и интерфейс ПО", new View.OnClickListener() {

@@ -792,6 +792,7 @@ public class SyncOrchestrator {
                 if (doFull || doFlush) {
                     if (doFull && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
                         api.refreshProfileSubscriptionSync();
+                        api.fetchEngagementStatsSync(db);
                     }
 
                     // 1. REST + GraphQL Pull карточек библиотеки (принудительный при ручной синхронизации)

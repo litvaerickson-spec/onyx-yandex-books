@@ -381,6 +381,19 @@ public final class DatabaseSchemaManager {
                     + "muted INTEGER DEFAULT 0,"
                     + "updated_at INTEGER DEFAULT 0"
                     + ")");
+            db.execSQL("CREATE TABLE IF NOT EXISTS reading_stats_log ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "day_key TEXT NOT NULL,"
+                    + "hour_of_day INTEGER NOT NULL,"
+                    + "book_uuid TEXT NOT NULL,"
+                    + "book_title TEXT,"
+                    + "book_author TEXT,"
+                    + "session_id TEXT,"
+                    + "read_at_ms INTEGER NOT NULL,"
+                    + "duration_ms INTEGER NOT NULL"
+                    + ")");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_reading_stats_day ON reading_stats_log(day_key, hour_of_day)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_reading_stats_ms ON reading_stats_log(read_at_ms)");
             v13TablesEnsured = true;
         } catch (Throwable t) {
             DiagLogger.w(TAG, "ensureV13Tables failed: " + t.getMessage());

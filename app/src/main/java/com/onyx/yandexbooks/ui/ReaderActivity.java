@@ -6951,6 +6951,11 @@ public class ReaderActivity extends Activity {
             if (isLocalOnlyBook) {
                 if (dbHelper != null) {
                     dbHelper.saveProgress(progress);
+                    long localMs = outbox.getAndResetTimespentMs();
+                    if (localMs > 0L) {
+                        dbHelper.recordLocalReadingStatsSlice(
+                                bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, now, localMs);
+                    }
                 }
                 return;
             }
@@ -7136,6 +7141,13 @@ public class ReaderActivity extends Activity {
         if (userHasInteracted || (!isLocalOnlyBook && !isInitialLoading && !isPaginating
                 && outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
             saveProgress();
+        } else if (!isInitialLoading && !isPaginating && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
+            long tailMs = outbox.getAndResetTimespentMs();
+            if (tailMs >= 10_000L) {
+                long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                dbHelper.recordLocalReadingStatsSlice(
+                        bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, tailMs);
+            }
         }
     }
 

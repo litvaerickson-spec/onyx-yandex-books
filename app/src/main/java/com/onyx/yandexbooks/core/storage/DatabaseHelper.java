@@ -2856,6 +2856,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             if (progress != null) {
                 internalSaveProgress(progress);
             }
+            recordReadingStatsSliceInternal(db, row.bookUuid, null, null, row.sessionId, row.readAtMs, row.timespentMs);
             db.setTransactionSuccessful();
             return true;
         } catch (Throwable t) {
@@ -3236,7 +3237,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             SQLiteDatabase db = getWritableDatabase();
             db.beginTransaction();
             try {
-                for (String tbl : new String[]{"books", "chapters", "progress", "books_progress", "books_reading", "sync_meta", "followed_authors", "bookmarks", "quotes", "sync_queue", "hidden_books", "book_reset_overrides", "pending_shelf_moves", "user_bookshelves", "bookshelf_items", "series_cache"}) {
+                for (String tbl : new String[]{"books", "chapters", "progress", "books_progress", "books_reading", "reading_stats_log", "sync_meta", "followed_authors", "bookmarks", "quotes", "sync_queue", "hidden_books", "book_reset_overrides", "pending_shelf_moves", "user_bookshelves", "bookshelf_items", "series_cache"}) {
                     try {
                         db.delete(tbl, null, null);
                     } catch (Throwable ignored) {}
@@ -3759,5 +3760,192 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             if (out != null) com.onyx.yandexbooks.core.util.IoQuietly.close(out);
             if (in != null) com.onyx.yandexbooks.core.util.IoQuietly.close(in);
         }
+    }
+
+    // ==================== Постоянный офлайн-журнал статистики чтения ====================
+
+    public synchronized void recordLocalReadingStatsSlice(
+            String bookUuid,
+            String bookTitle,
+            String bookAuthor,
+            String sessionId,
+            long readAtMs,
+            long durationMs) {
+        long clamped = com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.clampDurationMs(durationMs);
+        if (clamped <= 0L || bookUuid == null || bookUuid.trim().isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ensureV13Tables(db);
+            recordReadingStatsSliceInternal(db, bookUuid, bookTitle, bookAuthor, sessionId, readAtMs, clamped);
+            db.setTransactionSuccessful();
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "recordLocalReadingStatsSlice failed: " + t.getMessage());
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private void recordReadingStatsSliceInternal(
+            SQLiteDatabase db,
+            String bookUuid,
+            String bookTitle,
+            String bookAuthor,
+            String sessionId,
+            long readAtMs,
+            long durationMs) {
+        long clamped = com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.clampDurationMs(durationMs);
+        if (clamped <= 0L || bookUuid == null || bookUuid.trim().isEmpty()) return;
+        long ts = readAtMs > 0L ? readAtMs : System.currentTimeMillis();
+        String safeTitle = (bookTitle != null) ? bookTitle.trim() : "";
+        String safeAuthor = (bookAuthor != null) ? bookAuthor.trim() : "";
+        if (safeTitle.isEmpty() || safeAuthor.isEmpty()) {
+            Cursor bc = null;
+            try {
+                bc = db.rawQuery("SELECT title, author FROM books WHERE uuid = ? LIMIT 1", new String[]{bookUuid});
+                if (bc != null && bc.moveToFirst()) {
+                    if (safeTitle.isEmpty() && !bc.isNull(0)) safeTitle = bc.getString(0);
+                    if (safeAuthor.isEmpty() && !bc.isNull(1)) safeAuthor = bc.getString(1);
+                }
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "lookup title/author failed: " + t.getMessage());
+            } finally {
+                if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
+            }
+        }
+        ContentValues cv = new ContentValues();
+        cv.put("day_key", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(ts));
+        cv.put("hour_of_day", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.hourOfDay(ts));
+        cv.put("book_uuid", bookUuid);
+        cv.put("book_title", !safeTitle.isEmpty() ? safeTitle : "Книга");
+        cv.put("book_author", safeAuthor);
+        cv.put("session_id", sessionId != null ? sessionId : "");
+        cv.put("read_at_ms", ts);
+        cv.put("duration_ms", clamped);
+        db.insert("reading_stats_log", null, cv);
+    }
+
+    private java.util.Set<String> queryAllActiveStatDaysInternal(SQLiteDatabase db) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT day_key FROM reading_stats_log GROUP BY day_key HAVING SUM(duration_ms) > 0", null);
+            while (c != null && c.moveToNext()) {
+                String dk = c.getString(0);
+                if (dk != null && !dk.isEmpty()) out.add(dk);
+            }
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "queryAllActiveStatDays failed: " + t.getMessage());
+        } finally {
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+        }
+        return out;
+    }
+
+    public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.DaySummary getReadingDaySummary(String dayKey) {
+        SQLiteDatabase db = getReadableDatabase();
+        ensureV13Tables(db);
+        String safeDay = (dayKey != null && !dayKey.trim().isEmpty())
+                ? dayKey.trim()
+                : com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(System.currentTimeMillis());
+        List<com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice> slices = new ArrayList<>();
+        Cursor c = null;
+        try {
+            c = db.rawQuery(
+                    "SELECT s.hour_of_day, s.book_uuid, COALESCE(NULLIF(s.book_title, ''), b.title, 'Книга'), "
+                            + "COALESCE(NULLIF(s.book_author, ''), b.author, ''), s.session_id, s.read_at_ms, s.duration_ms "
+                            + "FROM reading_stats_log s LEFT JOIN books b ON b.uuid = s.book_uuid "
+                            + "WHERE s.day_key = ? ORDER BY s.read_at_ms ASC",
+                    new String[]{safeDay});
+            while (c != null && c.moveToNext()) {
+                slices.add(new com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice(
+                        safeDay,
+                        c.getInt(0),
+                        c.getString(1),
+                        c.getString(2),
+                        c.getString(3),
+                        c.getString(4),
+                        c.getLong(5),
+                        c.getLong(6)));
+            }
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getReadingDaySummary failed: " + t.getMessage());
+        } finally {
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+        }
+        java.util.Set<String> activeDays = queryAllActiveStatDaysInternal(db);
+        return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildDaySummary(safeDay, slices, activeDays);
+    }
+
+    public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.MonthCalendarSummary getReadingMonthSummary(
+            int year, int month1Based, String todayKey) {
+        SQLiteDatabase db = getReadableDatabase();
+        ensureV13Tables(db);
+        String ymPrefix = String.format(java.util.Locale.US, "%04d-%02d-", year, month1Based);
+        java.util.Map<Integer, Long> dayMs = new java.util.HashMap<>();
+        Cursor c = null;
+        try {
+            c = db.rawQuery(
+                    "SELECT day_key, SUM(duration_ms) FROM reading_stats_log WHERE day_key LIKE ? GROUP BY day_key",
+                    new String[]{ymPrefix + "%"});
+            while (c != null && c.moveToNext()) {
+                String dk = c.getString(0);
+                long dur = c.getLong(1);
+                if (dk != null && dk.length() == 10 && dur > 0L) {
+                    try {
+                        int dom = Integer.parseInt(dk.substring(8, 10));
+                        dayMs.put(dom, dur);
+                    } catch (NumberFormatException ignored) {
+                        // Некорректная строка даты пропускается
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getReadingMonthSummary failed: " + t.getMessage());
+        } finally {
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+        }
+        java.util.Set<String> activeDays = queryAllActiveStatDaysInternal(db);
+        return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildMonthSummary(
+                year, month1Based, dayMs, activeDays, todayKey);
+    }
+
+    public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.OverallStatsSummary getOverallReadingStatsSummary(
+            String todayKey) {
+        SQLiteDatabase db = getReadableDatabase();
+        ensureV13Tables(db);
+        java.util.Map<String, Long> dailyTotals = new java.util.HashMap<>();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT day_key, SUM(duration_ms) FROM reading_stats_log GROUP BY day_key", null);
+            while (c != null && c.moveToNext()) {
+                String dk = c.getString(0);
+                long dur = c.getLong(1);
+                if (dk != null && !dk.isEmpty() && dur > 0L) {
+                    dailyTotals.put(dk, dur);
+                }
+            }
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getOverallReadingStatsSummary failed: " + t.getMessage());
+        } finally {
+            if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
+        }
+        int doneCnt = getBooksCountByShelf("done");
+        int readingCnt = getBooksCountByShelf("reading");
+        int allCnt = getBooksCountByShelf("all");
+        int engDays = 0;
+        long engUpd = 0L;
+        try {
+            engDays = Integer.parseInt(getSyncMeta("engagement_days_month", "0"));
+        } catch (NumberFormatException ignored) {
+            engDays = 0;
+        }
+        try {
+            engUpd = Long.parseLong(getSyncMeta("engagement_updated_at", "0"));
+        } catch (NumberFormatException ignored) {
+            engUpd = 0L;
+        }
+        return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildOverallSummary(
+                dailyTotals, doneCnt, readingCnt, allCnt, engDays, engUpd, todayKey);
     }
 }
