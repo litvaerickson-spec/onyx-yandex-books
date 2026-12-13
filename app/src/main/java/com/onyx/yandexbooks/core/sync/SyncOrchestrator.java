@@ -226,6 +226,14 @@ public class SyncOrchestrator {
                             @Override
                             public void run() {
                                 if (!isNetworkConnected(ctx)) return;
+                                if (!new TokenStorage(ctx).isAuthorized()) return;
+                                if (!wasConn) {
+                                    DiagLogger.i(TAG, "Network restored -> automatic FULL/delta sync + outbox flush");
+                                    mainHandler.removeCallbacks(flushDebounceRunnable);
+                                    pendingFull.set(true);
+                                    scheduleWorker();
+                                    return;
+                                }
                                 DatabaseHelper db = DatabaseHelper.getInstance(ctx);
                                 boolean hasWork = pendingFull.get() || pendingFlush.get() || pendingDirty.get()
                                         || !db.getPendingBooksForPush().isEmpty()
@@ -937,9 +945,18 @@ public class SyncOrchestrator {
                 if (st.changesCount > localMaxChanges) db.updateMaxLibraryChangesCount(st.changesCount);
                 if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
             }
+            int audioAdded = api.syncAudioCardsDeltaSync(db, null, null, false);
+            if (appliedOut != null && audioAdded > 0) {
+                appliedOut.set(appliedOut.get() + audioAdded);
+            }
         } else {
-            // NOOP: changes_count совпадает — пропускаем скачивание полностью
+            // NOOP: changes_count совпадает — пропускаем скачивание текстовой библиотеки,
+            // но проверяем лёгкую дельту аудиокарточек (/audio_cards/incremental_sync)
             if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
+            int audioAdded = api.syncAudioCardsDeltaSync(db, null, null, false);
+            if (appliedOut != null && audioAdded > 0) {
+                appliedOut.set(appliedOut.get() + audioAdded);
+            }
             pulled = true;
         }
         return pulled;

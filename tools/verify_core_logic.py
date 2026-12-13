@@ -3901,7 +3901,7 @@ def test_v170_beta_extended_modules():
     assert "directFileUrl" in api and "downloadBookEpubSync" in api
     mx = rd("app/src/main/res/layout/activity_main.xml")
     ma = rd(jb + "ui/MainActivity.java")
-    assert "loadUserUploadedBooks" in ma and '"user_books"' in ma and '"Мои файлы ("' in ma
+    assert "loadUserUploadedBooks" in ma and '"user_books"' in ma and ('"Мои файлы — личные EPUB / FB2 ("' in ma or '"Мои файлы ("' in ma)
     assert "tab_reading_btn" in mx and "tab_to_read_btn" in mx and "tab_done_btn" in mx and "tab_catalog_btn" in mx and "tab_search_btn" in mx
 
     # 5. Модуль 13: Цитаты, WordBox и экспорт
@@ -6084,7 +6084,7 @@ def test_v211_instant_open_5tabs_and_delete_hardening():
     api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
     assert "tab_user_books_btn" not in mx, "Вкладка Файлы должна быть убрана с верхней панели"
     assert "tabUserBooksBtn" not in main_src
-    assert '"Мои файлы ("' in main_src and "loadUserUploadedBooks" in main_src
+    assert ('"Мои файлы — личные EPUB / FB2 ("' in main_src or '"Мои файлы ("' in main_src) and "loadUserUploadedBooks" in main_src
     assert "promoteToReadingOnReady" in main_src
     assert "fastFallbackHttpClient" in api_src and "deadlineMs" in api_src
     assert "deleteUserUploadedBook(" in api_src and '"/profile/uploads/"' in api_src
@@ -6780,6 +6780,10 @@ def test_ui_scope_and_forbidden_word():
                      "my_books_btn_kids", "my_books_btn_purchases", "История покупок", "Детская библиотека"):
         assert unwanted not in mx, f"Лишний раздел обнаружен в activity_main.xml: {unwanted}"
         assert f'"{unwanted}"' not in ma, f"Лишний раздел обнаружен в MainActivity.java: {unwanted}"
+
+    assert "my_books_btn_sync" not in mx, "Дублирующая кнопка синхронизации не должна загромождать экран «Мои книги»"
+    assert "btnShelfUserBooks" not in ma, "Дублирующий пункт «Мои файлы» не должен присутствовать в Меню"
+    assert 'startInteractiveSync("menu_manual_sync")' in ma, "Резервная кнопка «Синхронизация» должна оставаться в Меню"
 
     # Тотальная проверка запрещённого слова по всему проекту и новым документам
     for root_dir in ("app/src",):

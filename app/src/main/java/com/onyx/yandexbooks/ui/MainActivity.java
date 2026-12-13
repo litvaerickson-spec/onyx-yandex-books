@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
     private Button btnSubBack, btnSubAction;
     private TextView subHeaderTitle;
     private com.onyx.yandexbooks.core.eink.EinkScrollView myBooksScroll;
-    private Button myBooksBtnSync, myBooksBtnReading, myBooksBtnAll, myBooksBtnNotReading, myBooksBtnDone;
+    private Button myBooksBtnReading, myBooksBtnAll, myBooksBtnNotReading, myBooksBtnDone;
     private Button myBooksBtnDownloaded, myBooksBtnSeries, myBooksBtnOwnShelves;
     private Button myBooksBtnFollowedShelves, myBooksBtnFollowedAuthors, myBooksBtnUserFiles;
     private LinearLayout catalogBarContainer;
@@ -220,9 +220,24 @@ public class MainActivity extends Activity {
                         if (!sUpdateCheckedSuccessfully) {
                             checkAppUpdate(false);
                         }
-                        if (dbHelper != null && tokenStorage != null && tokenStorage.isAuthorized()
-                                && (!dbHelper.getBooksNeedingCloudReset().isEmpty() || !dbHelper.getUnsyncedProgressList().isEmpty())) {
-                            SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue();
+                        if (dbHelper != null && tokenStorage != null && tokenStorage.isAuthorized()) {
+                            SyncOrchestrator.getInstance(MainActivity.this).triggerFullSync("wifi_connected");
+                            if (!dbHelper.getBooksNeedingCloudReset().isEmpty() || !dbHelper.getUnsyncedProgressList().isEmpty()) {
+                                SyncOrchestrator.getInstance(MainActivity.this).flushOfflineQueue();
+                            }
+                            apiClient.fetchUserUploadedBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
+                                @Override
+                                public void onSuccess(List<Book> userBooks) {
+                                    if (!isActivityAlive() || userBooks == null) return;
+                                    dbHelper.reconcileUserUploadedBooks(userBooks);
+                                    updateTabBadges();
+                                    if ("my_books".equals(currentShelf)) {
+                                        updateMyBooksHubCounts();
+                                    }
+                                }
+                                @Override
+                                public void onError(String errorMessage) {}
+                            });
                         }
                     }
                 }
@@ -417,7 +432,6 @@ public class MainActivity extends Activity {
         btnSubAction = (Button) findViewById(R.id.btn_sub_action);
 
         myBooksScroll = (com.onyx.yandexbooks.core.eink.EinkScrollView) findViewById(R.id.my_books_scroll);
-        myBooksBtnSync = (Button) findViewById(R.id.my_books_btn_sync);
         myBooksBtnReading = (Button) findViewById(R.id.my_books_btn_reading);
         myBooksBtnAll = (Button) findViewById(R.id.my_books_btn_all);
         myBooksBtnNotReading = (Button) findViewById(R.id.my_books_btn_not_reading);
@@ -772,16 +786,6 @@ public class MainActivity extends Activity {
         LinearLayout listLayout = new LinearLayout(this);
         listLayout.setOrientation(LinearLayout.VERTICAL);
         listLayout.setPadding(0, (int) (2 * density), 0, (int) (2 * density));
-
-        int userBooksCount = dbHelper.getBooksCountByShelf("user_books");
-        Button btnShelfUserBooks = createMenuButton("Мои файлы (" + userBooksCount + ")", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                switchTab("user_books");
-            }
-        }, density);
-        listLayout.addView(btnShelfUserBooks);
 
         Button btnBatchDownload = createMenuButton("Скачать полку", new View.OnClickListener() {
             @Override
@@ -4867,14 +4871,6 @@ public class MainActivity extends Activity {
                     } else if ("to_read".equals(currentShelf) || "done".equals(currentShelf) || "downloaded".equals(currentShelf)) {
                         toggleLibrarySort();
                     }
-                }
-            });
-        }
-        if (myBooksBtnSync != null) {
-            myBooksBtnSync.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    startInteractiveSync("my_books_pull_to_refresh");
                 }
             });
         }

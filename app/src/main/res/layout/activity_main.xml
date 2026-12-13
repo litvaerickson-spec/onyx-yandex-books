@@ -537,36 +537,14 @@
                 android:orientation="vertical"
                 android:padding="12dp">
 
-                <LinearLayout
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingBottom="8dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="МОИ КНИГИ"
-                        android:textSize="14sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/my_books_btn_sync"
-                        android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:minHeight="0dp"
-                        android:text="Синхронизация"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
+                    android:paddingBottom="8dp"
+                    android:text="МОИ КНИГИ"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/eink_black" />
 
                 <View
                     android:layout_width="match_parent"
