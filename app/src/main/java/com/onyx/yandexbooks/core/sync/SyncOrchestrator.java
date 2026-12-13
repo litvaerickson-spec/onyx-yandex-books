@@ -345,7 +345,9 @@ public class SyncOrchestrator {
     }
 
     public void triggerFlushUpdates(String reason) {
-        DiagLogger.i(TAG, "triggerFlushUpdates (1000ms debounce): " + reason);
+        if (isNetworkConnected(appContext)) {
+            DiagLogger.i(TAG, "triggerFlushUpdates (1000ms debounce): " + reason);
+        }
         mainHandler.removeCallbacks(flushDebounceRunnable);
         mainHandler.postDelayed(flushDebounceRunnable, FLUSH_DEBOUNCE_MS);
     }
@@ -503,7 +505,6 @@ public class SyncOrchestrator {
     }
 
     public void flushOfflineQueue(final @Nullable SyncCompleteCallback onComplete) {
-        triggerFlushUpdates("legacy_flush");
         if (!isNetworkConnected(appContext)) {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
@@ -520,6 +521,9 @@ public class SyncOrchestrator {
             }
         } catch (Throwable t) {
             DiagLogger.w(TAG, "Failed reading v3 outbox snapshot: " + t.getMessage());
+        }
+        if (!v3OutboxBooks.isEmpty()) {
+            triggerFlushUpdates("legacy_flush");
         }
 
         List<ReadingProgress> rawQueue = dbHelper.getUnsyncedProgressList();

@@ -7,9 +7,9 @@
   "apkUrl": "https://github.com/litvaerickson-spec/onyx-yandex-books/releases/download/v2.1.0/yandex-books-lite-v2.1.0.apk",
   "apkFileName": "yandex-books-lite-v2.1.0.apk",
   "apkSize": 6205625,
-  "sha256": "1202558ae93bb830fb6feeea86f28a62e3391747caf9467075578c70e5848bf2",
+  "sha256": "dbe5e65b161cec84c8b7276958e87e52eff67892d22300425c4bccc802e6c956",
   "supportUrl": "https://pay.cloudtips.ru/p/e9104d63",
   "reportUrl": "https://functions.yandexcloud.net/d4edrj1nusj5icj144c6",
   "changelog": "Пре-релиз v2.1.0 (102 автотеста, SQLite v13, проверено на 5 эмуляторах Android 4.2.2–9.0 и стенде ART/Dalvik; при откате на 1.6.0 кэш книг сбрасывается ОС). Главные изменения:\n• Синхронизация по протоколу официального приложения v6.89: ServerTimeClock с компенсацией RTT/2 по HTTP Date, инкрементальная и полная дельта /profile/sync_state с трёхуровневым слиянием и самолечением 422/404, надёжная очередь прогресса (books_reading + books_progress, GraphQL ProgressUpdated пакетами до 100 записей, таймер elapsedRealtime), SyncOrchestrator с триггерами при старте, выходе из книги и появлении Wi-Fi.\n• Защита от конфликтов при возврате в книгу после паузы от 15 минут (таймаут 3 с и SavingGate), все 4 автоперехода статуса, 28-дневный офлайн-доступ с флагом вручную удалённых книг и автореакция на 401 / TOKEN_EXPIRED.\n• Полный набор из 10 разделов в «Мои книги»: добавлены «Ещё не читаю», «Подписки на авторов» (GraphQL ProfileSubscriptions / PersonV2 + Subscribe/Unsubscribe), кнопка сортировки («Посл. чтение» / «По добавлению»), переименование личных полок и исправленный URL удаления с полки (DELETE /api/v5/posts/{postUuid}).\n• Надёжное чтение больших серий подряд: GraphQL SeriesParts (с точной 1-индексацией томов), пакетная загрузка всей серии со всех вкладок и автоматическое скачивание следующего ещё не сохранённого тома при нажатии «Читать следующую →» в конце книги.",
-  "apkSha256": "1202558ae93bb830fb6feeea86f28a62e3391747caf9467075578c70e5848bf2"
+  "apkSha256": "dbe5e65b161cec84c8b7276958e87e52eff67892d22300425c4bccc802e6c956"
 }

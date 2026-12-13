@@ -482,6 +482,10 @@ public class AppUpdateManager {
         checkExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                if (context != null && !com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(context)) {
+                    postResult(callback, false, null, "Не удалось проверить обновления: нет подключения к интернету");
+                    return;
+                }
                 ReleaseInfo foundRelease = null;
                 String lastError = null;
                 boolean anyHttp200 = false;
@@ -509,8 +513,11 @@ public class AppUpdateManager {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Releases list fetch failed, falling back to version.json / latest", e);
-                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Releases list failed: " + e.getMessage());
                     lastError = e.getMessage();
+                    if (context != null && !com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(context)) {
+                        postResult(callback, false, null, "Не удалось проверить обновления: нет подключения к интернету");
+                        return;
+                    }
                 } finally {
                     if (response1 != null) {
                         com.onyx.yandexbooks.core.util.IoQuietly.close(response1);
@@ -546,7 +553,9 @@ public class AppUpdateManager {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Raw version.json fetch failed", e);
-                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Raw version.json failed: " + e.getMessage());
+                    if (lastError == null) {
+                        lastError = e.getMessage();
+                    }
                 } finally {
                     if (response2 != null) {
                         com.onyx.yandexbooks.core.util.IoQuietly.close(response2);
@@ -554,7 +563,8 @@ public class AppUpdateManager {
                 }
 
                 // Стратегия 3: Fallback на /releases/latest
-                if (foundRelease == null) {
+                if (foundRelease == null
+                        && (context == null || com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(context))) {
                     Response response3 = null;
                     try {
                         Request request = new Request.Builder()
@@ -587,7 +597,9 @@ public class AppUpdateManager {
                         postResult(callback, false, null, "У вас последняя версия");
                         return;
                     }
-                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Update check failed: " + (lastError != null ? lastError : "offline"));
+                    if (context == null || com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(context)) {
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Update check failed: " + (lastError != null ? lastError : "offline"));
+                    }
                     postResult(callback, false, null, "Не удалось проверить обновления: " + (lastError != null ? lastError : "нет связи"));
                     return;
                 }
