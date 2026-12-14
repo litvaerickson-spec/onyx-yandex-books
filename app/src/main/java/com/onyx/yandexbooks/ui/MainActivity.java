@@ -120,6 +120,9 @@ public class MainActivity extends Activity {
                 @Override
                 public void onSyncCompleted(String mode, boolean libraryChanged, boolean progressChanged) {
                     if (!isActivityAlive()) return;
+                    if (activeSyncDialog != null && activeSyncDialog.isShowing()) {
+                        return;
+                    }
                     if (loadingTextView != null && loadingTextView.getVisibility() == View.VISIBLE) {
                         loadingTextView.setVisibility(View.GONE);
                     }
@@ -149,6 +152,7 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicLong loadBooksSeqId = new java.util.concurrent.atomic.AtomicLong(0L);
     private final Handler mainUiHandler = new Handler(Looper.getMainLooper());
     private final java.util.Set<Dialog> activeDialogs = new java.util.HashSet<Dialog>();
+    private Dialog activeSyncDialog = null;
     private AlertDialog activeBookLoadingDialog = null;
     private String activeBookLoadingUuid = null;
 
@@ -337,6 +341,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         activeDialogs.clear();
+        activeSyncDialog = null;
         super.onDestroy();
     }
 
@@ -799,6 +804,7 @@ public class MainActivity extends Activity {
         Button btnSync = createMenuButton("Синхронизация", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                v.setEnabled(false);
                 dialog.dismiss();
                 startInteractiveSync("menu_manual_sync");
             }
@@ -4667,11 +4673,17 @@ public class MainActivity extends Activity {
                     "Нет подключения к интернету.\nВесь прогресс сохранён локально и автоматически отправится в облако при подключении к Wi-Fi.");
             return;
         }
+        if (activeSyncDialog != null && activeSyncDialog.isShowing()) {
+            return;
+        }
+        com.onyx.yandexbooks.core.ui.EinkNotice.dismissForActivity(MainActivity.this);
         final Dialog syncDialog = new Dialog(MainActivity.this);
         syncDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         applyEinkDialogWindowFlags(syncDialog);
         final float density = getResources().getDisplayMetrics().density;
         final DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int targetW = (int) (dm.widthPixels * 0.88);
+        final boolean[] syncFinishedSuccess = new boolean[]{false};
 
         final LinearLayout root = new LinearLayout(MainActivity.this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -4698,6 +4710,7 @@ public class MainActivity extends Activity {
         msgView.setTextSize(13f);
         msgView.setTextColor(Color.BLACK);
         msgView.setLineSpacing(0f, 1.25f);
+        msgView.setMinLines(5);
         msgView.setPadding(0, 0, 0, (int) (12 * density));
         root.addView(msgView);
 
@@ -4717,13 +4730,43 @@ public class MainActivity extends Activity {
         root.addView(actionBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
-        syncDialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        syncDialog.setContentView(root, new ViewGroup.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT));
+        syncDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(syncDialog);
+                if (activeSyncDialog == syncDialog) {
+                    activeSyncDialog = null;
+                }
+                if (isActivityAlive()) {
+                    if (syncFinishedSuccess[0]) {
+                        refreshAfterInteractiveSync();
+                    }
+                    mainUiHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isActivityAlive()) {
+                                EpdController.requestFullRefresh(MainActivity.this, null);
+                            }
+                        }
+                    }, 60L);
+                }
+            }
+        });
+        activeSyncDialog = syncDialog;
         registerActiveDialog(syncDialog);
         syncDialog.show();
         if (syncDialog.getWindow() != null) {
-            syncDialog.getWindow().setLayout((int) (dm.widthPixels * 0.88), ViewGroup.LayoutParams.WRAP_CONTENT);
+            syncDialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-        EpdController.requestFullRefresh(MainActivity.this, root);
+        mainUiHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isActivityAlive() && syncDialog.isShowing()) {
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        }, 60L);
 
         final SyncOrchestrator orch = SyncOrchestrator.getInstance(MainActivity.this);
         orch.runWhenIdle(new Runnable() {
@@ -4740,7 +4783,7 @@ public class MainActivity extends Activity {
                                     public void run() {
                                         if (!isActivityAlive() || !syncDialog.isShowing()) return;
                                         msgView.setText("Выполняется синхронизация...\n• " + stageMessage);
-                                        EpdController.requestFullRefresh(MainActivity.this, msgView);
+                                        EpdController.invalidateViewTree(msgView);
                                     }
                                 });
                             }
@@ -4751,13 +4794,9 @@ public class MainActivity extends Activity {
                                     @Override
                                     public void run() {
                                         if (!isActivityAlive()) return;
-                                        refreshBooksFromLocalCache(currentShelf);
-                                        refreshMyBooksCloudCountsAsync();
-                                        updateMyBooksHubCounts();
-                                        updateTabBadges();
-                                        updateShelfFooter();
-
+                                        syncFinishedSuccess[0] = (summary != null && summary.success);
                                         if (!syncDialog.isShowing()) {
+                                            refreshAfterInteractiveSync();
                                             return;
                                         }
                                         actionBtn.setText("ОК");
@@ -4786,7 +4825,21 @@ public class MainActivity extends Activity {
                                                     : "Не удалось завершить обмен с сервером.";
                                             msgView.setText(err + "\n\nЛокальные книги и прогресс сохранены.");
                                         }
-                                        EpdController.requestFullRefresh(MainActivity.this, root);
+                                        root.requestLayout();
+                                        if (syncDialog.getWindow() != null) {
+                                            syncDialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                        }
+                                        mainUiHandler.postDelayed(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (!isActivityAlive()) return;
+                                                refreshAfterInteractiveSync();
+                                                if (syncDialog.isShowing()) {
+                                                    EpdController.requestFullRefresh(MainActivity.this, null);
+                                                    EpdController.requestFullRefresh(MainActivity.this, root);
+                                                }
+                                            }
+                                        }, 90L);
                                     }
                                 });
                             }
@@ -4795,6 +4848,22 @@ public class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void refreshAfterInteractiveSync() {
+        if (!isActivityAlive()) return;
+        refreshBooksFromLocalCache(currentShelf);
+        if ("custom_shelf".equals(currentShelf) && currentBooks != null && !currentBooks.isEmpty()) {
+            enrichBooksWithLocalState(currentBooks);
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
+            updateShelfFooter();
+        }
+        refreshMyBooksCloudCountsAsync();
+        updateMyBooksHubCounts();
+        updateTabBadges();
+        updateShelfFooter();
     }
 
     private void setupMyBooksAndFilters() {
