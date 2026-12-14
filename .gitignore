@@ -55,6 +55,7 @@ RELEASE_NOTES_v*.md
 
 # Design proposals drafts
 docs/icon_proposals/
+docs/guides/archive/
 
 
 # === QA Toolchain (Gradle / Static Analysis / JUnit / Fuzz Caches) ===
