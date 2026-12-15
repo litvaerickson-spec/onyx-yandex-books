@@ -155,13 +155,19 @@ public class AppUpdateManager {
         }
     }
 
-    public static String extractSha256FromText(String text) {
-        if (TextUtils.isEmpty(text)) return "";
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?i)(?:sha-?256[^a-f0-9]{0,24})?\\b([a-f0-9]{64})\\b")
+    public static String extractSha256FromText(@Nullable String text) {
+        if (text == null || text.isEmpty()) return "";
+        java.util.regex.Matcher labeled = java.util.regex.Pattern
+                .compile("(?i)\\bsha-?256[^a-f0-9\\r\\n]{0,24}\\b([a-f0-9]{64})\\b")
                 .matcher(text);
-        if (m.find()) {
-            return m.group(1).toLowerCase(java.util.Locale.US);
+        if (labeled.find()) {
+            return labeled.group(1).toLowerCase(java.util.Locale.US);
+        }
+        java.util.regex.Matcher standalone = java.util.regex.Pattern
+                .compile("(?im)^\\s*([a-f0-9]{64})(?:\\s+\\*?\\S+\\.apk)?\\s*$")
+                .matcher(text);
+        if (standalone.find()) {
+            return standalone.group(1).toLowerCase(java.util.Locale.US);
         }
         return "";
     }
@@ -219,7 +225,7 @@ public class AppUpdateManager {
                 }
                 return false;
             }
-            return true;
+            return false;
         } catch (Throwable t) {
             Log.w(TAG, "APK signature check failed: " + t.getMessage());
             return false;
@@ -1160,7 +1166,7 @@ public class AppUpdateManager {
                             mainHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (progressDialog.isShowing()) {
+                                    if (isActivityAlive(activity) && progressDialog.isShowing()) {
                                         com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                                     }
                                 }
@@ -1569,6 +1575,10 @@ public class AppUpdateManager {
         }
         if (!isValidApkArchive(apkFile)) {
             EinkNotice.show(context, "Установка обновления", "Установочный файл APK поврежден или скачан не полностью.");
+            return;
+        }
+        if (!verifyApkSignatureAndPackage(context.getApplicationContext(), apkFile)) {
+            EinkNotice.show(context, "Проверка безопасности", "Пакет или цифровая подпись APK не совпадает с приложением. Установка отменена.");
             return;
         }
 
@@ -2059,7 +2069,7 @@ public class AppUpdateManager {
                             mainHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (progressDialog.isShowing()) {
+                                    if (isActivityAlive(activity) && progressDialog.isShowing()) {
                                         com.onyx.yandexbooks.core.util.IoQuietly.dismiss(progressDialog);
                                     }
                                 }

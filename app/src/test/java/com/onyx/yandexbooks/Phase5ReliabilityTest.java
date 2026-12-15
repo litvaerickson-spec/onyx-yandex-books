@@ -145,4 +145,53 @@ class Phase5ReliabilityTest {
         assertTrue(awards.get(0).unlocked, "Первая прочитанная книга должна разблокироваться при finishedBooksCount=1");
         assertTrue(awards.get(3).unlocked, "Награда серии 3 дня должна разблокироваться");
     }
+
+    @Test
+    void readingStatsSplitsMidnightSliceAndNullSafeHelpers() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(2026, java.util.Calendar.MARCH, 15, 0, 15, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        long endMs = cal.getTimeInMillis();
+        long durMs = 30L * 60_000L; // 23:45 -> 00:15
+
+        java.util.List<long[]> parts =
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.splitDurationAcrossHours(endMs, durMs);
+        assertEquals(2, parts.size(), "30-minute session across midnight must split into 2 hourly slices");
+        assertEquals(15L * 60_000L, parts.get(0)[1]);
+        assertEquals(15L * 60_000L, parts.get(1)[1]);
+        assertEquals("2026-03-14",
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(parts.get(0)[0]));
+        assertEquals(23,
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.hourOfDay(parts.get(0)[0]));
+        assertEquals("2026-03-15",
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(parts.get(1)[0]));
+        assertEquals(0,
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.hourOfDay(parts.get(1)[0]));
+
+        assertEquals("", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.shiftDayKey("", -1));
+        assertEquals("", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.shiftDayKey(null, 1));
+        assertEquals(0, com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.computeStreakEndingAt(null, ""));
+    }
+
+    @Test
+    void diagSanitizerRedactsSpacesInStoragePathsAndExtendedTokens() {
+        String raw = "open /storage/A1B2-C3D4/Books/My Novel (2026).fb2.zip X-Yandex-Token: tok123 sessionid=abc99 +49 170 1234567";
+        String clean = com.onyx.yandexbooks.core.diag.DiagSanitizer.sanitize(raw);
+        assertFalse(clean.contains("My Novel"), "Spaced book path must be redacted");
+        assertFalse(clean.contains("tok123"), "X-Yandex-Token must be redacted");
+        assertFalse(clean.contains("abc99"), "sessionid query secret must be redacted");
+        assertFalse(clean.contains("1234567"), "International phone number must be redacted");
+    }
+
+    @Test
+    void otaExtractSha256IgnoresUnlabeledHashes() {
+        String onlyCommit = "Build from commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assertEquals("", AppUpdateManager.extractSha256FromText(onlyCommit),
+                "Arbitrary 64-hex string without SHA-256 label must not be treated as APK checksum");
+
+        String labeled = "Commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+                + "SHA-256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        assertEquals("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                AppUpdateManager.extractSha256FromText(labeled));
+    }
 }

@@ -62,6 +62,9 @@ public class UiScaleHelper {
         if (sBaseDensity <= 0) return;
 
         float effective = sanitizeScale(scaleFactor);
+        if (Math.abs(effective - 1.0f) < 0.04f) {
+            effective = 1.0f;
+        }
         try {
             Resources res = context.getResources();
             if (res == null) return;
@@ -109,6 +112,9 @@ public class UiScaleHelper {
         if (newBase == null) return null;
         init(newBase);
         float effective = sanitizeScale(scaleFactor);
+        if (Math.abs(effective - 1.0f) < 0.04f) {
+            effective = 1.0f;
+        }
         if (Math.abs(effective - 1.0f) < 0.04f) {
             effective = 1.0f;
         }
@@ -162,6 +168,9 @@ public class UiScaleHelper {
     public static void applyViewTreeScale(android.view.View root, float scaleFactor) {
         if (root == null) return;
         float effective = sanitizeScale(scaleFactor);
+        if (Math.abs(effective - 1.0f) < 0.04f) {
+            effective = 1.0f;
+        }
         if (Math.abs(effective - 1.0f) < 0.04f) {
             effective = 1.0f;
         }

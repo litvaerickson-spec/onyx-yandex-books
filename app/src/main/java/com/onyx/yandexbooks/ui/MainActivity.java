@@ -152,6 +152,7 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicLong loadBooksSeqId = new java.util.concurrent.atomic.AtomicLong(0L);
     private final Handler mainUiHandler = new Handler(Looper.getMainLooper());
     private final java.util.Set<Dialog> activeDialogs = new java.util.HashSet<Dialog>();
+    private long lastNetConnectedSyncElapsedMs = 0L;
     private Dialog activeSyncDialog = null;
     private AlertDialog activeBookLoadingDialog = null;
     private String activeBookLoadingUuid = null;
@@ -221,6 +222,11 @@ public class MainActivity extends Activity {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (isNetworkAvailable()) {
+                        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                        if (nowElapsed - lastNetConnectedSyncElapsedMs < 5000L) {
+                            return;
+                        }
+                        lastNetConnectedSyncElapsedMs = nowElapsed;
                         if (!sUpdateCheckedSuccessfully) {
                             checkAppUpdate(false);
                         }
@@ -234,6 +240,9 @@ public class MainActivity extends Activity {
                                 public void onSuccess(List<Book> userBooks) {
                                     if (!isActivityAlive() || userBooks == null) return;
                                     dbHelper.reconcileUserUploadedBooks(userBooks);
+                                    if ("user_books".equals(currentShelf)) {
+                                        refreshBooksFromLocalCache(currentShelf);
+                                    }
                                     updateTabBadges();
                                     if ("my_books".equals(currentShelf)) {
                                         updateMyBooksHubCounts();
@@ -292,9 +301,9 @@ public class MainActivity extends Activity {
     }
 
     private void showAuthExpiredPrompt() {
-        EinkNotice.show(MainActivity.this, "Сессия истекла",
-                "Сессия Яндекс Книг истекла (401 / TOKEN_EXPIRED).\nЛокальные книги сохранены. Нажмите ОК для повторного входа.",
-                "ОК", new Runnable() {
+        EinkNotice.showConfirm(MainActivity.this, "Сессия истекла",
+                "Сессия Яндекс Книг истекла (401 / TOKEN_EXPIRED).\nЛокальные книги сохранены. Выполнить повторный вход?",
+                "Войти", "Позже", new Runnable() {
                     @Override
                     public void run() {
                         if (isActivityAlive() && !isAuthLaunching) {
@@ -302,7 +311,7 @@ public class MainActivity extends Activity {
                             startActivityForResult(new Intent(MainActivity.this, AuthActivity.class), REQUEST_AUTH);
                         }
                     }
-                });
+                }, null);
     }
 
     private void registerActiveDialog(final Dialog dialog) {
@@ -815,7 +824,20 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
-                com.onyx.yandexbooks.ui.library.ReadingStatsDialog.show(MainActivity.this, dbHelper);
+                com.onyx.yandexbooks.ui.library.ReadingStatsDialog.show(
+                        MainActivity.this,
+                        dbHelper,
+                        new com.onyx.yandexbooks.ui.library.ReadingStatsDialog.DialogLifecycleListener() {
+                            @Override
+                            public void onDialogCreated(Dialog d) {
+                                registerActiveDialog(d);
+                            }
+
+                            @Override
+                            public void onDialogDismissed(Dialog d) {
+                                activeDialogs.remove(d);
+                            }
+                        });
             }
         }, density);
         listLayout.addView(btnReadingStats);
@@ -1364,10 +1386,12 @@ public class MainActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
                 EpdController.requestFullRefresh(MainActivity.this, null);
             }
         });
 
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1380,6 +1404,7 @@ public class MainActivity extends Activity {
                                      final List<Book> queue, final AtomicBoolean isCancelled,
                                      final AtomicInteger completedCount, final AtomicInteger errorCount,
                                      final AtomicBoolean isRunning, float density) {
+        if (!isActivityAlive()) return;
         isRunning.set(true);
         actionContainer.removeAllViews();
 
@@ -1428,7 +1453,7 @@ public class MainActivity extends Activity {
                 final int total = queue.size();
                 final java.util.concurrent.atomic.AtomicBoolean anyAddedToLibrary = new java.util.concurrent.atomic.AtomicBoolean(false);
                 for (int i = 0; i < total; i++) {
-                    if (isCancelled.get() || isFinishing()) {
+                    if (isCancelled.get() || !isActivityAlive()) {
                         break;
                     }
                     final Book book = queue.get(i);
@@ -1479,7 +1504,7 @@ public class MainActivity extends Activity {
                     } else {
                         errorCount.incrementAndGet();
                         final String errMsg = (res != null && res.errorMessage != null) ? res.errorMessage : "ошибка сети";
-                        Log.e("MainActivity", "Batch download error for " + book.getTitle() + ": " + errMsg);
+                        Log.e("MainActivity", "Batch download error for uuid=" + book.getUuid() + ": " + errMsg);
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
@@ -1878,7 +1903,7 @@ public class MainActivity extends Activity {
             apiClient.getCatalogCategories(new YandexBooksApiClient.ApiCallback<List<YandexBooksApiClient.CatalogCategory>>() {
                 @Override
                 public void onSuccess(List<YandexBooksApiClient.CatalogCategory> cats) {
-                    if (!isActivityAlive()) return;
+                    if (!isActivityAlive() || !"catalog".equals(currentShelf)) return;
                     if (cats != null && !cats.isEmpty()) {
                         cachedCatalogCategories = cats;
                     }
@@ -1887,7 +1912,7 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onError(String errorMessage) {
-                    if (!isActivityAlive()) return;
+                    if (!isActivityAlive() || !"catalog".equals(currentShelf)) return;
                     showCatalogCategoryPickerDialog();
                 }
             });
@@ -3117,6 +3142,7 @@ public class MainActivity extends Activity {
 
         com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
         dialog.setContentView(root);
+        registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout((int) (dm.widthPixels * 0.88), ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3159,9 +3185,6 @@ public class MainActivity extends Activity {
         ensureBookOnReadingShelf(book, new Runnable() {
             @Override
             public void run() {
-                if (!"done".equals(book.getShelfType())) {
-                    currentShelf = "reading";
-                }
                 openInLiteReader(book, false);
             }
         });
@@ -3189,10 +3212,6 @@ public class MainActivity extends Activity {
         ensureBookOnReadingShelf(book, new Runnable() {
             @Override
             public void run() {
-                // Для книг с полки "Читаю"/"В планах"/"Мои файлы" показываем "Читаю", но не сбрасываем "Прочитано"
-                if (!"done".equals(book.getShelfType())) {
-                    currentShelf = "reading";
-                }
                 openInOnyxReader(book);
             }
         });
@@ -4655,10 +4674,12 @@ public class MainActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
                 EpdController.requestFullRefresh(MainActivity.this, null);
             }
         });
 
+        registerActiveDialog(dialog);
         dialog.show();
 
         // Гарантируем размер окна диалога 92% ширины и 85% высоты дисплея
@@ -4852,13 +4873,15 @@ public class MainActivity extends Activity {
 
     private void refreshAfterInteractiveSync() {
         if (!isActivityAlive()) return;
-        refreshBooksFromLocalCache(currentShelf);
-        if ("custom_shelf".equals(currentShelf) && currentBooks != null && !currentBooks.isEmpty()) {
-            enrichBooksWithLocalState(currentBooks);
-            if (adapter != null) {
-                adapter.notifyDataSetChanged();
+        if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)) {
+            refreshBooksFromLocalCache(currentShelf);
+            if ("custom_shelf".equals(currentShelf) && currentBooks != null && !currentBooks.isEmpty()) {
+                enrichBooksWithLocalState(currentBooks);
+                if (adapter != null) {
+                    adapter.notifyDataSetChanged();
+                }
+                updateShelfFooter();
             }
-            updateShelfFooter();
         }
         refreshMyBooksCloudCountsAsync();
         updateMyBooksHubCounts();

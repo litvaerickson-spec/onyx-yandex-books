@@ -461,6 +461,7 @@ public class AuthWebViewActivity extends Activity {
             String token = matcher.group();
             Log.i(TAG, "Found OAuth access token in URL redirect!");
             tokenStorage.saveTokens(token, "", 31536000L);
+            clearWebViewCookiesAndStorage(getApplicationContext());
             setResult(RESULT_OK);
             finish();
             return true;

@@ -647,6 +647,14 @@ public class AuthActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (cloudRelayOptIn && cloudSessionId != null && !cloudSessionId.isEmpty() && !isCloudPolling) {
+            startCloudPolling(cloudSessionId);
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         stopCloudPolling();
