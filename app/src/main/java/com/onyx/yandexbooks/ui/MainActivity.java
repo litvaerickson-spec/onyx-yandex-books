@@ -414,7 +414,9 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         com.onyx.yandexbooks.core.ui.UiScaleHelper.applyViewTreeScale(findViewById(android.R.id.content), appSettings.getUiScale());
 
-        waitingStoragePermissionForRestore = !tokenStorage.isAuthorized() && requestRuntimeStoragePermissionsIfNeeded();
+        boolean wasAuthorized = tokenStorage.isAuthorized();
+        boolean requestedStorage = requestRuntimeStoragePermissionsIfNeeded();
+        waitingStoragePermissionForRestore = !wasAuthorized && requestedStorage;
         apiClient = new YandexBooksApiClient(tokenStorage);
         cacheManager = new CacheManager(this, apiClient);
         coverLoader = CoverLoader.getInstance(this);
@@ -566,6 +568,10 @@ public class MainActivity extends Activity {
                     com.onyx.yandexbooks.core.ui.UiScaleHelper.applyScale(this, appSettings.getUiScale());
                     applyMainVisualPreferences();
                     updateReaderModeButton();
+                    if (!wasWaiting) {
+                        refreshBooksFromLocalCache(currentShelf);
+                        updateTabBadges();
+                    }
                 }
             }
             if (wasWaiting) {

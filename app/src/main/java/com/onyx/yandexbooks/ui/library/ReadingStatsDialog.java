@@ -157,18 +157,23 @@ public final class ReadingStatsDialog {
         scroll.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        final String todayKey = ReadingStatsCalculator.formatDayKey(nowMs);
-        Calendar calNow = ReadingStatsCalculator.parseDayKey(todayKey);
+        final long[] lastTapElapsed = new long[]{0L};
+        final float fontScaleMult = activity.getResources().getConfiguration().fontScale;
+        final String[] todayKey = new String[]{ReadingStatsCalculator.formatDayKey(nowMs)};
+        Calendar calNow = ReadingStatsCalculator.parseDayKey(todayKey[0]);
         if (calNow == null) calNow = Calendar.getInstance();
 
-        final int curYear = calNow.get(Calendar.YEAR);
-        final int curMonth = calNow.get(Calendar.MONTH) + 1;
+        final int[] curYear = new int[]{calNow.get(Calendar.YEAR)};
+        final int[] curMonth = new int[]{calNow.get(Calendar.MONTH) + 1};
         final int[] activeTab = new int[]{TAB_DAY};
-        final String[] selectedDayKey = new String[]{todayKey};
-        final int[] calYear = new int[]{curYear};
-        final int[] calMonth = new int[]{curMonth};
+        final String[] selectedDayKey = new String[]{todayKey[0]};
+        final int[] calYear = new int[]{curYear[0]};
+        final int[] calMonth = new int[]{curMonth[0]};
         final int[] chartPeriod = new int[]{PERIOD_WEEK};
         final int[] renderSeq = new int[]{0};
+
+        UiScaleHelper.enhanceEinkContrast(header);
+        UiScaleHelper.enhanceEinkContrast(tabsRow);
 
         final Runnable[] renderHolder = new Runnable[1];
         renderHolder[0] = new Runnable() {
@@ -181,6 +186,9 @@ public final class ReadingStatsDialog {
                 final int reqId = ++renderSeq[0];
                 final int tabSnap = activeTab[0];
                 final String daySnap = selectedDayKey[0];
+                final String todaySnap = todayKey[0];
+                final int curYearSnap = curYear[0];
+                final int curMonthSnap = curMonth[0];
                 final int yearSnap = calYear[0];
                 final int monthSnap = calMonth[0];
                 if (content.getChildCount() == 0) {
@@ -197,9 +205,9 @@ public final class ReadingStatsDialog {
                         final ReadingStatsCalculator.DaySummary daySum = (tabSnap == TAB_DAY)
                                 ? dbHelper.getReadingDaySummary(daySnap) : null;
                         final ReadingStatsCalculator.MonthCalendarSummary monthSum = (tabSnap == TAB_CALENDAR)
-                                ? dbHelper.getReadingMonthSummary(yearSnap, monthSnap, todayKey) : null;
+                                ? dbHelper.getReadingMonthSummary(yearSnap, monthSnap, todaySnap) : null;
                         final ReadingStatsCalculator.OverallStatsSummary ovSum = (tabSnap != TAB_DAY)
-                                ? dbHelper.getOverallReadingStatsSummary(todayKey) : null;
+                                ? dbHelper.getOverallReadingStatsSummary(todaySnap) : null;
 
                         activity.runOnUiThread(new Runnable() {
                             @Override
@@ -209,17 +217,23 @@ public final class ReadingStatsDialog {
                                 }
                                 content.removeAllViews();
                                 if (tabSnap == TAB_CALENDAR && monthSum != null && ovSum != null) {
-                                    renderCalendarTab(activity, content, density, calYear, calMonth,
-                                            curYear, curMonth, monthSum, ovSum,
+                                    renderCalendarTab(activity, content, density, fontScaleMult, calYear, calMonth,
+                                            curYearSnap, curMonthSnap, monthSum, ovSum,
                                             selectedDayKey, activeTab, renderHolder[0]);
                                 } else if (tabSnap == TAB_DAY && daySum != null) {
                                     renderDayTab(activity, content, density, daySum, selectedDayKey, renderHolder[0]);
                                 } else if (tabSnap == TAB_CHARTS && ovSum != null) {
                                     renderChartsTab(activity, content, density, ovSum, chartPeriod, renderHolder[0]);
-                                } else if (ovSum != null) {
+                                } else if (tabSnap == TAB_AWARDS && ovSum != null) {
                                     renderAwardsTab(activity, content, density, ovSum);
+                                } else {
+                                    TextView errTv = new TextView(activity);
+                                    errTv.setText("Не удалось загрузить статистику чтения. Попробуйте позже.");
+                                    errTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                                    errTv.setTextColor(Color.BLACK);
+                                    errTv.setPadding(0, dp(14, density), 0, dp(14, density));
+                                    content.addView(errTv);
                                 }
-                                UiScaleHelper.enhanceEinkContrast(root);
                                 scroll.scrollTo(0, 0);
                                 EpdController.requestFullRefresh(activity, root);
                             }
@@ -234,6 +248,9 @@ public final class ReadingStatsDialog {
             tabBtns[i].setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    long nowTap = android.os.SystemClock.elapsedRealtime();
+                    if (nowTap - lastTapElapsed[0] < 220L) return;
+                    lastTapElapsed[0] = nowTap;
                     if (activeTab[0] != idx) {
                         activeTab[0] = idx;
                         renderHolder[0].run();
@@ -250,6 +267,18 @@ public final class ReadingStatsDialog {
                     public void run() {
                         if (!isActivityAlive(activity) || !dialog.isShowing()) return;
                         long refreshNow = ServerTimeClock.getInstance().calibratedNowMs();
+                        String freshToday = ReadingStatsCalculator.formatDayKey(refreshNow);
+                        if (!freshToday.equals(todayKey[0])) {
+                            if (todayKey[0].equals(selectedDayKey[0])) {
+                                selectedDayKey[0] = freshToday;
+                            }
+                            todayKey[0] = freshToday;
+                            Calendar freshCal = ReadingStatsCalculator.parseDayKey(freshToday);
+                            if (freshCal != null) {
+                                curYear[0] = freshCal.get(Calendar.YEAR);
+                                curMonth[0] = freshCal.get(Calendar.MONTH) + 1;
+                            }
+                        }
                         updatedTv.setText("Обновлено "
                                 + new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(refreshNow)));
                         renderHolder[0].run();
@@ -447,6 +476,7 @@ public final class ReadingStatsDialog {
             final Context ctx,
             LinearLayout container,
             final float density,
+            final float fontScaleMult,
             final int[] calYear,
             final int[] calMonth,
             final int curYear,
@@ -517,13 +547,15 @@ public final class ReadingStatsDialog {
 
         int totalCells = offsetMon0 + maxDom;
         int rows = (totalCells + 6) / 7;
+        float safeFontBoost = Math.max(1.0f, Math.min(2.2f, fontScaleMult));
+        int cellHeightPx = Math.round(dp(46, density) * (1.0f + (safeFontBoost - 1.0f) * 0.65f));
         for (int r = 0; r < rows; r++) {
             LinearLayout weekRow = new LinearLayout(ctx);
             weekRow.setOrientation(LinearLayout.HORIZONTAL);
             for (int col = 0; col < 7; col++) {
                 int cellIdx = r * 7 + col;
                 int dom = cellIdx - offsetMon0 + 1;
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(46, density), 1.0f);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, cellHeightPx, 1.0f);
                 clp.setMargins(dp(2, density), dp(2, density), dp(2, density), dp(2, density));
                 if (dom < 1 || dom > maxDom) {
                     View spacer = new View(ctx);
@@ -540,17 +572,18 @@ public final class ReadingStatsDialog {
                 cellBtn.setMinWidth(0);
                 cellBtn.setMinimumHeight(0);
                 cellBtn.setMinHeight(0);
+                cellBtn.setMaxLines(2);
                 cellBtn.setPadding(dp(2, density), dp(2, density), dp(2, density), dp(2, density));
                 if (hasRead) {
                     long mins = Math.max(1L, dur / 60_000L);
                     cellBtn.setText(dom + "\n" + mins + "м");
-                    cellBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    cellBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
                     cellBtn.setTypeface(null, Typeface.BOLD);
                     cellBtn.setTextColor(Color.WHITE);
                     cellBtn.setBackground(makeBorderBox(Color.BLACK, Color.BLACK, dp(1, density), 0));
                 } else {
                     cellBtn.setText(String.valueOf(dom));
-                    cellBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                    cellBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                     cellBtn.setTextColor(Color.BLACK);
                     cellBtn.setBackground(makeBorderBox(Color.WHITE, Color.BLACK, dp(1, density), 0));
                 }
@@ -641,14 +674,25 @@ public final class ReadingStatsDialog {
         long[] vals = new long[pts.size()];
         String[] labels = new String[pts.size()];
         int step = (pts.size() > 16) ? 5 : ((pts.size() > 8) ? 2 : 1);
+        long seriesSum = 0L;
         for (int i = 0; i < pts.size(); i++) {
             vals[i] = pts.get(i).durationMs;
+            seriesSum += vals[i];
             labels[i] = (i % step == 0 || i == pts.size() - 1) ? pts.get(i).label : "";
         }
-        BarChartView chart = new BarChartView(ctx, vals, labels, density);
-        LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150, density));
-        chartLp.setMargins(0, dp(6, density), 0, dp(14, density));
-        container.addView(chart, chartLp);
+        if (seriesSum <= 0L) {
+            TextView noChartTv = new TextView(ctx);
+            noChartTv.setText("Нет данных о времени чтения за выбранный период.");
+            noChartTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            noChartTv.setTextColor(Color.BLACK);
+            noChartTv.setPadding(0, dp(10, density), 0, dp(14, density));
+            container.addView(noChartTv);
+        } else {
+            BarChartView chart = new BarChartView(ctx, vals, labels, density);
+            LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150, density));
+            chartLp.setMargins(0, dp(6, density), 0, dp(14, density));
+            container.addView(chart, chartLp);
+        }
 
         String bestStr = ov.bestDayMs > 0L
                 ? (ReadingStatsCalculator.formatDurationHuman(ov.bestDayMs)

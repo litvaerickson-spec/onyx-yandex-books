@@ -69,7 +69,9 @@ public final class DatabaseSchemaManager {
                     + "PRIMARY KEY (book_uuid, chapter_index)"
                     + ")";
 
+    private volatile boolean v12TablesEnsured = false;
     private volatile boolean v13TablesEnsured = false;
+    private volatile boolean schemaMigrationEnsured = false;
     private volatile boolean pendingShelfMovesSchemaChecked = false;
     private volatile boolean resetOverridesSchemaChecked = false;
 
@@ -82,7 +84,9 @@ public final class DatabaseSchemaManager {
     }
 
     public void resetEnsuredFlags() {
+        v12TablesEnsured = false;
         v13TablesEnsured = false;
+        schemaMigrationEnsured = false;
         pendingShelfMovesSchemaChecked = false;
         resetOverridesSchemaChecked = false;
     }
@@ -162,8 +166,6 @@ public final class DatabaseSchemaManager {
                 + "added_at INTEGER DEFAULT 0,"
                 + "manually_removed_download INTEGER DEFAULT 0"
                 + ")");
-        ensureV12Tables(db);
-        ensureV13Tables(db);
 
         db.execSQL(CHAPTERS_COMPOSITE_DDL);
 
@@ -192,8 +194,6 @@ public final class DatabaseSchemaManager {
                 + "added_at INTEGER DEFAULT 0,"
                 + "manually_removed_download INTEGER DEFAULT 0"
                 + ")");
-        ensureV12Tables(db);
-        ensureV13Tables(db);
 
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_queue ("
                 + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -214,42 +214,87 @@ public final class DatabaseSchemaManager {
     }
 
     public void ensureSchemaMigration(@Nullable SQLiteDatabase db) {
-        if (db == null || db.isReadOnly()) return;
-        for (String sql : COLUMN_MIGRATIONS) {
-            try {
-                db.execSQL(sql);
-            } catch (Throwable ignored) {
-                // Column already present in schema.
+        if (schemaMigrationEnsured || db == null || db.isReadOnly()) return;
+        java.util.Map<String, java.util.Set<String>> tableCols = new java.util.HashMap<>();
+        db.beginTransaction();
+        try {
+            for (String sql : COLUMN_MIGRATIONS) {
+                String[] parts = sql.trim().split("\\s+");
+                if (parts.length >= 6 && "TABLE".equalsIgnoreCase(parts[1]) && "ADD".equalsIgnoreCase(parts[3])) {
+                    String tbl = parts[2].toLowerCase(java.util.Locale.US);
+                    String col = parts[5].toLowerCase(java.util.Locale.US);
+                    java.util.Set<String> cols = tableCols.get(tbl);
+                    if (cols == null) {
+                        cols = loadTableColumnNames(db, tbl);
+                        tableCols.put(tbl, cols);
+                    }
+                    if (cols.contains(col)) {
+                        continue;
+                    }
+                    try {
+                        db.execSQL(sql);
+                        cols.add(col);
+                    } catch (Throwable t) {
+                        DiagLogger.w(TAG, "column migration skipped (" + tbl + "." + col + "): " + t.getMessage());
+                    }
+                }
             }
+            ensureV12Tables(db);
+            ensureV13Tables(db);
+            try {
+                db.execSQL("UPDATE books SET is_user_book = 1 WHERE is_user_book = 0 AND (shelf_type = 'user_books' OR (file_url IS NOT NULL AND file_url != ''))");
+            } catch (Throwable t) {
+                DiagLogger.w(TAG, "backfill is_user_book skipped: " + t.getMessage());
+            }
+            Cursor schemaCur = null;
+            try {
+                schemaCur = db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='chapters'", null);
+                if (schemaCur != null && schemaCur.moveToFirst()) {
+                    String ddl = schemaCur.getString(0);
+                    if (ddl != null && !ddl.contains("PRIMARY KEY (book_uuid, chapter_index)")) {
+                        db.execSQL("DROP TABLE IF EXISTS chapters");
+                        db.execSQL(CHAPTERS_COMPOSITE_DDL);
+                    }
+                }
+            } catch (Throwable t) {
+                DiagLogger.w(TAG, "chapters composite key migration skipped: " + t.getMessage());
+            } finally {
+                IoQuietly.close(schemaCur);
+            }
+            ensureHiddenBooksTable(db);
+            ensureBookResetOverridesTable(db);
+            ensurePendingShelfMovesTable(db);
+            db.setTransactionSuccessful();
+            schemaMigrationEnsured = true;
+        } finally {
+            IoQuietly.endTransaction(db);
         }
-        ensureV12Tables(db);
-        ensureV13Tables(db);
+    }
+
+    private static java.util.Set<String> loadTableColumnNames(SQLiteDatabase db, String tableName) {
+        java.util.Set<String> cols = new java.util.HashSet<>();
+        Cursor c = null;
         try {
-            db.execSQL("UPDATE books SET is_user_book = 1 WHERE is_user_book = 0 AND (shelf_type = 'user_books' OR (file_url IS NOT NULL AND file_url != ''))");
-        } catch (Throwable t) {
-            DiagLogger.w(TAG, "backfill is_user_book skipped: " + t.getMessage());
-        }
-        Cursor schemaCur = null;
-        try {
-            schemaCur = db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='chapters'", null);
-            if (schemaCur != null && schemaCur.moveToFirst()) {
-                String ddl = schemaCur.getString(0);
-                if (ddl != null && !ddl.contains("PRIMARY KEY (book_uuid, chapter_index)")) {
-                    db.execSQL("DROP TABLE IF EXISTS chapters");
-                    db.execSQL(CHAPTERS_COMPOSITE_DDL);
+            c = db.rawQuery("PRAGMA table_info(" + tableName + ")", null);
+            if (c != null) {
+                int nameIdx = c.getColumnIndex("name");
+                while (c.moveToNext()) {
+                    if (nameIdx >= 0) {
+                        String name = c.getString(nameIdx);
+                        if (name != null) cols.add(name.toLowerCase(java.util.Locale.US));
+                    }
                 }
             }
         } catch (Throwable t) {
-            DiagLogger.w(TAG, "chapters composite key migration skipped: " + t.getMessage());
+            DiagLogger.w(TAG, "loadTableColumnNames(" + tableName + ") failed: " + t.getMessage());
         } finally {
-            IoQuietly.close(schemaCur);
+            IoQuietly.close(c);
         }
-        ensureHiddenBooksTable(db);
-        ensureBookResetOverridesTable(db);
+        return cols;
     }
 
     public void ensurePendingShelfMovesTable(@Nullable SQLiteDatabase db) {
-        if (pendingShelfMovesSchemaChecked || db == null) return;
+        if (pendingShelfMovesSchemaChecked || db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS pending_shelf_moves ("
                     + "uuid TEXT PRIMARY KEY,"
@@ -264,7 +309,7 @@ public final class DatabaseSchemaManager {
     }
 
     public void ensureHiddenBooksTable(@Nullable SQLiteDatabase db) {
-        if (db == null) return;
+        if (db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS hidden_books ("
                     + "uuid TEXT PRIMARY KEY,"
@@ -276,7 +321,7 @@ public final class DatabaseSchemaManager {
     }
 
     public void ensureBookResetOverridesTable(@Nullable SQLiteDatabase db) {
-        if (resetOverridesSchemaChecked || db == null) return;
+        if (resetOverridesSchemaChecked || db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS book_reset_overrides ("
                     + "uuid TEXT PRIMARY KEY,"
@@ -310,7 +355,7 @@ public final class DatabaseSchemaManager {
     }
 
     public void ensureV12Tables(@Nullable SQLiteDatabase db) {
-        if (db == null) return;
+        if (v12TablesEnsured || db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS user_bookshelves ("
                     + "uuid TEXT PRIMARY KEY,"
@@ -338,6 +383,7 @@ public final class DatabaseSchemaManager {
                     + "items_json TEXT,"
                     + "updated_at INTEGER DEFAULT 0"
                     + ")");
+            v12TablesEnsured = true;
         } catch (Throwable t) {
             DiagLogger.w(TAG, "ensureV12Tables failed: " + t.getMessage());
         }

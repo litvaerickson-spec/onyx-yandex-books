@@ -147,6 +147,34 @@ public class ProgressOutboxController {
         }
     }
 
+    /**
+     * Списывает целые секунды чтения (>= 1000 мс, максимум 30 мин), оставляя субсекундный хвост
+     * в accumulatedOutboxMs без сжигания коротких фрагментов < 1 сек.
+     */
+    public long consumeStatsAlignedTimespentMs() {
+        return consumeStatsAlignedTimespentMsAt(SystemClock.elapsedRealtime());
+    }
+
+    public long consumeStatsAlignedTimespentMsAt(long elapsedNowMs) {
+        synchronized (trackingLock) {
+            long total = accumulatedOutboxMs;
+            if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
+                long liveDelta = Math.max(0L, elapsedNowMs - resumeAnchorElapsedMs);
+                total += liveDelta;
+                accumulatedBookMs += liveDelta;
+                resumeAnchorElapsedMs = elapsedNowMs;
+            }
+            if (total < 1_000L) {
+                accumulatedOutboxMs = total;
+                return 0L;
+            }
+            long rem = total % 1_000L;
+            long wholeMs = total - rem;
+            accumulatedOutboxMs = rem;
+            return Math.min(wholeMs, 1_800_000L);
+        }
+    }
+
     public long getPendingTimespentMs() {
         long elapsedNowMs = SystemClock.elapsedRealtime();
         synchronized (trackingLock) {
@@ -220,7 +248,7 @@ public class ProgressOutboxController {
             return false;
         }
         long elapsedNow = SystemClock.elapsedRealtime();
-        long timespentMs = getAndResetTimespentMsAt(elapsedNow);
+        long timespentMs = consumeStatsAlignedTimespentMsAt(elapsedNow);
         String sessionId = getOrRotateSessionIdAt(bookUuid, elapsedNow);
         long calibratedNowMs = ServerTimeClock.getInstance().calibratedNowMs();
         String tzId = TimeZone.getDefault().getID();

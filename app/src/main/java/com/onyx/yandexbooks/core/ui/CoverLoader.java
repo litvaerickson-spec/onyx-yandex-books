@@ -94,18 +94,30 @@ public class CoverLoader {
             if (loader != null) {
                 loader.clearMemoryCache();
             }
-            File dir = new File(ctx.getApplicationContext().getCacheDir(), "book_covers");
-            if (dir.exists() && dir.isDirectory()) {
-                File[] files = dir.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        if (f != null && f.isFile()) {
-                            com.onyx.yandexbooks.core.util.IoQuietly.delete(f);
+            final Context appCtx = ctx.getApplicationContext();
+            com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        File dir = new File(appCtx.getCacheDir(), "book_covers");
+                        if (dir.exists() && dir.isDirectory()) {
+                            File[] files = dir.listFiles();
+                            if (files != null) {
+                                for (File f : files) {
+                                    if (f != null && f.isFile()) {
+                                        com.onyx.yandexbooks.core.util.IoQuietly.delete(f);
+                                    }
+                                }
+                            }
                         }
+                    } catch (Throwable t) {
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader", "Failed cleaning disk cover cache: " + t.getMessage());
                     }
                 }
-            }
-        } catch (Throwable ignored) {}
+            });
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader", "Failed clearing cover caches: " + t.getMessage());
+        }
     }
 
     private static String safeCoverFileName(String bookUuid) {

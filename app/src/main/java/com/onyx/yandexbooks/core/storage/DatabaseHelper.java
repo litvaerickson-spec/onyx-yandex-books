@@ -289,22 +289,27 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         }
     }
 
-    private long getBookResetOverrideTimestampInternal(SQLiteDatabase db, String uuid) {
-        if (db == null || uuid == null || uuid.isEmpty()) return 0L;
+    private long[] getBookResetOverrideStateInternal(SQLiteDatabase db, String uuid) {
+        if (db == null || uuid == null || uuid.isEmpty()) return new long[]{0L, 0L};
         Cursor c = null;
         try {
             if (!db.isReadOnly()) {
                 ensureBookResetOverridesTable(db);
             }
-            c = db.rawQuery("SELECT reset_ts FROM book_reset_overrides WHERE uuid = ?", new String[]{uuid});
+            c = db.rawQuery("SELECT reset_ts, needs_cloud_reset FROM book_reset_overrides WHERE uuid = ?", new String[]{uuid});
             if (c != null && c.moveToFirst()) {
-                return c.getLong(0);
+                return new long[]{c.getLong(0), c.getInt(1)};
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getBookResetOverrideState failed: " + e.getMessage());
         } finally {
             if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
-        return 0L;
+        return new long[]{0L, 0L};
+    }
+
+    private long getBookResetOverrideTimestampInternal(SQLiteDatabase db, String uuid) {
+        return getBookResetOverrideStateInternal(db, uuid)[0];
     }
 
     public synchronized long getBookResetOverrideTimestamp(String uuid) {
@@ -670,13 +675,17 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         long localChangesCount = 0L;
         long localUpdatedAt = 0L;
         long localAddedAt = 0L;
+        String localTitle = null;
+        String localAuthor = null;
+        String localAnnotation = null;
+        String localCoverUrl = null;
         int bestLocalPage = 0;
 
         try {
             // 1. Проверяем локальную запись в таблице books
             Cursor c = null;
             try {
-                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book, series_uuid, series_title, series_order, series_order_label, series_total, author_uuids, local_cover_path, manually_removed_download, local_status, changes_count, updated_at, added_at FROM books WHERE uuid = ?", new String[]{book.getUuid()});
+                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book, series_uuid, series_title, series_order, series_order_label, series_total, author_uuids, local_cover_path, manually_removed_download, local_status, changes_count, updated_at, added_at, title, author, annotation, cover_url FROM books WHERE uuid = ?", new String[]{book.getUuid()});
                 if (c != null && c.moveToFirst()) {
                     hasLocalRecord = true;
                     double localPercent = c.getDouble(0);
@@ -725,12 +734,20 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     if (updIdx >= 0) localUpdatedAt = c.getLong(updIdx);
                     int addIdx = c.getColumnIndex("added_at");
                     if (addIdx >= 0) localAddedAt = c.getLong(addIdx);
+                    int titIdx = c.getColumnIndex("title");
+                    if (titIdx >= 0) localTitle = c.getString(titIdx);
+                    int autIdx = c.getColumnIndex("author");
+                    if (autIdx >= 0) localAuthor = c.getString(autIdx);
+                    int annIdx = c.getColumnIndex("annotation");
+                    if (annIdx >= 0) localAnnotation = c.getString(annIdx);
+                    int covIdx = c.getColumnIndex("cover_url");
+                    if (covIdx >= 0) localCoverUrl = c.getString(covIdx);
 
                     if (localDown == 1) {
                         effectiveDownloaded = true;
                     }
 
-                    boolean localCorrupted = (localPercent >= 99.0 && localCh == 0);
+                    boolean localCorrupted = (localPercent >= 99.0 && localCh == 0 && !"done".equals(localShelfType));
                     if (!localCorrupted) {
                         bestLocalPercent = localPercent;
                         bestLocalTs = localTs;
@@ -773,7 +790,10 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         localAudioUpdatedAt = progAudioUpd;
                     }
 
-                    boolean progCorrupted = (progPercent >= 99.0 && progCh == 0);
+                    boolean progCorrupted = (progPercent >= 99.0 && progCh == 0
+                            && !"done".equals(localShelfType)
+                            && !"done".equals(book.getShelfType())
+                            && !"done".equals(overrideShelfType));
                     if (!progCorrupted) {
                         if (progTs > bestProgressTs || progPercent > bestLocalPercent) {
                             bestLocalPercent = Math.max(bestLocalPercent, progPercent);
@@ -954,8 +974,9 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     }
                 }
             } else {
-                // Локального прогресса нет - защита от ложного 100% при 0 главе и после локального сброса
-                if (cloudDoneBlockedByReset || (effectivePercent >= 99.0 && effectiveChapter == 0)) {
+                // Локального прогресса нет - защита от ложного 100% при 0 главе (кроме завершённых одноглавных книг) и после локального сброса
+                boolean isExplicitDone = "done".equals(book.getShelfType()) || "done".equals(localShelfType) || "done".equals(overrideShelfType);
+                if (cloudDoneBlockedByReset || (effectivePercent >= 99.0 && effectiveChapter == 0 && !isExplicitDone)) {
                     effectivePercent = 0.0;
                     effectiveChapter = 0;
                     effectiveParagraph = 0;
@@ -1090,10 +1111,26 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             cv.put("audio_percent", effectiveAudioPercent);
             cv.put("audio_updated_at", effectiveAudioUpdatedAt);
 
-            cv.put("title", book.getTitle());
-            cv.put("author", book.getAuthor());
-            cv.put("annotation", book.getAnnotation());
-            cv.put("cover_url", book.getCoverUrl());
+            String effTitle = (book.getTitle() != null && !book.getTitle().trim().isEmpty() && !"Без названия".equals(book.getTitle().trim()))
+                    ? book.getTitle()
+                    : ((localTitle != null && !localTitle.trim().isEmpty()) ? localTitle : book.getTitle());
+            String effAuthor = (book.getAuthor() != null && !book.getAuthor().trim().isEmpty())
+                    ? book.getAuthor()
+                    : (localAuthor != null ? localAuthor : book.getAuthor());
+            String effAnnotation = (book.getAnnotation() != null && !book.getAnnotation().trim().isEmpty())
+                    ? book.getAnnotation()
+                    : (localAnnotation != null ? localAnnotation : book.getAnnotation());
+            String effCoverUrl = (book.getCoverUrl() != null && !book.getCoverUrl().trim().isEmpty())
+                    ? book.getCoverUrl()
+                    : (localCoverUrl != null ? localCoverUrl : book.getCoverUrl());
+            cv.put("title", effTitle);
+            cv.put("author", effAuthor);
+            cv.put("annotation", effAnnotation);
+            cv.put("cover_url", effCoverUrl);
+            if (effTitle != null) book.setTitle(effTitle);
+            if (effAuthor != null) book.setAuthor(effAuthor);
+            if (effAnnotation != null) book.setAnnotation(effAnnotation);
+            if (effCoverUrl != null) book.setCoverUrl(effCoverUrl);
             cv.put("percent", effectivePercent);
             cv.put("current_chapter", effectiveChapter);
             cv.put("current_paragraph", effectiveParagraph);
@@ -1145,12 +1182,13 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             if (effChanges > 0) {
                 cv.put("changes_count", effChanges);
             }
+            boolean hasPendingMove = pendingShelfMove != null && !pendingShelfMove.isEmpty();
             if ("pending".equals(localStatus) && "removed".equals(localShelfType) && overrideShelfType == null) {
                 cv.put("local_status", "pending");
                 cv.put("shelf_type", "removed");
             } else if ("pending".equals(localStatus) && !serverIsNewerAndFurther && overrideShelfType == null) {
                 cv.put("local_status", "pending");
-                if (localShelfType != null && !localShelfType.isEmpty()) {
+                if (!hasPendingMove && localShelfType != null && !localShelfType.isEmpty()) {
                     cv.put("shelf_type", localShelfType);
                 }
             } else if (book.getLocalStatus() != null && !book.getLocalStatus().isEmpty()) {
@@ -1355,7 +1393,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             clearBookResetOverrideInternal(db, uuid);
         } else if ("to_read".equals(shelfType) || "reading".equals(shelfType)) {
             if ("done".equals(prevShelf) || prevPercent >= 99.0) {
-                recordBookResetOverrideInternal(db, uuid, shelfType, now);
+                recordBookResetOverrideInternal(db, uuid, shelfType, now, "to_read".equals(shelfType));
                 if ("to_read".equals(shelfType) && prevPercent >= 99.0) {
                     cv.put("percent", 0.0);
                     cv.put("current_chapter", 0);
@@ -2450,7 +2488,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 clearBookResetOverrideInternal(db, bookUuid);
             } else if (("reading".equals(shelfType) || "to_read".equals(shelfType)) && "done".equals(prevShelf)) {
                 long ts = updatedAtMs > 0 ? updatedAtMs : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
-                recordBookResetOverrideInternal(db, bookUuid, shelfType, ts);
+                recordBookResetOverrideInternal(db, bookUuid, shelfType, ts, "to_read".equals(shelfType));
             }
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "markBookLocalStatus failed: " + t.getMessage());
@@ -2576,9 +2614,13 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             if ("pending".equals(local.getLocalStatus())) {
                 long remoteActMs = Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp());
                 long localUpdMs = local.getUpdatedAtMs();
+                long[] resetState = getBookResetOverrideStateInternal(db, remoteBook.getUuid());
+                boolean resetProtected = resetState[0] > 0L
+                        && ("done".equals(remoteBook.getShelfType()) || remoteBook.getPercent() >= 95.0)
+                        && (resetState[1] == 1L || remoteActMs <= resetState[0] + 60_000L);
                 boolean notDeletedLocally = !"removed".equals(local.getShelfType());
                 boolean timestampAllows = (localUpdMs <= 0L || remoteActMs <= 0L || remoteActMs >= localUpdMs);
-                boolean remoteFurther = notDeletedLocally && timestampAllows && (remoteBook.getPercent() > local.getPercent());
+                boolean remoteFurther = notDeletedLocally && !resetProtected && timestampAllows && (remoteBook.getPercent() > local.getPercent());
                 ContentValues cv = new ContentValues();
                 if (remoteBook.getLibraryCardId() != null && !remoteBook.getLibraryCardId().isEmpty()) {
                     cv.put("card_id", remoteBook.getLibraryCardId());
@@ -2662,12 +2704,28 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     changed = true;
                 } else if (local.getChangesCount() != remoteBook.getChangesCount() || remoteBook.getChangesCount() == 0L) {
                     remoteBook.setLocalStatus("updated");
-                    long resetTs = getBookResetOverrideTimestampInternal(db, remoteBook.getUuid());
-                    boolean resetPending = resetTs > 0L && (remoteBook.getUpdatedAtMs() <= resetTs + 60_000L);
+                    long[] resetState = getBookResetOverrideStateInternal(db, remoteBook.getUuid());
+                    long resetTs = resetState[0];
+                    boolean resetPending = resetTs > 0L
+                            && (remoteBook.getUpdatedAtMs() <= resetTs + 60_000L
+                            || (resetState[1] == 1L && ("done".equals(remoteBook.getShelfType()) || remoteBook.getPercent() >= 95.0)));
                     if (!resetPending && remoteBook.getChangesCount() > 0L && remoteBook.getChangesCount() != local.getChangesCount()
                             && remoteBook.getShelfType() != null && !remoteBook.getShelfType().isEmpty()) {
-                        // При updated-статусе на клиенте изменение server changes_count авторитетно (в т.ч. done -> reading / откат)
+                        // При updated-статусе на клиенте изменение server changes_count авторитетно (в т.ч. done -> reading / откат),
+                        // но прогресс не должен откатываться назад относительно более свежего GraphQL/локального progress/books_progress.
                         long effTs = Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp());
+                        long localBpTs = 0L;
+                        Cursor lbc = null;
+                        try {
+                            lbc = db.rawQuery("SELECT read_at_ms FROM books_progress WHERE book_uuid = ?", new String[]{remoteBook.getUuid()});
+                            if (lbc != null && lbc.moveToFirst()) localBpTs = lbc.getLong(0);
+                        } finally {
+                            if (lbc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(lbc);
+                        }
+                        ReadingProgress locProg = getProgress(remoteBook.getUuid());
+                        long localProgTs = Math.max(localBpTs, locProg != null ? locProg.getTimestamp() : 0L);
+                        boolean remoteTsFresherOrEqual = (effTs <= 0L || localProgTs <= 0L || effTs >= localProgTs);
+
                         int parsedCh = Math.max(0, remoteBook.getCurrentChapterIndex());
                         int parsedPar = Math.max(0, remoteBook.getCurrentParagraphIndex());
                         if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
@@ -2679,18 +2737,23 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         boolean corruptedPercent = (remoteBook.getPercent() >= 99.0
                                 && parsedCh == 0
                                 && !"done".equals(remoteBook.getShelfType()));
+                        boolean applyProgressFields = !corruptedPercent && remoteTsFresherOrEqual;
                         ContentValues cv = new ContentValues();
                         if (!corruptedPercent) {
                             cv.put("shelf_type", remoteBook.getShelfType());
-                            cv.put("percent", remoteBook.getPercent());
-                            if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
-                                cv.put("cfi", remoteBook.getCfi());
-                            }
-                            cv.put("current_chapter", parsedCh);
-                            cv.put("current_paragraph", parsedPar);
-                            if (effTs > 0) {
-                                cv.put("updated_at", effTs);
-                                cv.put("last_read_timestamp", effTs);
+                            if (applyProgressFields) {
+                                cv.put("percent", remoteBook.getPercent());
+                                if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
+                                    cv.put("cfi", remoteBook.getCfi());
+                                }
+                                cv.put("current_chapter", parsedCh);
+                                cv.put("current_paragraph", parsedPar);
+                                if (effTs > 0) {
+                                    cv.put("updated_at", effTs);
+                                    cv.put("last_read_timestamp", effTs);
+                                }
+                            } else if (effTs > 0) {
+                                cv.put("updated_at", Math.max(effTs, localProgTs));
                             }
                         }
                         if (remoteBook.getLibraryCardId() != null && !remoteBook.getLibraryCardId().isEmpty()) {
@@ -2711,7 +2774,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         cv.put("local_status", "updated");
                         db.update("books", cv, "uuid = ?", new String[]{remoteBook.getUuid()});
 
-                        if (!corruptedPercent) {
+                        if (applyProgressFields) {
                             long progTs = effTs > 0
                                     ? effTs
                                     : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
@@ -3148,16 +3211,6 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
             double pct = Math.max(0.0, Math.min(100.0, progressRatioOrPercent));
 
-            ContentValues bpCv = new ContentValues();
-            bpCv.put("book_uuid", bookUuid);
-            bpCv.put("document_uuid", docUuid != null ? docUuid : "");
-            bpCv.put("cfi_start", cfiStart != null ? cfiStart : "");
-            bpCv.put("cfi_end", cfiEnd != null ? cfiEnd : "");
-            bpCv.put("progress", pct);
-            bpCv.put("read_at_ms", remoteReadAtMs);
-            bpCv.put("source", source != null ? source : "REMOTE_GQL");
-            db.insertWithOnConflict("books_progress", null, bpCv, SQLiteDatabase.CONFLICT_REPLACE);
-
             com.onyx.yandexbooks.core.api.YandexBooksApiClient.CfiPosition parsed =
                     com.onyx.yandexbooks.core.api.YandexBooksApiClient.parseCfiPosition(cfiStart);
             boolean sameCfiAsLocal = legacyP != null
@@ -3172,12 +3225,23 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             && Math.abs(parsed.paragraphIndex - legacyP.getParagraphIndex()) <= 1)
             );
             // Если на другом устройстве книгу лишь открыли с более ранней позиции (напр. -1..2% без завершения)
-            // при уже сохранённом более дальнем локальном прогрессе с точной страницей — сохраняем локальную позицию.
+            // при уже сохранённом более дальнем локальном прогрессе с точной страницей — сохраняем локальную позицию
+            // и не перезаписываем books_progress устаревшей более ранней позицией (исключаем split-brain).
             boolean cloudStrictlyBehindLocalPage = !finished && legacyP != null && legacyP.getPageIndex() > 0
                     && pct < legacyP.getPercent() - 0.1
                     && (parsed.chapterIndex <= legacyP.getChapterIndex());
 
             if (!cloudStrictlyBehindLocalPage) {
+                ContentValues bpCv = new ContentValues();
+                bpCv.put("book_uuid", bookUuid);
+                bpCv.put("document_uuid", docUuid != null ? docUuid : "");
+                bpCv.put("cfi_start", cfiStart != null ? cfiStart : "");
+                bpCv.put("cfi_end", cfiEnd != null ? cfiEnd : "");
+                bpCv.put("progress", pct);
+                bpCv.put("read_at_ms", remoteReadAtMs);
+                bpCv.put("source", source != null ? source : "REMOTE_GQL");
+                db.insertWithOnConflict("books_progress", null, bpCv, SQLiteDatabase.CONFLICT_REPLACE);
+
                 int targetCh = preserveLocalExactPage ? legacyP.getChapterIndex() : parsed.chapterIndex;
                 int targetPar = preserveLocalExactPage ? legacyP.getParagraphIndex() : parsed.paragraphIndex;
                 int targetPage = preserveLocalExactPage ? legacyP.getPageIndex() : 0;
@@ -3473,40 +3537,50 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             if (!backupDir.canWrite()) return summary;
             summary.backupPath = backupDir.getAbsolutePath();
 
-            // 1. Сбрасываем WAL/журнал SQLite, считаем статистику и атомарно копируем файл БД через .tmp
-            boolean checkpointBusy = false;
+            // 1. Сбрасываем WAL/журнал SQLite через TRUNCATE, считаем статистику и защищаем непустой бэкап от затирания пустой БД
+            boolean checkpointOk = false;
             try {
                 SQLiteDatabase wdb = getWritableDatabase();
-                android.database.Cursor c = null;
+                android.database.Cursor tc = null;
                 try {
-                    c = wdb.rawQuery("PRAGMA wal_checkpoint(FULL)", null);
-                    if (c != null && c.moveToFirst() && c.getColumnCount() >= 1) {
-                        checkpointBusy = (c.getInt(0) != 0);
+                    tc = wdb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
+                    if (tc != null && tc.moveToFirst() && tc.getColumnCount() >= 1) {
+                        checkpointOk = (tc.getInt(0) == 0);
+                    } else {
+                        checkpointOk = true;
                     }
                 } finally {
-                    if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-                }
-                if (checkpointBusy) {
-                    android.database.Cursor tc = null;
-                    try {
-                        tc = wdb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
-                        if (tc != null) tc.moveToFirst();
-                    } finally {
-                        if (tc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(tc);
-                    }
+                    if (tc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(tc);
                 }
                 summary.booksCount = countTableRows(wdb, "books");
                 summary.bookmarksCount = countTableRows(wdb, "bookmarks");
                 summary.quotesCount = countTableRows(wdb, "quotes");
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup checkpoint failed: " + t.getMessage());
+                return summary;
+            }
+            if (!checkpointOk) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup aborted: WAL checkpoint busy");
+                return summary;
+            }
             java.io.File dbFile = context.getDatabasePath(DATABASE_NAME);
             java.io.File dstDb = new java.io.File(backupDir, DATABASE_NAME);
             java.io.File dstDbTmp = new java.io.File(backupDir, DATABASE_NAME + ".tmp");
+            if (summary.booksCount == 0 && dstDb.exists() && dstDb.length() > 16L) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup skipped: local DB is empty while non-empty backup exists");
+                return summary;
+            }
             if (dbFile != null && dbFile.exists() && dbFile.length() > 0) {
                 copyFileSafe(dbFile, dstDbTmp);
                 if (dstDbTmp.exists() && dstDbTmp.length() > 0) {
-                    if (dstDb.exists()) dstDb.delete();
-                    dstDbTmp.renameTo(dstDb);
+                    if (dstDb.exists() && !dstDb.delete()) {
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(dstDbTmp);
+                        return summary;
+                    }
+                    if (!dstDbTmp.renameTo(dstDb)) {
+                        copyFileSafe(dstDbTmp, dstDb);
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(dstDbTmp);
+                    }
                 }
                 summary.dbBytes = dstDb.exists() ? dstDb.length() : 0L;
             }
@@ -3607,15 +3681,23 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
      * из /sdcard/Books/YandexBooks/backup/, если приложение было переустановлено с нуля (например, при откате версии).
      */
     public synchronized boolean restoreBackupFromPublicStorageIfNeeded(Context context) {
+        return restoreBackupFromPublicStorageIfNeeded(context, false);
+    }
+
+    public synchronized boolean restoreBackupFromPublicStorageIfNeeded(Context context, boolean forceFromSafeMode) {
         if (context == null) return false;
         try {
             com.onyx.yandexbooks.core.auth.TokenStorage ts = new com.onyx.yandexbooks.core.auth.TokenStorage(context);
-            int totalLocalBooks = getBooksCountByShelf("reading")
-                    + getBooksCountByShelf("to_read")
-                    + getBooksCountByShelf("done")
-                    + getBooksCountByShelf("user_books");
-            if (ts.isAuthorized() && totalLocalBooks > 0) {
-                return false; // Данные уже на месте
+            final boolean wasAuthorizedOnEntry = ts.isAuthorized();
+            int totalLocalBooks = 0;
+            if (!forceFromSafeMode) {
+                totalLocalBooks = getBooksCountByShelf("reading")
+                        + getBooksCountByShelf("to_read")
+                        + getBooksCountByShelf("done")
+                        + getBooksCountByShelf("user_books");
+                if (wasAuthorizedOnEntry && totalLocalBooks > 0) {
+                    return false; // Данные уже на месте
+                }
             }
 
             java.io.File extDir = android.os.Environment.getExternalStorageDirectory();
@@ -3648,8 +3730,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
                 String metaLogin = meta.optString("user_login", "");
                 String currentLogin = ts.getUserLogin();
-                boolean sameAccount = (currentLogin == null || currentLogin.isEmpty()
-                        || (!metaLogin.isEmpty() && currentLogin.equalsIgnoreCase(metaLogin)));
+                boolean sameAccount = (!wasAuthorizedOnEntry && (currentLogin == null || currentLogin.isEmpty()))
+                        || (currentLogin != null && !currentLogin.isEmpty() && !metaLogin.isEmpty() && currentLogin.equalsIgnoreCase(metaLogin));
 
                 if (!ts.isAuthorized()) {
                     String token = decryptBackupSecret(context, meta.optString("enc_access_token", ""));
@@ -3666,7 +3748,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     restoredAny = true;
                 }
 
-                allowDbRestore = (totalLocalBooks == 0) && sameAccount;
+                allowDbRestore = (forceFromSafeMode || totalLocalBooks == 0) && sameAccount;
 
                 if (allowDbRestore) {
                     AppSettings settings = new AppSettings(context);
@@ -3706,29 +3788,47 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             }
 
             java.io.File backupDb = new java.io.File(backupDir, DATABASE_NAME);
-            if (allowDbRestore && (restoredAny || ts.isAuthorized()) && backupDb.exists() && backupDb.length() > 16 && totalLocalBooks == 0) {
+            if (allowDbRestore && (restoredAny || ts.isAuthorized()) && backupDb.exists() && backupDb.length() > 16
+                    && (forceFromSafeMode || totalLocalBooks == 0)) {
                 java.io.File dstDb = context.getDatabasePath(DATABASE_NAME);
                 if (dstDb != null) {
                     if (dstDb.getParentFile() != null && !dstDb.getParentFile().exists()) {
                         dstDb.getParentFile().mkdirs();
                     }
                     java.io.File stagingDb = new java.io.File(dstDb.getAbsolutePath() + ".restore.tmp");
+                    for (String sfx : new String[]{"", "-wal", "-shm", "-journal"}) {
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(new java.io.File(stagingDb.getAbsolutePath() + sfx));
+                    }
                     copyFileSafe(backupDb, stagingDb);
-                    if (isValidSqliteBackupFile(stagingDb)) {
+                    boolean validStaging = isValidSqliteBackupFile(stagingDb);
+                    for (String sfx : new String[]{"-wal", "-shm", "-journal"}) {
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(new java.io.File(stagingDb.getAbsolutePath() + sfx));
+                    }
+                    if (validStaging) {
                         try {
                             close();
                         } catch (Throwable t) {
                             com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "close before restore: " + t.getMessage());
                         }
-                        // Удаляем остаточные WAL/SHM/Journal файлы от пустой инициализации
+                        // Удаляем остаточные WAL/SHM/Journal файлы и проверяем, что они реально удалены до замены
+                        boolean auxCleared = true;
                         for (String suffix : new String[]{"-wal", "-shm", "-journal"}) {
                             java.io.File aux = new java.io.File(dstDb.getAbsolutePath() + suffix);
-                            if (aux.exists()) aux.delete();
+                            if (aux.exists() && !aux.delete()) {
+                                auxCleared = false;
+                            }
                         }
-                        if (dstDb.exists()) dstDb.delete();
+                        if (!auxCleared) {
+                            com.onyx.yandexbooks.core.util.IoQuietly.delete(stagingDb);
+                            return restoredAny;
+                        }
+                        if (dstDb.exists() && !dstDb.delete()) {
+                            com.onyx.yandexbooks.core.util.IoQuietly.delete(stagingDb);
+                            return restoredAny;
+                        }
                         if (!stagingDb.renameTo(dstDb)) {
                             copyFileSafe(stagingDb, dstDb);
-                            stagingDb.delete();
+                            com.onyx.yandexbooks.core.util.IoQuietly.delete(stagingDb);
                         }
                         schemaManager.resetEnsuredFlags();
                         try {
@@ -3743,7 +3843,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         }
                         restoredAny = true;
                     } else {
-                        if (stagingDb.exists()) stagingDb.delete();
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(stagingDb);
                     }
                 }
             }
@@ -4093,15 +4193,18 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.DaySummary getReadingDaySummary(String dayKey) {
-        SQLiteDatabase db = getWritableDatabase();
-        ensureV13Tables(db);
         String safeDay = (dayKey != null && !dayKey.trim().isEmpty())
                 ? dayKey.trim()
                 : com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(
                         com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
         List<com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice> slices = new ArrayList<>();
+        java.util.Set<String> activeDays = new java.util.HashSet<>();
         Cursor c = null;
         try {
+            if (!schemaManager.isV13TablesEnsured()) {
+                ensureV13Tables(getWritableDatabase());
+            }
+            SQLiteDatabase db = getReadableDatabase();
             c = db.rawQuery(
                     "SELECT s.hour_of_day, s.book_uuid, COALESCE(NULLIF(NULLIF(s.book_title, ''), 'Книга'), b.title, 'Книга'), "
                             + "COALESCE(NULLIF(s.book_author, ''), b.author, ''), s.session_id, s.read_at_ms, s.duration_ms "
@@ -4119,23 +4222,26 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         c.getLong(5),
                         c.getLong(6)));
             }
+            activeDays = queryAllActiveStatDaysInternal(db);
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getReadingDaySummary failed: " + t.getMessage());
         } finally {
             if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
-        java.util.Set<String> activeDays = queryAllActiveStatDaysInternal(db);
         return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildDaySummary(safeDay, slices, activeDays);
     }
 
     public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.MonthCalendarSummary getReadingMonthSummary(
             int year, int month1Based, String todayKey) {
-        SQLiteDatabase db = getWritableDatabase();
-        ensureV13Tables(db);
         String ymPrefix = String.format(java.util.Locale.US, "%04d-%02d-", year, month1Based);
         java.util.Map<Integer, Long> dayMs = new java.util.HashMap<>();
+        java.util.Set<String> activeDays = new java.util.HashSet<>();
         Cursor c = null;
         try {
+            if (!schemaManager.isV13TablesEnsured()) {
+                ensureV13Tables(getWritableDatabase());
+            }
+            SQLiteDatabase db = getReadableDatabase();
             c = db.rawQuery(
                     "SELECT day_key, SUM(duration_ms) FROM reading_stats_log WHERE day_key LIKE ? GROUP BY day_key",
                     new String[]{ymPrefix + "%"});
@@ -4151,27 +4257,34 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     }
                 }
             }
+            activeDays = queryAllActiveStatDaysInternal(db);
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getReadingMonthSummary failed: " + t.getMessage());
         } finally {
             if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
-        java.util.Set<String> activeDays = queryAllActiveStatDaysInternal(db);
         return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildMonthSummary(
                 year, month1Based, dayMs, activeDays, todayKey);
     }
 
     public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.OverallStatsSummary getOverallReadingStatsSummary(
             String todayKey) {
-        SQLiteDatabase db = getWritableDatabase();
-        ensureV13Tables(db);
         String resolvedTodayKey = (todayKey != null && com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.parseDayKey(todayKey) != null)
                 ? todayKey.trim()
                 : com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(
                         com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
         java.util.Map<String, Long> dailyTotals = new java.util.HashMap<>();
+        int doneCnt = 0;
+        int readingCnt = 0;
+        int allCnt = 0;
+        int engDays = 0;
+        long engUpd = 0L;
         Cursor c = null;
         try {
+            if (!schemaManager.isV13TablesEnsured()) {
+                ensureV13Tables(getWritableDatabase());
+            }
+            SQLiteDatabase db = getReadableDatabase();
             c = db.rawQuery("SELECT day_key, SUM(duration_ms) FROM reading_stats_log GROUP BY day_key", null);
             while (c != null && c.moveToNext()) {
                 String dk = c.getString(0);
@@ -4180,25 +4293,23 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     dailyTotals.put(dk, dur);
                 }
             }
+            doneCnt = getBooksCountByShelf("done");
+            readingCnt = getBooksCountByShelf("reading");
+            allCnt = getBooksCountByShelf("all");
+            try {
+                engDays = Integer.parseInt(getSyncMeta("engagement_days_month", "0"));
+            } catch (NumberFormatException ignored) {
+                engDays = 0;
+            }
+            try {
+                engUpd = Long.parseLong(getSyncMeta("engagement_updated_at", "0"));
+            } catch (NumberFormatException ignored) {
+                engUpd = 0L;
+            }
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "getOverallReadingStatsSummary failed: " + t.getMessage());
         } finally {
             if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-        }
-        int doneCnt = getBooksCountByShelf("done");
-        int readingCnt = getBooksCountByShelf("reading");
-        int allCnt = getBooksCountByShelf("all");
-        int engDays = 0;
-        long engUpd = 0L;
-        try {
-            engDays = Integer.parseInt(getSyncMeta("engagement_days_month", "0"));
-        } catch (NumberFormatException ignored) {
-            engDays = 0;
-        }
-        try {
-            engUpd = Long.parseLong(getSyncMeta("engagement_updated_at", "0"));
-        } catch (NumberFormatException ignored) {
-            engUpd = 0L;
         }
         if (engDays > 0 && engUpd > 0L && resolvedTodayKey.length() >= 7) {
             String engYm = com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(engUpd);

@@ -101,7 +101,7 @@ public class SafeModeActivity extends Activity {
                     if (ok) {
                         statusView.setText("Проверка SQLite (PRAGMA quick_check): OK.");
                     } else {
-                        boolean restored = db.restoreBackupFromPublicStorageIfNeeded(SafeModeActivity.this);
+                        boolean restored = db.restoreBackupFromPublicStorageIfNeeded(SafeModeActivity.this, true);
                         statusView.setText(restored
                                 ? "База восстановлена из резервной копии."
                                 : "Обнаружено повреждение. При открытии запустится ресинхронизация.");

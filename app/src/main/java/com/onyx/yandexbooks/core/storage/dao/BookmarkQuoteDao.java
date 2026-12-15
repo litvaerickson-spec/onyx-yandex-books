@@ -30,7 +30,7 @@ public final class BookmarkQuoteDao {
     }
 
     public static void ensureBookmarksTable(@Nullable SQLiteDatabase db) {
-        if (db == null) return;
+        if (db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS bookmarks ("
                     + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -48,7 +48,7 @@ public final class BookmarkQuoteDao {
     }
 
     public static void ensureQuotesTable(@Nullable SQLiteDatabase db) {
-        if (db == null) return;
+        if (db == null || db.isReadOnly()) return;
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS quotes ("
                     + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -69,114 +69,122 @@ public final class BookmarkQuoteDao {
     }
 
     public long addBookmark(String bookUuid, int chapterIndex, int pageIndex, @Nullable String title, @Nullable String snippet) {
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureBookmarksTable(db);
-            ContentValues cv = new ContentValues();
-            cv.put("book_uuid", bookUuid);
-            cv.put("chapter_index", chapterIndex);
-            cv.put("page_index", pageIndex);
-            cv.put("title", title != null ? title : "");
-            cv.put("snippet", snippet != null ? snippet : "");
-            long nowMs = System.currentTimeMillis();
-            cv.put("timestamp", nowMs);
-            cv.put("created_at", nowMs);
-            return db.insert("bookmarks", null, cv);
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to add bookmark", e);
-            return -1L;
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureBookmarksTable(db);
+                ContentValues cv = new ContentValues();
+                cv.put("book_uuid", bookUuid);
+                cv.put("chapter_index", chapterIndex);
+                cv.put("page_index", pageIndex);
+                cv.put("title", title != null ? title : "");
+                cv.put("snippet", snippet != null ? snippet : "");
+                long nowMs = System.currentTimeMillis();
+                cv.put("timestamp", nowMs);
+                cv.put("created_at", nowMs);
+                return db.insert("bookmarks", null, cv);
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to add bookmark", e);
+                return -1L;
+            }
         }
     }
 
     public List<DatabaseHelper.Bookmark> getBookmarks(String bookUuid) {
-        List<DatabaseHelper.Bookmark> list = new ArrayList<>();
-        Cursor c = null;
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureBookmarksTable(db);
-            c = db.rawQuery("SELECT * FROM bookmarks WHERE book_uuid = ? ORDER BY timestamp DESC", new String[]{bookUuid});
-            if (c != null) {
-                int colId = c.getColumnIndex("id");
-                int colBookUuid = c.getColumnIndex("book_uuid");
-                int colChapter = c.getColumnIndex("chapter_index");
-                int colPage = c.getColumnIndex("page_index");
-                int colTitle = c.getColumnIndex("title");
-                int colSnippet = c.getColumnIndex("snippet");
-                int colTs = c.getColumnIndex("timestamp");
-                while (c.moveToNext()) {
-                    DatabaseHelper.Bookmark b = new DatabaseHelper.Bookmark();
-                    b.id = colId >= 0 ? c.getLong(colId) : 0L;
-                    b.bookUuid = safeStr(c, colBookUuid);
-                    b.chapterIndex = colChapter >= 0 ? c.getInt(colChapter) : 0;
-                    b.pageIndex = colPage >= 0 ? c.getInt(colPage) : 0;
-                    b.title = safeStr(c, colTitle);
-                    b.snippet = safeStr(c, colSnippet);
-                    b.timestamp = colTs >= 0 ? c.getLong(colTs) : 0L;
-                    list.add(b);
+        synchronized (openHelper) {
+            List<DatabaseHelper.Bookmark> list = new ArrayList<>();
+            Cursor c = null;
+            try {
+                SQLiteDatabase db = openHelper.getReadableDatabase();
+                c = db.rawQuery("SELECT * FROM bookmarks WHERE book_uuid = ? ORDER BY timestamp DESC", new String[]{bookUuid});
+                if (c != null) {
+                    int colId = c.getColumnIndex("id");
+                    int colBookUuid = c.getColumnIndex("book_uuid");
+                    int colChapter = c.getColumnIndex("chapter_index");
+                    int colPage = c.getColumnIndex("page_index");
+                    int colTitle = c.getColumnIndex("title");
+                    int colSnippet = c.getColumnIndex("snippet");
+                    int colTs = c.getColumnIndex("timestamp");
+                    while (c.moveToNext()) {
+                        DatabaseHelper.Bookmark b = new DatabaseHelper.Bookmark();
+                        b.id = colId >= 0 ? c.getLong(colId) : 0L;
+                        b.bookUuid = safeStr(c, colBookUuid);
+                        b.chapterIndex = colChapter >= 0 ? c.getInt(colChapter) : 0;
+                        b.pageIndex = colPage >= 0 ? c.getInt(colPage) : 0;
+                        b.title = safeStr(c, colTitle);
+                        b.snippet = safeStr(c, colSnippet);
+                        b.timestamp = colTs >= 0 ? c.getLong(colTs) : 0L;
+                        list.add(b);
+                    }
                 }
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to get bookmarks", e);
+            } finally {
+                IoQuietly.close(c);
             }
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to get bookmarks", e);
-        } finally {
-            IoQuietly.close(c);
+            return list;
         }
-        return list;
     }
 
     public void deleteBookmark(long id) {
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureBookmarksTable(db);
-            db.delete("bookmarks", "id = ?", new String[]{String.valueOf(id)});
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to delete bookmark", e);
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureBookmarksTable(db);
+                db.delete("bookmarks", "id = ?", new String[]{String.valueOf(id)});
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to delete bookmark", e);
+            }
         }
     }
 
     public long insertQuote(@Nullable Quote quote) {
         if (quote == null || quote.bookUuid == null) return -1L;
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureQuotesTable(db);
-            ContentValues cv = new ContentValues();
-            cv.put("book_uuid", quote.bookUuid);
-            cv.put("quote_uuid", quote.quoteUuid != null ? quote.quoteUuid : "");
-            cv.put("chapter_index", quote.chapterIndex);
-            cv.put("start_offset", quote.startOffset);
-            cv.put("end_offset", quote.endOffset);
-            cv.put("cfi", quote.cfi != null ? quote.cfi : "");
-            cv.put("text", quote.text != null ? quote.text : "");
-            cv.put("note", quote.note != null ? quote.note : "");
-            long now = quote.createdAt > 0L ? quote.createdAt : System.currentTimeMillis();
-            cv.put("created_at", now);
-            cv.put("synced", quote.synced ? 1 : 0);
-            long id = db.insert("quotes", null, cv);
-            quote.id = id;
-            quote.createdAt = now;
-            return id;
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to insert quote", e);
-            return -1L;
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureQuotesTable(db);
+                ContentValues cv = new ContentValues();
+                cv.put("book_uuid", quote.bookUuid);
+                cv.put("quote_uuid", quote.quoteUuid != null ? quote.quoteUuid : "");
+                cv.put("chapter_index", quote.chapterIndex);
+                cv.put("start_offset", quote.startOffset);
+                cv.put("end_offset", quote.endOffset);
+                cv.put("cfi", quote.cfi != null ? quote.cfi : "");
+                cv.put("text", quote.text != null ? quote.text : "");
+                cv.put("note", quote.note != null ? quote.note : "");
+                long now = quote.createdAt > 0L ? quote.createdAt : System.currentTimeMillis();
+                cv.put("created_at", now);
+                cv.put("synced", quote.synced ? 1 : 0);
+                long id = db.insert("quotes", null, cv);
+                quote.id = id;
+                quote.createdAt = now;
+                return id;
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to insert quote", e);
+                return -1L;
+            }
         }
     }
 
     public List<Quote> getQuotesForBook(@Nullable String bookUuid) {
         List<Quote> list = new ArrayList<>();
         if (bookUuid == null) return list;
-        Cursor c = null;
-        try {
-            SQLiteDatabase db = openHelper.getReadableDatabase();
-            ensureQuotesTable(db);
-            c = db.rawQuery("SELECT * FROM quotes WHERE book_uuid = ? ORDER BY created_at DESC", new String[]{bookUuid});
-            if (c != null) {
-                while (c.moveToNext()) {
-                    list.add(readQuoteFromCursor(c));
+        synchronized (openHelper) {
+            Cursor c = null;
+            try {
+                SQLiteDatabase db = openHelper.getReadableDatabase();
+                c = db.rawQuery("SELECT * FROM quotes WHERE book_uuid = ? ORDER BY created_at DESC", new String[]{bookUuid});
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        list.add(readQuoteFromCursor(c));
+                    }
                 }
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to get quotes", e);
+            } finally {
+                IoQuietly.close(c);
             }
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to get quotes", e);
-        } finally {
-            IoQuietly.close(c);
         }
         return list;
     }
@@ -184,23 +192,24 @@ public final class BookmarkQuoteDao {
     public List<Quote> getQuotesForChapter(@Nullable String bookUuid, int chapterIndex) {
         List<Quote> list = new ArrayList<>();
         if (bookUuid == null) return list;
-        Cursor c = null;
-        try {
-            SQLiteDatabase db = openHelper.getReadableDatabase();
-            ensureQuotesTable(db);
-            c = db.rawQuery(
-                    "SELECT * FROM quotes WHERE book_uuid = ? AND chapter_index = ? ORDER BY start_offset ASC",
-                    new String[]{bookUuid, String.valueOf(chapterIndex)}
-            );
-            if (c != null) {
-                while (c.moveToNext()) {
-                    list.add(readQuoteFromCursor(c));
+        synchronized (openHelper) {
+            Cursor c = null;
+            try {
+                SQLiteDatabase db = openHelper.getReadableDatabase();
+                c = db.rawQuery(
+                        "SELECT * FROM quotes WHERE book_uuid = ? AND chapter_index = ? ORDER BY start_offset ASC",
+                        new String[]{bookUuid, String.valueOf(chapterIndex)}
+                );
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        list.add(readQuoteFromCursor(c));
+                    }
                 }
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to get chapter quotes", e);
+            } finally {
+                IoQuietly.close(c);
             }
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to get chapter quotes", e);
-        } finally {
-            IoQuietly.close(c);
         }
         return list;
     }
@@ -240,89 +249,99 @@ public final class BookmarkQuoteDao {
     }
 
     public void deleteQuote(long id) {
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureQuotesTable(db);
-            db.delete("quotes", "id = ?", new String[]{String.valueOf(id)});
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to delete quote", e);
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureQuotesTable(db);
+                db.delete("quotes", "id = ?", new String[]{String.valueOf(id)});
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to delete quote", e);
+            }
         }
     }
 
     public void markQuoteSynced(long id, @Nullable String remoteQuoteUuid) {
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureQuotesTable(db);
-            ContentValues cv = new ContentValues();
-            cv.put("synced", 1);
-            if (remoteQuoteUuid != null && !remoteQuoteUuid.isEmpty()) {
-                cv.put("quote_uuid", remoteQuoteUuid);
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureQuotesTable(db);
+                ContentValues cv = new ContentValues();
+                cv.put("synced", 1);
+                if (remoteQuoteUuid != null && !remoteQuoteUuid.isEmpty()) {
+                    cv.put("quote_uuid", remoteQuoteUuid);
+                }
+                db.update("quotes", cv, "id = ?", new String[]{String.valueOf(id)});
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to mark quote synced", e);
             }
-            db.update("quotes", cv, "id = ?", new String[]{String.valueOf(id)});
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to mark quote synced", e);
         }
     }
 
     public void upsertCloudQuotes(@Nullable String bookUuid, @Nullable List<Quote> cloudQuotes) {
         if (bookUuid == null || cloudQuotes == null || cloudQuotes.isEmpty()) return;
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureQuotesTable(db);
-            List<Quote> existing = getQuotesForBook(bookUuid);
-            for (Quote cq : cloudQuotes) {
-                if (cq == null || cq.text == null || cq.text.trim().isEmpty()) continue;
-                boolean found = false;
-                for (Quote loc : existing) {
-                    if (cq.quoteUuid != null && !cq.quoteUuid.isEmpty() && cq.quoteUuid.equals(loc.quoteUuid)) {
-                        found = true;
-                        break;
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureQuotesTable(db);
+                List<Quote> existing = getQuotesForBook(bookUuid);
+                for (Quote cq : cloudQuotes) {
+                    if (cq == null || cq.text == null || cq.text.trim().isEmpty()) continue;
+                    boolean found = false;
+                    for (Quote loc : existing) {
+                        if (cq.quoteUuid != null && !cq.quoteUuid.isEmpty() && cq.quoteUuid.equals(loc.quoteUuid)) {
+                            found = true;
+                            break;
+                        }
+                        if (loc.text != null && loc.text.trim().equals(cq.text.trim()) && loc.chapterIndex == cq.chapterIndex) {
+                            found = true;
+                            break;
+                        }
                     }
-                    if (loc.text != null && loc.text.trim().equals(cq.text.trim()) && loc.chapterIndex == cq.chapterIndex) {
-                        found = true;
-                        break;
+                    if (!found) {
+                        cq.bookUuid = bookUuid;
+                        cq.synced = true;
+                        insertQuote(cq);
+                        existing.add(cq);
                     }
                 }
-                if (!found) {
-                    cq.bookUuid = bookUuid;
-                    cq.synced = true;
-                    insertQuote(cq);
-                    existing.add(cq);
-                }
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to upsert cloud quotes", e);
             }
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to upsert cloud quotes", e);
         }
     }
 
     public void replaceSyncedCloudQuotes(@Nullable String bookUuid, @Nullable List<Quote> personalCloudQuotes) {
         if (bookUuid == null || bookUuid.isEmpty()) return;
-        SQLiteDatabase db = null;
-        try {
-            db = openHelper.getWritableDatabase();
-            db.beginTransaction();
-            ensureQuotesTable(db);
-            db.delete("quotes", "book_uuid = ? AND synced = 1", new String[]{bookUuid});
-            if (personalCloudQuotes != null && !personalCloudQuotes.isEmpty()) {
-                upsertCloudQuotes(bookUuid, personalCloudQuotes);
+        synchronized (openHelper) {
+            SQLiteDatabase db = null;
+            try {
+                db = openHelper.getWritableDatabase();
+                db.beginTransaction();
+                ensureQuotesTable(db);
+                db.delete("quotes", "book_uuid = ? AND synced = 1", new String[]{bookUuid});
+                if (personalCloudQuotes != null && !personalCloudQuotes.isEmpty()) {
+                    upsertCloudQuotes(bookUuid, personalCloudQuotes);
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception e) {
+                DiagLogger.e(TAG, "Failed to replace synced cloud quotes", e);
+            } finally {
+                IoQuietly.endTransaction(db);
             }
-            db.setTransactionSuccessful();
-        } catch (Exception e) {
-            DiagLogger.e(TAG, "Failed to replace synced cloud quotes", e);
-        } finally {
-            IoQuietly.endTransaction(db);
         }
     }
 
     public void purgeLegacyCloudQuotesIfNeeded(@Nullable AppSettings settings) {
         if (settings == null || settings.isQuotesPurgedV201()) return;
-        try {
-            SQLiteDatabase db = openHelper.getWritableDatabase();
-            ensureQuotesTable(db);
-            db.delete("quotes", "synced = 1", null);
-            settings.setQuotesPurgedV201(true);
-        } catch (Exception e) {
-            DiagLogger.w(TAG, "Failed to purge legacy cloud quotes: " + e.getMessage());
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureQuotesTable(db);
+                db.delete("quotes", "synced = 1", null);
+                settings.setQuotesPurgedV201(true);
+            } catch (Exception e) {
+                DiagLogger.w(TAG, "Failed to purge legacy cloud quotes: " + e.getMessage());
+            }
         }
     }
 }
