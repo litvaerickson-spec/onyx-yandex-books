@@ -331,6 +331,20 @@ class SyncMockWebServerContractTest {
         return Collections.singletonList(r);
     }
 
+    @Test
+    void scenario13_graphqlFallback404DoesNotTriggerClientRejectedOutboxWipe() throws Exception {
+        // Primary /bapi/graphql returns 502 (server error), fallback /graphql returns 404.
+        // Outbox must treat 404 on fallback as recoverable server error, NOT isClientRejected.
+        primaryServer.enqueue(new MockResponse().setResponseCode(502).setBody("bad gateway"));
+        fallbackServer.enqueue(new MockResponse().setResponseCode(404).setBody("Not Found"));
+
+        YandexBooksApiClient.GqlBatchResult r404 =
+                client.executeProgressUpdatedBatchSync(sampleOutboxRows("doc-404"));
+        assertFalse(r404.confirmed);
+        assertFalse(r404.isClientRejected, "Fallback 404 must not delete outbox rows as client rejection");
+        assertTrue(r404.isServerOrGqlError, "Fallback 404 should be classified as recoverable server error");
+    }
+
     static final class InMemorySyncStore implements SyncLibraryStore {
         final Map<String, Book> books = new HashMap<>();
         final Map<String, ReadingProgress> progressMap = new HashMap<>();

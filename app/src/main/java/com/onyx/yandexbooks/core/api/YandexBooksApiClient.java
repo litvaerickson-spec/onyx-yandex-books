@@ -18,6 +18,7 @@ import com.onyx.yandexbooks.core.network.HttpClientFactory;
 import com.onyx.yandexbooks.core.network.ServerTimeClock;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 
+import org.jspecify.annotations.Nullable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -445,6 +446,7 @@ public class YandexBooksApiClient {
                         .post(RequestBody.create(JSON_MEDIA_TYPE, jsonStr))
                         .build();
                 resp = httpClient.newCall(req).execute();
+                if (!isEpochActive(epoch)) return null;
                 int code = resp.code();
                 if (code == 401) {
                     checkAuthExpired(code, null, epoch);
@@ -899,8 +901,9 @@ public class YandexBooksApiClient {
 
     private static String extractDocumentUuidFromJson(JSONObject obj) {
         if (obj == null) return "";
-        String direct = obj.optString("document_uuid", obj.optString("documentUuid", ""));
-        if (direct != null && !direct.isEmpty() && !"null".equalsIgnoreCase(direct)) {
+        String direct = optCleanString(obj, "document_uuid");
+        if (direct.isEmpty()) direct = optCleanString(obj, "documentUuid");
+        if (!direct.isEmpty()) {
             return direct;
         }
         String[] nestedKeys = new String[] { "document", "book", "textbook", "text_book" };
@@ -908,14 +911,24 @@ public class YandexBooksApiClient {
             JSONObject sub = obj.optJSONObject(key);
             if (sub != null) {
                 if ("document".equals(key)) {
-                    String u = sub.optString("uuid", sub.optString("id", ""));
-                    if (u != null && !u.isEmpty() && !"null".equalsIgnoreCase(u)) return u;
+                    String u = optCleanString(sub, "uuid");
+                    if (u.isEmpty()) u = optCleanString(sub, "id");
+                    if (!u.isEmpty()) return u;
                 }
                 String nested = extractDocumentUuidFromJson(sub);
                 if (!nested.isEmpty()) return nested;
             }
         }
         return "";
+    }
+
+    private static @Nullable String optCleanNullableUrl(JSONObject obj, String... keys) {
+        if (obj == null || keys == null) return null;
+        for (int i = 0; i < keys.length; i++) {
+            String v = optCleanString(obj, keys[i]);
+            if (!v.isEmpty()) return v;
+        }
+        return null;
     }
 
     public String fetchDocumentUuidSync(String bookUuid) {
@@ -1836,10 +1849,13 @@ public class YandexBooksApiClient {
             return;
         }
         final long requestEpoch = currentAuthEpoch();
-
-        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
+        if (!com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().tryExecuteNetwork(new Runnable() {
             @Override
             public void run() {
+                if (!isEpochActive(requestEpoch)) {
+                    postError(callback, "auth_epoch_changed");
+                    return;
+                }
                 try {
                     if (!isEpochActive(requestEpoch)) return;
                     // 1. Попытка запроса точной позиции чтения через GraphQL Gateway с автоматическим fallback
@@ -1941,7 +1957,9 @@ public class YandexBooksApiClient {
                     }
                 }
             }
-        });
+        })) {
+            postError(callback, "Очередь сетевых запросов переполнена");
+        }
     }
 
     private void getReadingProgressFallback(final String bookUuid, final long requestEpoch, final ApiCallback<ReadingProgress> callback) {
@@ -2070,9 +2088,14 @@ public class YandexBooksApiClient {
      * /profile/uploads -> /profile/books -> /users/{login}/books (с поддержкой постраничной пагинации).
      */
     public void fetchUserUploadedBooks(final ApiCallback<List<Book>> callback) {
-        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
+        final long requestEpoch = currentAuthEpoch();
+        if (!com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().tryExecuteNetwork(new Runnable() {
             @Override
             public void run() {
+                if (!isEpochActive(requestEpoch)) {
+                    postError(callback, "auth_epoch_changed");
+                    return;
+                }
                 try {
                     List<Book> collected = new ArrayList<>();
                     java.util.Set<String> seenUuids = new java.util.HashSet<>();
@@ -2109,7 +2132,9 @@ public class YandexBooksApiClient {
                     postError(callback, "Ошибка загрузки «Мои файлы»: " + e.getMessage());
                 }
             }
-        });
+        })) {
+            postError(callback, "Очередь сетевых запросов переполнена");
+        }
     }
 
     private boolean fetchPaginatedUserBooksSync(String baseEndpoint, boolean filterPersonalOnly,
@@ -2435,31 +2460,18 @@ public class YandexBooksApiClient {
                 String bodyStr = response.body() != null ? response.body().string() : "";
                 try {
                     JSONObject json = new JSONObject(bodyStr);
-                    String redirectUrl = json.optString("url", null);
-                    if (redirectUrl == null) redirectUrl = json.optString("download_url", null);
-                    if (redirectUrl == null) redirectUrl = json.optString("file_url", null);
-                    if (redirectUrl == null) redirectUrl = json.optString("content_url", null);
+                    String redirectUrl = optCleanNullableUrl(json, "url", "download_url", "file_url", "content_url");
                     if (redirectUrl == null && json.has("file")) {
-                        JSONObject fileObj = json.optJSONObject("file");
-                        if (fileObj != null) redirectUrl = fileObj.optString("url", fileObj.optString("download_url", null));
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("file"), "url", "download_url");
                     }
                     if (redirectUrl == null && json.has("upload")) {
-                        JSONObject uploadObj = json.optJSONObject("upload");
-                        if (uploadObj != null) {
-                            redirectUrl = uploadObj.optString("file_url",
-                                    uploadObj.optString("download_url", uploadObj.optString("url", null)));
-                        }
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("upload"), "file_url", "download_url", "url");
                     }
                     if (redirectUrl == null && json.has("book")) {
-                        JSONObject bJson = json.optJSONObject("book");
-                        if (bJson != null) {
-                            redirectUrl = bJson.optString("file_url",
-                                    bJson.optString("download_url", bJson.optString("url", null)));
-                        }
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("book"), "file_url", "download_url", "url");
                     }
                     if (redirectUrl == null && json.has("data")) {
-                        JSONObject dataObj = json.optJSONObject("data");
-                        if (dataObj != null) redirectUrl = dataObj.optString("url", dataObj.optString("file_url", null));
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("data"), "url", "file_url");
                     }
 
                     if (redirectUrl != null && (redirectUrl.startsWith("http://") || redirectUrl.startsWith("https://"))) {
@@ -2913,31 +2925,18 @@ public class YandexBooksApiClient {
                 String bodyStr = response.body().string();
                 try {
                     JSONObject json = new JSONObject(bodyStr);
-                    String redirectUrl = json.optString("url", null);
-                    if (redirectUrl == null) redirectUrl = json.optString("download_url", null);
-                    if (redirectUrl == null) redirectUrl = json.optString("file_url", null);
-                    if (redirectUrl == null) redirectUrl = json.optString("content_url", null);
+                    String redirectUrl = optCleanNullableUrl(json, "url", "download_url", "file_url", "content_url");
                     if (redirectUrl == null && json.has("file")) {
-                        JSONObject fileObj = json.optJSONObject("file");
-                        if (fileObj != null) redirectUrl = fileObj.optString("url", fileObj.optString("download_url", null));
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("file"), "url", "download_url");
                     }
                     if (redirectUrl == null && json.has("upload")) {
-                        JSONObject uploadObj = json.optJSONObject("upload");
-                        if (uploadObj != null) {
-                            redirectUrl = uploadObj.optString("file_url",
-                                    uploadObj.optString("download_url", uploadObj.optString("url", null)));
-                        }
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("upload"), "file_url", "download_url", "url");
                     }
                     if (redirectUrl == null && json.has("book")) {
-                        JSONObject bJson = json.optJSONObject("book");
-                        if (bJson != null) {
-                            redirectUrl = bJson.optString("file_url",
-                                    bJson.optString("download_url", bJson.optString("url", null)));
-                        }
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("book"), "file_url", "download_url", "url");
                     }
                     if (redirectUrl == null && json.has("data")) {
-                        JSONObject dataObj = json.optJSONObject("data");
-                        if (dataObj != null) redirectUrl = dataObj.optString("url", dataObj.optString("file_url", null));
+                        redirectUrl = optCleanNullableUrl(json.optJSONObject("data"), "url", "file_url");
                     }
 
                     if (redirectDepth < 3 && redirectUrl != null && (redirectUrl.startsWith("http://") || redirectUrl.startsWith("https://"))) {
@@ -3346,6 +3345,9 @@ public class YandexBooksApiClient {
                                     .post(RequestBody.create(JSON_MEDIA_TYPE, initBody.toString()))
                                     .build();
                             postInitResp = httpClient.newCall(reqInit).execute();
+                            if (postInitResp.code() == 401) {
+                                checkAuthExpired(401, null, requestEpoch);
+                            }
                             String initStr = (postInitResp.body() != null) ? postInitResp.body().string() : "";
                             if (postInitResp.isSuccessful() && !initStr.isEmpty()) {
                                 JSONObject initJson = new JSONObject(initStr);
@@ -3419,6 +3421,9 @@ public class YandexBooksApiClient {
                                     .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutPayload.toString()))
                                     .build();
                             putResp = httpClient.newCall(reqPut).execute();
+                            if (putResp.code() == 401) {
+                                checkAuthExpired(401, null, requestEpoch);
+                            }
                             if (putResp.isSuccessful()) {
                                 anySuccess = true;
                                 cardHttpOk = true;
@@ -4423,9 +4428,14 @@ public class YandexBooksApiClient {
             apiState = "pending";
         }
 
-        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
+        final long requestEpoch = currentAuthEpoch();
+        if (!com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().tryExecuteNetwork(new Runnable() {
             @Override
             public void run() {
+                if (!isEpochActive(requestEpoch)) {
+                    postError(callback, "auth_epoch_changed");
+                    return;
+                }
                 try {
                     String resolvedCardId = (cardIdHint != null && !cardIdHint.isEmpty() && !cardIdHint.equals(bookUuid))
                             ? cardIdHint : findLibraryCardUuidForBookSync(bookUuid);
@@ -4452,6 +4462,9 @@ public class YandexBooksApiClient {
                                         .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
                                         .build();
                                 putResp = httpClient.newCall(putReq).execute();
+                                if (putResp.code() == 401) {
+                                    checkAuthExpired(401, null, requestEpoch);
+                                }
                                 if (putResp.isSuccessful()) {
                                     anyHttpSuccess = true;
                                     String rb = putResp.body() != null ? putResp.body().string() : "";
@@ -4647,7 +4660,9 @@ public class YandexBooksApiClient {
                     updateBookShelfFallbackPost(bookUuid, apiState, callback);
                 }
             }
-        });
+        })) {
+            postError(callback, "Очередь сетевых запросов переполнена");
+        }
     }
 
     private void updateBookShelfFallbackPut(final String targetPathId, final String bookUuid, final String apiState, final ApiCallback<Boolean> callback) {
@@ -4745,9 +4760,14 @@ public class YandexBooksApiClient {
         }
 
         // Запрашиваем карточку книги для точного определения cardUuid (с фильтрацией по book.uuid!)
-        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
+        final long requestEpoch = currentAuthEpoch();
+        if (!com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().tryExecuteNetwork(new Runnable() {
             @Override
             public void run() {
+                if (!isEpochActive(requestEpoch)) {
+                    postError(callback, "auth_epoch_changed");
+                    return;
+                }
                 try {
                     String resolvedCardUuid = findLibraryCardUuidForBookSync(bookUuid);
                     if (resolvedCardUuid != null && !resolvedCardUuid.isEmpty()) {
@@ -4759,7 +4779,9 @@ public class YandexBooksApiClient {
                     executeDeleteLibraryCard(bookUuid, null, bookUuid, callback);
                 }
             }
-        });
+        })) {
+            postError(callback, "Очередь сетевых запросов переполнена");
+        }
     }
 
     private String findUploadUuidForBookSync(String bookUuid) {
@@ -5021,9 +5043,13 @@ public class YandexBooksApiClient {
             return;
         }
         final long requestEpoch = currentAuthEpoch();
-        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
+        if (!com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().tryExecuteNetwork(new Runnable() {
             @Override
             public void run() {
+                if (!isEpochActive(requestEpoch)) {
+                    postError(callback, "auth_epoch_changed");
+                    return;
+                }
                 try {
                     if (!isEpochActive(requestEpoch)) return;
                     List<Quote> mine = new ArrayList<>();
@@ -5048,7 +5074,9 @@ public class YandexBooksApiClient {
                     postErrorIfEpoch(callback, "Ошибка загрузки личных цитат: " + e.getMessage(), requestEpoch);
                 }
             }
-        });
+        })) {
+            postErrorIfEpoch(callback, "Очередь сетевых запросов переполнена", requestEpoch);
+        }
     }
 
     private boolean fetchPersonalQuotesPagedSync(String baseUrl, String targetBookUuid,
@@ -5413,10 +5441,11 @@ public class YandexBooksApiClient {
      * Загрузка личных полок пользователя («Мои полки», REST GET /profile/bookshelves).
      */
     public List<BookshelfInfo> fetchUserBookshelvesSync() {
-        long requestEpoch = currentAuthEpoch();
+        final long requestEpoch = currentAuthEpoch();
         List<BookshelfInfo> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         boolean anyOk = false;
+        boolean hadError = false;
         for (int page = 1; page <= 50; page++) {
             if (!isEpochActive(requestEpoch)) return null;
             String url = BASE_URL + "/profile/bookshelves?per_page=50&page=" + page;
@@ -5424,9 +5453,10 @@ public class YandexBooksApiClient {
             try {
                 resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
                 int code = resp.code();
-                if (code == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                if (code == 401) { checkAuthExpired(401, null, requestEpoch); return null; }
                 if (!resp.isSuccessful()) {
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchUserBookshelvesSync /profile p=" + page + " http=" + code);
+                    hadError = true;
                     break;
                 }
                 anyOk = true;
@@ -5446,11 +5476,12 @@ public class YandexBooksApiClient {
                 }
                 if (rawAdded == 0 || arr.length() < 20) break;
             } catch (Exception e) {
-                return anyOk ? out : null;
+                return null;
             } finally {
                 if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
+        if (hadError) return null;
         // Дополнительно сверяем /users/{login}/bookshelves (часть полок профиля отдаётся там)
         String login = ensureUserLoginSync();
         if (login != null && !login.isEmpty() && isEpochActive(requestEpoch)) {
@@ -5461,15 +5492,16 @@ public class YandexBooksApiClient {
                 encLogin = login;
             }
             for (int page = 1; page <= 25; page++) {
-                if (!isEpochActive(requestEpoch)) return anyOk ? out : null;
+                if (!isEpochActive(requestEpoch)) return null;
                 String url = BASE_URL + "/users/" + encLogin + "/bookshelves?per_page=50&page=" + page;
                 Response resp = null;
                 try {
                     resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
                     int uCode = resp.code();
-                    if (uCode == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                    if (uCode == 401) { checkAuthExpired(401, null, requestEpoch); return null; }
                     if (!resp.isSuccessful()) {
                         com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchUserBookshelvesSync /users p=" + page + " http=" + uCode);
+                        if (page > 1) return null;
                         break;
                     }
                     anyOk = true;
@@ -5488,13 +5520,14 @@ public class YandexBooksApiClient {
                     }
                     if (rawAdded == 0 || arr.length() < 20) break;
                 } catch (Exception ignored) {
+                    if (page > 1) return null;
                     break;
                 } finally {
                     if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
                 }
             }
         }
-        return anyOk ? out : null;
+        return (anyOk && isEpochActive(requestEpoch)) ? out : null;
     }
 
     public void getUserBookshelves(final ApiCallback<List<BookshelfInfo>> callback) {
@@ -5532,10 +5565,10 @@ public class YandexBooksApiClient {
             try {
                 resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
                 int code = resp.code();
-                if (code == 401) { checkAuthExpired(401, null, requestEpoch); break; }
+                if (code == 401) { checkAuthExpired(401, null, requestEpoch); return null; }
                 if (!resp.isSuccessful()) {
                     com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "fetchUserBookshelvesSync /profile p=" + page + " http=" + code);
-                    break;
+                    return null;
                 }
                 anyOk = true;
                 String body = resp.body() != null ? resp.body().string() : "";
@@ -5554,12 +5587,12 @@ public class YandexBooksApiClient {
                 }
                 if (rawAdded == 0 || arr.length() < 20) break;
             } catch (Exception e) {
-                return anyOk ? out : null;
+                return null;
             } finally {
                 if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
-        return anyOk ? out : null;
+        return (anyOk && isEpochActive(requestEpoch)) ? out : null;
     }
 
     public void getFollowedBookshelves(final ApiCallback<List<BookshelfInfo>> callback) {
@@ -6236,8 +6269,8 @@ public class YandexBooksApiClient {
             try {
                 String url = BASE_URL + "/users/" + encLogin + "/series/following?per_page=50&page=" + page;
                 resp = httpClient.newCall(createAuthRequestBuilder(url).get().build()).execute();
-                if (resp.code() == 401) { checkAuthExpired(401, null, requestEpoch); break; }
-                if (!resp.isSuccessful()) break;
+                if (resp.code() == 401) { checkAuthExpired(401, null, requestEpoch); return null; }
+                if (!resp.isSuccessful()) return null;
                 anyOk = true;
                 String body = resp.body() != null ? resp.body().string() : "";
                 JSONArray arr = new JSONObject(body).optJSONArray("series");
@@ -6255,12 +6288,12 @@ public class YandexBooksApiClient {
                 }
                 if (rawAdded == 0) break;
             } catch (Exception e) {
-                return anyOk ? out : null;
+                return null;
             } finally {
                 if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
-        return anyOk ? out : null;
+        return (anyOk && isEpochActive(requestEpoch)) ? out : null;
     }
 
     public void getFollowedSeries(final ApiCallback<List<SeriesDetails>> callback) {
@@ -6477,6 +6510,7 @@ public class YandexBooksApiClient {
                 String url = BASE_URL + opPath + "?changes_count=" + cursor;
                 Request req = createAuthRequestBuilder(url).get().build();
                 resp = httpClient.newCall(req).execute();
+                if (!isEpochActive(epoch)) return false;
                 int code = resp.code();
                 if (code == 401) {
                     checkAuthExpired(code, null, epoch);
@@ -6578,7 +6612,7 @@ public class YandexBooksApiClient {
                 if (resp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(resp);
             }
         }
-        boolean restCompletedCleanly = completedCleanly;
+        boolean restCompletedCleanly = completedCleanly && isEpochActive(epoch);
         if (restCompletedCleanly && maxSeenChanges > startChangesCount) {
             db.updateMaxLibraryChangesCount(maxSeenChanges);
         }
@@ -6591,7 +6625,7 @@ public class YandexBooksApiClient {
                 completedCleanly = true;
             }
         }
-        if (restCompletedCleanly && fullSync && activeSnapshotUuids != null && !activeSnapshotUuids.isEmpty()) {
+        if (restCompletedCleanly && fullSync && isEpochActive(epoch) && activeSnapshotUuids != null && !activeSnapshotUuids.isEmpty()) {
             List<String> pruned = db.pruneCatalogBooksAbsentFromSnapshot(activeSnapshotUuids);
             if (pruned != null && !pruned.isEmpty()) {
                 appliedCount += pruned.size();
@@ -6651,25 +6685,37 @@ public class YandexBooksApiClient {
                 JSONArray aArr = aRoot.optJSONArray("audio_cards");
                 if (aArr == null || aArr.length() == 0) break;
                 long maxAudioChanges = audioCursor;
+                boolean hitAudioDetailCap = false;
                 for (int i = 0; i < aArr.length(); i++) {
                     JSONObject ac = aArr.optJSONObject(i);
                     if (ac == null) continue;
                     audioRawTotal++;
                     long cc = ac.optLong("changes_count", 0L);
-                    if (cc > maxAudioChanges) maxAudioChanges = cc;
-                    if (cc > maxAudioSeen) maxAudioSeen = cc;
                     String stateRaw = optCleanString(ac, "state").toLowerCase(Locale.US);
-                    if ("removed".equals(stateRaw) || ac.optBoolean("removed", false)) continue;
+                    if ("removed".equals(stateRaw) || ac.optBoolean("removed", false)) {
+                        if (cc > maxAudioChanges) maxAudioChanges = cc;
+                        if (cc > maxAudioSeen) maxAudioSeen = cc;
+                        continue;
+                    }
                     JSONObject abObj = ac.optJSONObject("audiobook");
                     if (abObj == null) abObj = ac.optJSONObject("audio_book");
                     String abUuid = optCleanString(ac, "audiobook_uuid");
                     if (abUuid.isEmpty() && abObj != null) abUuid = optCleanString(abObj, "uuid");
-                    if (abUuid.isEmpty() || !localChecked.add(abUuid)) continue;
-                    if (detailFetchCount >= 60) break;
+                    if (abUuid.isEmpty() || !localChecked.add(abUuid)) {
+                        if (cc > maxAudioChanges) maxAudioChanges = cc;
+                        if (cc > maxAudioSeen) maxAudioSeen = cc;
+                        continue;
+                    }
+                    if (detailFetchCount >= 60) {
+                        hitAudioDetailCap = true;
+                        break;
+                    }
                     detailFetchCount++;
                     List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(abUuid, abObj);
                     if (linked.isEmpty()) {
                         audioOnlyCount++;
+                        if (cc > maxAudioChanges) maxAudioChanges = cc;
+                        if (cc > maxAudioSeen) maxAudioSeen = cc;
                         continue;
                     }
                     String mappedShelf = "to_read";
@@ -6677,12 +6723,17 @@ public class YandexBooksApiClient {
                     else if ("finished".equals(stateRaw)) mappedShelf = "done";
                     long accessedSec = ac.optLong("accessed_at", ac.optLong("updated_at", 0L));
                     long cardTsMs = accessedSec > 10_000_000_000L ? accessedSec : accessedSec * 1000L;
+                    boolean cardCompleted = true;
                     for (int li = 0; li < linked.size(); li++) {
                         String textUuid = linked.get(li);
                         if (textUuid == null || textUuid.isEmpty()) continue;
                         if (snapshotUuidsOut != null && snapshotUuidsOut.contains(textUuid)) continue;
                         if (snapshotUuidsOut == null && db.getBookByUuid(textUuid) != null) continue;
-                        if (detailFetchCount >= 60) break;
+                        if (detailFetchCount >= 60) {
+                            cardCompleted = false;
+                            hitAudioDetailCap = true;
+                            break;
+                        }
                         detailFetchCount++;
                         BookLookupResult lr = fetchBookDetailsForRecoverySync(textUuid);
                         Book tb = lr.book;
@@ -6697,8 +6748,11 @@ public class YandexBooksApiClient {
                             audioLinkedAdded++;
                         }
                     }
+                    if (!cardCompleted) break;
+                    if (cc > maxAudioChanges) maxAudioChanges = cc;
+                    if (cc > maxAudioSeen) maxAudioSeen = cc;
                 }
-                if (maxAudioChanges <= audioCursor) break;
+                if (hitAudioDetailCap || maxAudioChanges <= audioCursor) break;
                 audioCursor = maxAudioChanges;
             } catch (Throwable ignored) {
                 break;
@@ -6974,6 +7028,7 @@ public class YandexBooksApiClient {
                 Request delReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + delCardId)
                         .delete().build();
                 delResp = httpClient.newCall(delReq).execute();
+                if (!isEpochActive(epoch)) return false;
                 int code = delResp.code();
                 if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
                 if (delResp.isSuccessful() || code == 404) {
@@ -7009,6 +7064,7 @@ public class YandexBooksApiClient {
                 Request req = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
                         .post(RequestBody.create(JSON_MEDIA_TYPE, postBody.toString())).build();
                 postResp = httpClient.newCall(req).execute();
+                if (!isEpochActive(epoch)) return false;
                 int code = postResp.code();
                 if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
                 String body = postResp.body() != null ? postResp.body().string() : "";
@@ -7066,6 +7122,7 @@ public class YandexBooksApiClient {
                     Request req = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + cardId)
                             .put(RequestBody.create(JSON_MEDIA_TYPE, putBody.toString())).build();
                     putResp = httpClient.newCall(req).execute();
+                    if (!isEpochActive(epoch)) return false;
                     int code = putResp.code();
                     if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
                     if (code == 404) {
@@ -7143,6 +7200,7 @@ public class YandexBooksApiClient {
             JSONArray progArr = new JSONArray();
             java.util.Map<String, String> resolvedDocCache = new java.util.HashMap<>();
             for (int i = 0; i < batch.size(); i++) {
+                if (!isEpochActive(epoch)) return res;
                 DatabaseHelper.ReadingOutboxRow row = batch.get(i);
                 if (row == null || row.bookUuid == null || row.bookUuid.isEmpty()) continue;
                 String docUuid = row.documentUuid;
@@ -7220,7 +7278,7 @@ public class YandexBooksApiClient {
                         continue;
                     }
                     if (res.httpCode >= 400 && res.httpCode < 500) {
-                        if (res.httpCode == 403 || res.httpCode == 429) {
+                        if (res.httpCode == 403 || res.httpCode == 429 || res.httpCode == 408 || res.httpCode == 404) {
                             sawServerError = true;
                             continue;
                         }
@@ -7229,7 +7287,11 @@ public class YandexBooksApiClient {
                             res.isClientRejected = true;
                             return res;
                         }
-                        sawClientRejected = true;
+                        if (!sawNetworkError) {
+                            sawClientRejected = true;
+                        } else {
+                            sawServerError = true;
+                        }
                         continue;
                     }
                     String trimmed = bodyStr != null ? bodyStr.trim() : "";
@@ -7353,7 +7415,7 @@ public class YandexBooksApiClient {
                 return false;
             }
         }
-        if (!reachedEnd) {
+        if (!reachedEnd || !isEpochActive(epoch)) {
             return false;
         }
         if (lastServerTs != null && !lastServerTs.isEmpty()) {

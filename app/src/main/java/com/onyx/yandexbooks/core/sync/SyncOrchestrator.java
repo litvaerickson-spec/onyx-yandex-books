@@ -248,6 +248,22 @@ public class SyncOrchestrator {
                                 }
                             }
                         });
+                    } else {
+                        executor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isNetworkConnected(ctx) || !new TokenStorage(ctx).isAuthorized()) return;
+                                DatabaseHelper db = DatabaseHelper.getInstance(ctx);
+                                if (!db.getPendingBooksForPush().isEmpty() || db.getReadingOutboxCount() > 0) {
+                                    DiagLogger.i(TAG, "Connectivity transition with pending items -> FLUSH_UPDATES");
+                                    mainHandler.removeCallbacks(flushDebounceRunnable);
+                                    if (!pendingFull.get()) {
+                                        pendingFlush.set(true);
+                                    }
+                                    scheduleWorker();
+                                }
+                            }
+                        });
                     }
                 }
             }, filter);
@@ -299,6 +315,9 @@ public class SyncOrchestrator {
             }
             return;
         }
+        mainHandler.removeCallbacks(flushDebounceRunnable);
+        pendingForceFull.set(true);
+        pendingFull.set(true);
         if (listener != null) {
             manualListeners.add(listener);
             mainHandler.post(new Runnable() {
@@ -308,9 +327,6 @@ public class SyncOrchestrator {
                 }
             });
         }
-        mainHandler.removeCallbacks(flushDebounceRunnable);
-        pendingForceFull.set(true);
-        pendingFull.set(true);
         scheduleWorker();
     }
 
@@ -355,8 +371,10 @@ public class SyncOrchestrator {
     public void resetForLogout() {
         mainHandler.removeCallbacks(flushDebounceRunnable);
         pendingFull.set(false);
+        pendingForceFull.set(false);
         pendingFlush.set(false);
         pendingDirty.set(false);
+        manualListeners.clear();
         resetRecentSavesForLogout();
     }
 
@@ -820,7 +838,7 @@ public class SyncOrchestrator {
                     if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
                         finishManualListeners(new SyncSummary(false, doForceFull, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                 "Сессия устарела, войдите в аккаунт повторно."));
-                        return false;
+                        return pendingFull.get() || pendingFlush.get() || pendingDirty.get();
                     }
 
                     // 2. REST Push локальных pending-карточек (DELETE -> POST+422 -> PUT + 3-way merge)
@@ -838,7 +856,7 @@ public class SyncOrchestrator {
                         finishManualListeners(new SyncSummary(false, doForceFull, localPushedCount,
                                 libAppliedCount.get(), progAppliedCount.get(), 0, 0, 0, 0, 0, 0, 0, 0,
                                 "Сессия устарела, войдите в аккаунт повторно."));
-                        return false;
+                        return pendingFull.get() || pendingFlush.get() || pendingDirty.get();
                     }
 
                     // 3. Progress V3: PUSH строго до PULL
@@ -871,7 +889,7 @@ public class SyncOrchestrator {
                 cycleError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
             }
 
-            if ((doForceFull || !manualListeners.isEmpty()) && !pendingFull.get()) {
+            if (doForceFull && !pendingForceFull.get()) {
                 int allCnt = db.getBooksCountByShelf("all");
                 int readCnt = db.getBooksCountByShelf("reading");
                 int toReadCnt = db.getBooksCountByShelf("to_read");

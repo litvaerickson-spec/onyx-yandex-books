@@ -136,6 +136,26 @@ public final class AppExecutors {
         return networkExecutor;
     }
 
+    /**
+     * Выполняет задачу в сетевом пуле и возвращает false только при фактическом сбросе очереди.
+     */
+    public boolean tryExecuteNetwork(final Runnable task) {
+        if (task == null) return false;
+        final boolean[] executedOrQueued = new boolean[]{true};
+        try {
+            if (networkExecutor instanceof ThreadPoolExecutor) {
+                ThreadPoolExecutor tpe = (ThreadPoolExecutor) networkExecutor;
+                if (tpe.isShutdown() || tpe.getQueue().remainingCapacity() == 0 && tpe.getActiveCount() >= tpe.getMaximumPoolSize()) {
+                    return false;
+                }
+            }
+            networkExecutor.execute(task);
+            return executedOrQueued[0];
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public ExecutorService downloads() {
         return downloadsExecutor;
     }

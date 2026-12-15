@@ -135,6 +135,17 @@ public class ProgressOutboxController {
         }
     }
 
+    public long getPendingTimespentMs() {
+        long elapsedNowMs = SystemClock.elapsedRealtime();
+        synchronized (trackingLock) {
+            long total = accumulatedOutboxMs;
+            if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {
+                total += Math.max(0L, elapsedNowMs - resumeAnchorElapsedMs);
+            }
+            return total;
+        }
+    }
+
     public long getCumulativeBookActiveMs() {
         synchronized (trackingLock) {
             long live = 0L;
@@ -370,7 +381,10 @@ public class ProgressOutboxController {
         }
         for (java.util.Map.Entry<String, Long> e : maxTsByBook.entrySet()) {
             db.markProgressSynced(e.getKey(), e.getValue());
-            db.removeFromSyncQueue(e.getKey());
+            com.onyx.yandexbooks.core.api.models.ReadingProgress latest = db.getProgress(e.getKey());
+            if (latest == null || latest.getTimestamp() <= e.getValue()) {
+                db.removeFromSyncQueue(e.getKey());
+            }
         }
         db.deleteReadingOutboxByIds(ids);
     }
