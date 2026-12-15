@@ -614,7 +614,9 @@ public class AuthWebViewActivity extends Activity {
                             .url("https://" + host + "/")
                             .head()
                             .build();
-                    try (okhttp3.Response resp = HttpClientFactory.getFastClient().newCall(req).execute()) {
+                    okhttp3.Response resp = null;
+                    try {
+                        resp = HttpClientFactory.getFastClient().newCall(req).execute();
                         okhttp3.Handshake hs = resp.handshake();
                         if (hs != null && hs.peerCertificates() != null && !hs.peerCertificates().isEmpty()) {
                             java.security.cert.Certificate peerLeaf = hs.peerCertificates().get(0);
@@ -623,6 +625,10 @@ public class AuthWebViewActivity extends Activity {
                                 byte[] actual = peerLeaf.getEncoded();
                                 verified = java.util.Arrays.equals(expected, actual);
                             }
+                        }
+                    } finally {
+                        if (resp != null) {
+                            resp.close();
                         }
                     }
                 } catch (Throwable t) {

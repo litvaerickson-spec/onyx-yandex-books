@@ -241,7 +241,7 @@ public class TextPaginator {
         }
     }
 
-    public static final class StyleMeasurer implements TeXHyphenator.TextWidthMeasurer {
+    public static class StyleMeasurer implements TeXHyphenator.TextWidthMeasurer {
         private final Paint workPaint;
         private final Typeface baseTypeface;
         private final Typeface explicitBoldTf;
@@ -254,6 +254,16 @@ public class TextPaginator {
         private int currentStyle = -1;
         private float currentScale = -1f;
         private float cachedSpaceWidth = -1f;
+
+        protected StyleMeasurer() {
+            this.workPaint = null;
+            this.baseTextSize = 18f;
+            this.baseFakeBold = false;
+            this.baseTypeface = null;
+            this.explicitBoldTf = null;
+            this.explicitItalicTf = null;
+            this.explicitBoldItalicTf = null;
+        }
 
         public StyleMeasurer(Paint templatePaint) {
             this(templatePaint, null, null, null);
@@ -307,7 +317,12 @@ public class TextPaginator {
             return resolved;
         }
 
-        void prepare(int style, float fontScale) {
+        protected void prepare(int style, float fontScale) {
+            if (workPaint == null) {
+                currentStyle = style;
+                currentScale = fontScale;
+                return;
+            }
             if (style == currentStyle && Math.abs(fontScale - currentScale) < 0.001f) {
                 return;
             }
@@ -330,8 +345,10 @@ public class TextPaginator {
                 Typeface derived = getCachedTypeface(bold, italic, mono);
                 workPaint.setTypeface(derived);
                 if (!mono && baseTypeface != null && derived != null) {
-                    boolean hasExplicitBold = (derived == explicitBoldTf || derived == explicitBoldItalicTf);
-                    boolean hasExplicitItalic = (derived == explicitItalicTf || derived == explicitBoldItalicTf);
+                    boolean hasExplicitBold = (explicitBoldTf != null && derived.equals(explicitBoldTf))
+                            || (explicitBoldItalicTf != null && derived.equals(explicitBoldItalicTf));
+                    boolean hasExplicitItalic = (explicitItalicTf != null && derived.equals(explicitItalicTf))
+                            || (explicitBoldItalicTf != null && derived.equals(explicitBoldItalicTf));
                     if (bold && !hasExplicitBold && !derived.isBold()) {
                         workPaint.setFakeBoldText(true);
                     }
@@ -342,8 +359,17 @@ public class TextPaginator {
             } catch (Throwable ignored) {}
         }
 
-        float measurePiece(WordPiece piece, float fontScale) {
+        protected float getBaseFontHeight() {
+            if (workPaint == null) return 22f;
+            Paint.FontMetrics fm = workPaint.getFontMetrics();
+            return Math.max(10f, fm.bottom - fm.top);
+        }
+
+        protected float measurePiece(WordPiece piece, float fontScale) {
             prepare(piece.style, fontScale);
+            if (workPaint == null) {
+                return measureWidth(piece.text);
+            }
             if (piece.text.length() <= 32) {
                 String cacheKey = piece.style + "_" + Float.floatToRawIntBits(fontScale) + "_" + piece.text;
                 Float cached = textWidthCache.get(cacheKey);
@@ -373,27 +399,27 @@ public class TextPaginator {
             return w;
         }
 
-        float measureSpace(int baseStyle, float fontScale) {
+        protected float measureSpace(int baseStyle, float fontScale) {
             prepare(baseStyle, fontScale);
             if (cachedSpaceWidth < 0f) {
-                cachedSpaceWidth = workPaint.measureText(" ");
+                cachedSpaceWidth = measureWidth(" ");
             }
             return cachedSpaceWidth;
         }
 
-        float measureLineRuns(List<LineRun> runs, float fontScale) {
+        protected float measureLineRuns(List<LineRun> runs, float fontScale) {
             float w = 0f;
             for (int i = 0; i < runs.size(); i++) {
                 LineRun r = runs.get(i);
                 prepare(r.style, fontScale);
-                w += workPaint.measureText(r.text);
+                w += measureWidth(r.text);
             }
             return w;
         }
 
         @Override
         public float measureWidth(String text) {
-            return workPaint.measureText(text);
+            return workPaint != null ? workPaint.measureText(text) : (text != null ? text.length() * 10f : 0f);
         }
     }
 
@@ -521,8 +547,21 @@ public class TextPaginator {
         float availableWidth = Math.max(40f, screenWidth - config.getPaddingLeftPx() - config.getPaddingRightPx() - 2f);
         float rawAvailableHeight = Math.max(40f, screenHeight - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx());
 
-        Paint.FontMetrics fm = paint.getFontMetrics();
-        float rawFontHeight = Math.max(10f, fm.bottom - fm.top);
+        final float fmTop;
+        final float fmBottom;
+        final float rawFontHeight;
+        if (paint != null) {
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            fmTop = fm.top;
+            fmBottom = fm.bottom;
+            rawFontHeight = Math.max(10f, fm.bottom - fm.top);
+        } else if (sharedMeasurer != null) {
+            rawFontHeight = sharedMeasurer.getBaseFontHeight();
+            fmTop = -rawFontHeight * 0.78f;
+            fmBottom = rawFontHeight * 0.22f;
+        } else {
+            throw new IllegalArgumentException("Either paint or sharedMeasurer must be non-null");
+        }
         float effLineMult = Math.max(0.75f, config.getLineSpacingMultiplier());
         float baseLineHeight = Math.max(rawFontHeight * 0.72f, rawFontHeight * effLineMult);
         // При сжатом межстрочном интервале (< 1.0) последняя строка выступает ниже своего шага сетки на (rawFontHeight - baseLineHeight)
@@ -686,7 +725,7 @@ public class TextPaginator {
             float extraBottomPx = (isHeading || header.spaceBottom || isQuote) ? baseLineHeight * (isHeading ? 0.26f : 0.20f) : 0f;
             float thisLineHeight = baseLineHeight * fontScale;
             float fontScaleBottomExtra = (fontScale > 1.0f)
-                    ? Math.max(0f, (-fm.top + fm.bottom * fontScale) - (thisLineHeight + overhangReserve))
+                    ? Math.max(0f, (-fmTop + fmBottom * fontScale) - (thisLineHeight + overhangReserve))
                     : 0f;
 
             // Защита от "висячего заголовка" в самом низу страницы

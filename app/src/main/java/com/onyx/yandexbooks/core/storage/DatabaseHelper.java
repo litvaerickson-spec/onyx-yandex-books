@@ -3522,6 +3522,13 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         public String backupPath;
     }
 
+    public static boolean shouldSkipEmptyDbBackupOverwrite(int localBooksCount, java.io.File existingBackupDb) {
+        return localBooksCount <= 0
+                && existingBackupDb != null
+                && existingBackupDb.exists()
+                && existingBackupDb.length() > 16L;
+    }
+
     /**
      * Экспортирует полную резервную копию базы данных SQLite, токена авторизации и настроек
      * в общую папку /sdcard/Books/YandexBooks/backup/ и возвращает проверенную сводку (Zero Data Loss).
@@ -3566,7 +3573,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             java.io.File dbFile = context.getDatabasePath(DATABASE_NAME);
             java.io.File dstDb = new java.io.File(backupDir, DATABASE_NAME);
             java.io.File dstDbTmp = new java.io.File(backupDir, DATABASE_NAME + ".tmp");
-            if (summary.booksCount == 0 && dstDb.exists() && dstDb.length() > 16L) {
+            if (shouldSkipEmptyDbBackupOverwrite(summary.booksCount, dstDb)) {
                 com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup skipped: local DB is empty while non-empty backup exists");
                 return summary;
             }

@@ -145,7 +145,7 @@ public final class AppExecutors {
         try {
             if (networkExecutor instanceof ThreadPoolExecutor) {
                 ThreadPoolExecutor tpe = (ThreadPoolExecutor) networkExecutor;
-                if (tpe.isShutdown() || tpe.getQueue().remainingCapacity() == 0 && tpe.getActiveCount() >= tpe.getMaximumPoolSize()) {
+                if (tpe.isShutdown() || (tpe.getQueue().remainingCapacity() == 0 && tpe.getActiveCount() >= tpe.getMaximumPoolSize())) {
                     return false;
                 }
             }

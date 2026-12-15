@@ -2997,10 +2997,12 @@ def test_v1519_beta_ota_update_reliability():
     assert "parseReleaseFromJson" in updater_code
     print(" - AppUpdateManager: мульти-стратегический поиск (Releases List + raw version.json + Latest): OK")
 
-    # 2. Проверка installApk: обход StrictMode FileUriExposedException и флаги
-    assert "disableDeathOnFileUriExposure" in updater_code
+    # 2. Проверка installApk: безопасный content:// URI через LocalFileProvider (Android 7.0+) без StrictMode-хака
+    assert "disableDeathOnFileUriExposure" not in updater_code
+    assert "LocalFileProvider.getUriForFile" in updater_code
+    assert "SDK_INT >= 24" in updater_code
     assert "FLAG_GRANT_READ_URI_PERMISSION" in updater_code
-    print(" - AppUpdateManager.installApk: обход StrictMode на Android 7.0+ и права чтения: OK")
+    print(" - AppUpdateManager.installApk: безопасный content:// FileProvider на Android 7.0+ и права чтения: OK")
 
     # 3. Проверка MainActivity: ConnectivityReceiver и автопроверка при подключении Wi-Fi
     main_file = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
@@ -3327,7 +3329,7 @@ def test_v161_beta_rollback_android14_omnibus_and_ergonomics():
     for k in ("showReleaseArchiveDialog", "fetchAllReleases", "confirmAndPerformDowngrade", "resolveWritableDownloadDir", "LocalFileProvider.getUriForFile", "per_page=50"):
         assert k in upd, k
     dbh = rd(jb + "core/storage/DatabaseHelper.java")
-    for k in ("exportBackupToPublicStorage", "restoreBackupFromPublicStorageIfNeeded", "onDowngrade", "wal_checkpoint(FULL)"):
+    for k in ("exportBackupToPublicStorage", "restoreBackupFromPublicStorageIfNeeded", "onDowngrade", "wal_checkpoint(TRUNCATE)"):
         assert k in dbh, k
     item = rd("app/src/main/res/layout/item_book.xml")
     assert "64dp" not in item and "wrap_content" in item and 'android:minWidth="74dp"' in item
@@ -3397,7 +3399,7 @@ def test_v162_beta_appearance_footer_markdown_and_rollback():
     assert expected_label in mn or "getCurrentVersionName(this)" in mn, f"{expected_label} missing in MainActivity.java"
 
     dbh = rd(jb + "core/storage/DatabaseHelper.java")
-    for k in ("class BackupSummary", "exportBackupWithSummary", "wal_checkpoint(FULL)"):
+    for k in ("class BackupSummary", "exportBackupWithSummary", "wal_checkpoint(TRUNCATE)"):
         assert k in dbh, k
 
     upd = rd(jb + "core/update/AppUpdateManager.java")
@@ -3688,7 +3690,7 @@ def test_v167_beta_dither_footnotes_edge_brightness_and_optional_audio():
 
     # 2. Модуль 6: Дизеринг Флойда-Стейнберга (16 градаций E-Ink)
     ed = rd(jb + "core/ui/EinkDitherer.java")
-    for k in ("applyFloydSteinbergDither", "(oldVal + 8) / 17", "level * 17", "2000000L"):
+    for k in ("applyFloydSteinbergDither", "(oldVal + 8) / 17", "level * 17", "1_500_000L"):
         assert k in ed, f"В EinkDitherer.java отсутствует {k}"
     # Математическая проверка квантования в 16 уровней серого (шаг 17)
     levels = sorted({min(15, max(0, (v + 8) // 17)) * 17 for v in range(256)})
@@ -4325,7 +4327,7 @@ def test_v204_stable_toc_vignettes_speed_sync():
     assert "countPlainChars(" in ef and '"title".equals(lowerCls.trim())' in ef
     assert "warmupImageDimensionsFromEpub" in cm and "getImageDimensionsFromEpub" in cm and "inJustDecodeBounds" in cm
     assert "interface ImageDimensionProvider" in tp and "inlineImagePath" in tp
-    assert "countPagesOnlyCancellable" in tp and "public static final class StyleMeasurer" in tp
+    assert "countPagesOnlyCancellable" in tp and "public static class StyleMeasurer" in tp
     assert "inlineImagePaint" in rc and "onlyLine.inlineImagePath == null" in rc and "imgTopY" in rc
 
     assert "setImageDimensionProvider" in ra and "warmupImageDimensionsFromEpub" in ra
@@ -6186,7 +6188,7 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     assert 'Log.i(TAG, "updateBookShelfState PUT " + apiState + " code=" + putResp.code() + " confirmed=" + stateConfirmed);' in api_src
 
     # 4. Фоновый автозапрос /profile/uploads и сверка удалений (DatabaseHelper + MainActivity + ApiClient)
-    assert "boolean anyEndpointWorked = uploadsEndpointWorked;" in api_src
+    assert "boolean anyEndpointWorked = uploadsOk;" in api_src
     assert 'BASE_URL + "/profile/uploads/" + cardIdHint' in api_src
     assert "public synchronized int reconcileUserUploadedBooks(" in db_src
     main_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
@@ -6230,9 +6232,9 @@ def test_v214_stage1_upload_flag_and_sync_fixes():
 
     # 2. fetchUserUploadedBooks всегда добирает /profile/books даже при непустом /profile/uploads
     fetch_slice = api_src[api_src.find("public void fetchUserUploadedBooks("):api_src.find("private boolean fetchPaginatedUserBooksSync(")]
-    assert 'if (!uploadsEndpointWorked || collected.isEmpty()) {\n                        if (fetchPaginatedUserBooksSync(BASE_URL + "/profile/books"' not in fetch_slice, \
+    assert 'if (!uploadsOk || collected.isEmpty()) {\n                        if (fetchPaginatedUserBooksSync(BASE_URL + "/profile/books"' not in fetch_slice, \
         "/profile/books должен опрашиваться независимо от /profile/uploads"
-    assert 'fetchPaginatedUserBooksSync(BASE_URL + "/profile/books", true, collected, seenUuids)' in fetch_slice
+    assert 'fetchPaginatedUserBooksSync(BASE_URL + "/profile/books", true, collected, seenUuids, requestEpoch)' in fetch_slice
 
     # 3. reconcileUserUploadedBooks исцеляет ошибочно помеченные каталожные книги без удаления
     rec_slice = db_src[db_src.find("public synchronized int reconcileUserUploadedBooks("):db_src.find("public synchronized java.util.List<String[]> reconcileCloudCatalogBooks(")]
@@ -6556,6 +6558,8 @@ def test_server_time_clock_and_api17_iso8601():
              "package com.onyx.yandexbooks.core.diag; public class DiagLogger { public static void w(String t, String m) {} public static void i(String t, String m) {} }"),
             ("com/onyx/yandexbooks/core/storage/DatabaseHelper.java",
              "package com.onyx.yandexbooks.core.storage; public class DatabaseHelper { public static DatabaseHelper getInstance(Object c) { return null; } public String getSyncMeta(String k, String d) { return d; } public void setSyncMeta(String k, String v) {} }"),
+            ("android/os/SystemClock.java",
+             "package android.os; public final class SystemClock { public static long elapsedRealtime() { return 1000000L; } }"),
         ]:
             fp = os.path.join(tmp_dir, rel_stub)
             os.makedirs(os.path.dirname(fp), exist_ok=True)
@@ -6599,6 +6603,7 @@ public class ClockProbe {
         clk_java = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/network/ServerTimeClock.java")
         subprocess.check_call([
             "javac", "-d", classes_dir,
+            os.path.join(tmp_dir, "android/os/SystemClock.java"),
             os.path.join(tmp_dir, "com/onyx/yandexbooks/YandexBooksApp.java"),
             os.path.join(tmp_dir, "com/onyx/yandexbooks/core/diag/DiagLogger.java"),
             os.path.join(tmp_dir, "com/onyx/yandexbooks/core/storage/DatabaseHelper.java"),
@@ -6624,10 +6629,10 @@ def test_foreground_resume_15min_and_saving_gate():
     assert ("(elapsedNow - lastBackgroundElapsedMs) >= 900_000L" in ra_src
             or "ReaderSessionFSM.shouldQuickSyncOnResume(" in ra_src)
     fg_fn = ra_src.split("private void triggerForegroundResumeQuickSync()")[1].split("@Override\n    protected void onPause()")[0]
-    assert "outbox.acquireSavingGate();" in fg_fn
+    assert "outbox.acquireSavingGateToken();" in fg_fn
     assert "localDoc.equals(remote.getDocumentUuid())" in fg_fn
     assert "remote.getTimestamp() >= localTs" in fg_fn
-    assert "outbox.releaseSavingGate();" in fg_fn and "} finally {" in fg_fn
+    assert "outbox.releaseSavingGate(gateToken);" in fg_fn and "} finally {" in fg_fn
     print("✅ Тест 96 (простой >= 15 мин quick-sync 3 с, SavingGate в finally и сверка documentUuid) успешно пройден!")
 
 

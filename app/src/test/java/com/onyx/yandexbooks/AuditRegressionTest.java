@@ -1,0 +1,338 @@
+package com.onyx.yandexbooks;
+
+import com.onyx.yandexbooks.core.api.models.Book;
+import com.onyx.yandexbooks.core.diag.DiagSanitizer;
+import com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard;
+import com.onyx.yandexbooks.core.epub.EpubFormatting;
+import com.onyx.yandexbooks.core.epub.EpubParser;
+import com.onyx.yandexbooks.core.network.ServerTimeClock;
+import com.onyx.yandexbooks.core.storage.DatabaseHelper;
+import com.onyx.yandexbooks.core.storage.dao.DatabaseSchemaManager;
+import com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator;
+import com.onyx.yandexbooks.core.sync.ProgressOutboxController;
+import com.onyx.yandexbooks.core.sync.SyncEngineFSM;
+import com.onyx.yandexbooks.core.typography.TextPaginator;
+import com.onyx.yandexbooks.core.typography.TypographyConfig;
+import com.onyx.yandexbooks.core.update.AppUpdateManager;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Регрессионные автотесты на все критические дефекты, устраненные в ходе аудита v2.1.0.
+ */
+class AuditRegressionTest {
+
+    private static final class FixedWidthMeasurer extends TextPaginator.StyleMeasurer {
+        private int activeStyle = TextPaginator.STYLE_NORMAL;
+        private float activeScale = 1.0f;
+
+        @Override
+        protected void prepare(int style, float fontScale) {
+            this.activeStyle = style;
+            this.activeScale = fontScale;
+        }
+
+        @Override
+        protected float getBaseFontHeight() {
+            return 22f;
+        }
+
+        @Override
+        public float measureWidth(String text) {
+            if (text == null || text.isEmpty()) return 0f;
+            float charW = ((activeStyle & TextPaginator.STYLE_BOLD) != 0 ? 11.5f : 10f) * activeScale;
+            if ((activeStyle & TextPaginator.STYLE_ITALIC) != 0) {
+                charW *= 1.05f;
+            }
+            return text.length() * charW;
+        }
+    }
+
+    private static void addZipEntry(ZipOutputStream zos, String name, byte[] data) throws Exception {
+        zos.putNextEntry(new ZipEntry(name));
+        zos.write(data);
+        zos.closeEntry();
+    }
+
+    private static File buildMinimalEpub(Path dir, String fileName, boolean includeNav, boolean withDrm,
+                                         boolean fontObfuscationOnly, boolean useRightsXml) throws Exception {
+        File out = dir.resolve(fileName).toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(out))) {
+            addZipEntry(zos, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
+            addZipEntry(zos, "META-INF/container.xml",
+                    ("<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                            + "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>"
+                            + "</container>").getBytes(StandardCharsets.UTF_8));
+            String navItem = includeNav
+                    ? "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
+                    : "";
+            String opf = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                    + "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">"
+                    + "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Test</dc:title></metadata>"
+                    + "<manifest>"
+                    + navItem
+                    + "<item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/>"
+                    + "<item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/>"
+                    + "</manifest>"
+                    + "<spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/></spine>"
+                    + "</package>";
+            addZipEntry(zos, "OEBPS/content.opf", opf.getBytes(StandardCharsets.UTF_8));
+
+            if (includeNav) {
+                String nav = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                        + "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">"
+                        + "<body><nav epub:type=\"toc\"><ol>"
+                        + "<li><span>Часть Первая</span><ol>"
+                        + "<li><a href=\"ch1.xhtml\"><span>Глава 1</span></a><nav><ol><li><a href=\"ch2.xhtml\">Внутренняя</a></li></ol></nav></li>"
+                        + "<li><a href=\"ch2.xhtml\"><span>Глава 2</span></a></li>"
+                        + "</ol></li></ol></nav></body></html>";
+                addZipEntry(zos, "OEBPS/nav.xhtml", nav.getBytes(StandardCharsets.UTF_8));
+            }
+
+            addZipEntry(zos, "OEBPS/ch1.xhtml",
+                    "<html><body><h1>Глава 1</h1><p>Текст первой главы.</p></body></html>".getBytes(StandardCharsets.UTF_8));
+            addZipEntry(zos, "OEBPS/ch2.xhtml",
+                    "<html><body><h1>Глава 2</h1><p>Текст второй главы.</p></body></html>".getBytes(StandardCharsets.UTF_8));
+
+            if (useRightsXml) {
+                addZipEntry(zos, "META-INF/rights.xml", "<rights/>".getBytes(StandardCharsets.UTF_8));
+            }
+            if (withDrm) {
+                String algo = fontObfuscationOnly
+                        ? "http://ns.adobe.com/pdf/enc#RC"
+                        : "http://www.w3.org/2001/04/xmlenc#aes128-cbc";
+                String encXml = "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" "
+                        + "xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\">"
+                        + "<enc:EncryptedData><enc:EncryptionMethod Algorithm=\"" + algo + "\"/>"
+                        + "<enc:CipherData><enc:CipherReference URI=\"OEBPS/ch1.xhtml\"/></enc:CipherData></enc:EncryptedData>"
+                        + "</encryption>";
+                addZipEntry(zos, "META-INF/encryption.xml", encXml.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void paginatorNeverLeavesSingleLetterOrPunctuationWrappedFragment() {
+        TextPaginator paginator = new TextPaginator();
+        FixedWidthMeasurer measurer = new FixedWidthMeasurer();
+        TypographyConfig cfg = new TypographyConfig();
+        cfg.setHyphenationEnabled(false);
+        cfg.setPaddingLeftPx(10);
+        cfg.setPaddingRightPx(10);
+        cfg.setPaddingTopPx(10);
+        cfg.setPaddingBottomPx(10);
+        cfg.setHeaderReservedHeightPx(10);
+        cfg.setFooterReservedHeightPx(10);
+
+        String sample = "огромноедлиннющееслово. «сверхдлиннющееслово» синхрофазотрон.";
+        // Узкий экран заставляет canForceCharSplit переносить сверхдлинное слово посимвольно
+        List<TextPaginator.Page> pages = paginator.paginateCancellable(
+                sample, 130, 800, null, measurer, cfg, new AtomicLong(1L), 1L);
+        assertNotNull(pages);
+        assertFalse(pages.isEmpty());
+        for (TextPaginator.Page page : pages) {
+            for (TextPaginator.Line line : page.lines) {
+                String txt = line.text != null ? line.text.trim() : "";
+                if (txt.isEmpty()) continue;
+                int letters = 0;
+                for (int i = 0; i < txt.length(); i++) {
+                    if (Character.isLetter(txt.charAt(i))) letters++;
+                }
+                assertTrue(letters >= 2, "Forbidden 1-letter wrapped fragment on line: '" + txt + "'");
+            }
+        }
+    }
+
+    @Test
+    void tableCellsAndHtmlEntitiesAndListWrappersRenderCleanly() {
+        String html = "<html><body>"
+                + "<!-- <img src=\"hidden_comment.png\"/> <p>Скрытый комментарий</p> -->"
+                + "<p style=\"margin: 0 2em\">Просто отступ</p>"
+                + "<blockquote>Настоящая цитата</blockquote>"
+                + "<table><caption>Таблица 1</caption>"
+                + "<tr><th>Колонка А</th><th>Колонка Б</th></tr>"
+                + "<tr><td>Значение 1</td><td>Значение 2</td></tr></table>"
+                + "<ul><li><div><p>Вложенный&shy;пункт &ldquo;текст&rdquo; &copy;&thinsp;&mdash;&amp;shy;</p></div></li></ul>"
+                + "<p><a href=\"notes.xhtml#n1\">Первая<br/>Вторая</a></p>"
+                + "</body></html>";
+
+        String rich = EpubFormatting.extractRichHtmlText(html, "OEBPS/ch1.xhtml", null);
+        String clean = EpubFormatting.stripFormattingTokens(rich);
+
+        assertFalse(clean.contains("hidden_comment.png"), "HTML comments must be stripped before image extraction");
+        assertFalse(clean.contains("Скрытый комментарий"));
+        assertFalse(clean.contains("Колонка АКолонка Б"), "Table headers must stay separated");
+        assertFalse(clean.contains("Значение 1Значение 2"), "Table cells must stay separated");
+        assertTrue(clean.contains("Таблица 1"));
+        assertTrue(clean.contains("Вложенныйпункт"), "&shy; must be removed cleanly");
+        assertTrue(clean.contains("&shy;"), "&amp;shy; must not be double-unescaped");
+        assertTrue(clean.contains("“текст”"), "Curly quotes must decode");
+        assertTrue(clean.contains("©"), "Copyright symbol must decode");
+        assertTrue(clean.contains("• Вложенныйпункт"), "<li><div><p> must preserve bullet on first child line");
+        assertFalse(rich.contains(":Q\uE002Просто отступ"), "margin: 0 2em must not create false quote role Q");
+        assertTrue(rich.contains(":Q"), "blockquote must retain quote role Q");
+
+        int linkCount = 0;
+        int pos = 0;
+        while ((pos = rich.indexOf(EpubFormatting.LINK_START, pos)) >= 0) {
+            linkCount++;
+            pos++;
+        }
+        assertEquals(2, linkCount, "Multi-line link across <br/> must keep activeLinkTarget on both lines");
+    }
+
+    @Test
+    void epubNavTreeDrmDetectionAndBomlessUtf16Fb2Work(@TempDir Path tempDir) throws Exception {
+        File navEpub = buildMinimalEpub(tempDir, "nav_nested.epub", true, false, false, false);
+        EpubParser.ParseResult res = EpubParser.parseEpubFull(navEpub);
+        assertNotNull(res);
+        assertFalse(res.drmProtected);
+        assertFalse(res.tocTree.isEmpty(), "Nested <nav> with <li><span> header + <a><span> must parse");
+        EpubParser.TocNode section = res.tocTree.get(0);
+        assertEquals("Часть Первая", section.title);
+        assertFalse(section.children.isEmpty());
+        assertEquals("Часть Первая • Глава 1", section.children.get(0).title);
+        assertFalse(section.children.get(0).children.isEmpty(), "Inner <nav> inside <li> must be parsed");
+        assertEquals("Внутренняя", section.children.get(0).children.get(0).title);
+
+        File drmAes = buildMinimalEpub(tempDir, "drm_aes.epub", false, true, false, false);
+        EpubParser.ParseResult drmRes = EpubParser.parseEpubFull(drmAes);
+        assertTrue(drmRes.drmProtected, "AES encrypted content must be detected as DRM");
+        assertNotNull(drmRes.errorDetail);
+
+        File drmRights = buildMinimalEpub(tempDir, "drm_rights.epub", false, false, false, true);
+        assertTrue(EpubParser.parseEpubFull(drmRights).drmProtected, "META-INF/rights.xml must signal DRM");
+
+        File fontOnly = buildMinimalEpub(tempDir, "fonts_only.epub", false, true, true, false);
+        assertFalse(EpubParser.parseEpubFull(fontOnly).drmProtected, "Font obfuscation alone is not book DRM");
+
+        String fb2 = "<?xml version=\"1.0\" encoding=\"utf-16\"?>"
+                + "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" "
+                + "xmlns:l=\"http://www.w3.org/1999/xlink\">"
+                + "<description><title-info><book-title>Сказка</book-title>"
+                + "<coverpage><image l:href=\"#cov1\"/></coverpage>"
+                + "</title-info></description>"
+                + "<body><section><title><p>Глава 1</p></title>"
+                + "<p><emphasis>Курсив</emphasis> и <strong>Жирный</strong></p>"
+                + "<p><image l:href=\"#cov1\"/></p></section></body>"
+                + "<binary id=\"cov1\" content-type=\"image/png\">AQIDBA==</binary>"
+                + "</FictionBook>";
+        byte[] bomlessUtf16Le = fb2.getBytes(Charset.forName("UTF-16LE"));
+        String decoded = ArchiveSafetyGuard.decodeTextBytes(bomlessUtf16Le);
+        assertTrue(decoded.contains("Сказка"), "BOM-less UTF-16LE must auto-detect cleanly");
+
+        File fb2File = tempDir.resolve("book.fb2").toFile();
+        try (FileOutputStream fos = new FileOutputStream(fb2File)) {
+            fos.write(bomlessUtf16Le);
+        }
+        EpubParser.ParseResult fb2Res = EpubParser.parseEpubFull(fb2File);
+        assertEquals("fb2_bin:cov1", fb2Res.coverImagePath);
+        assertArrayEquals(new byte[]{1, 2, 3, 4}, fb2Res.fb2Binaries.get("cov1"));
+        assertFalse(fb2Res.chapters.isEmpty());
+        assertTrue(fb2Res.chapters.get(0).textContent.contains("[IMG:fb2_bin:cov1]"));
+    }
+
+    @Test
+    void progressOutboxSavingGateSubSecondCarryCapAndClockJump() {
+        ProgressOutboxController outbox = ProgressOutboxController.getInstance();
+        outbox.resetForLogout();
+
+        long t1 = outbox.acquireSavingGateToken();
+        long t2 = outbox.acquireSavingGateToken();
+        assertTrue(outbox.isSavingGateLocked());
+        outbox.releaseSavingGate(t1);
+        assertTrue(outbox.isSavingGateLocked(), "Stale SavingGate token must not release newer gate");
+        outbox.releaseSavingGate(t2);
+        assertFalse(outbox.isSavingGateLocked());
+
+        // Субсекундный остаток не теряется при паузах, а срез жёстко ограничен 30 минутами
+        outbox.resumeTrackingAt(1_000L);
+        long first = outbox.consumeStatsAlignedTimespentMsAt(1_400L); // 400ms
+        assertEquals(0L, first, "Less than 1s must yield 0 stats yet keep 400ms remainder");
+        assertEquals(400L, outbox.getPendingTimespentMsAt(1_400L));
+
+        long second = outbox.consumeStatsAlignedTimespentMsAt(2_100L); // +700ms -> 1100ms total -> 1000ms consumed, 100ms carried
+        assertEquals(1_000L, second);
+        assertEquals(100L, outbox.getPendingTimespentMsAt(2_100L));
+
+        outbox.resumeTrackingAt(10_000L);
+        long capped = outbox.consumeStatsAlignedTimespentMsAt(10_000L + 3_600_000L);
+        assertEquals(1_800_000L, capped, "Single session slice must cap cleanly at 30 min");
+
+        // Monotonic clock jump guard in ServerTimeClock (2h backward system clock jump offline)
+        ServerTimeClock clock = ServerTimeClock.getInstance();
+        clock.resetForLogout();
+        clock.updateFromServerEpochMs(1_700_000_000_000L, 0L, 1_700_000_000_000L);
+        long calAfterJump = clock.calibratedFromSystemMs(1_700_000_000_000L - 7_200_000L);
+        assertTrue(calAfterJump >= 1_700_000_000_000L && calAfterJump <= 1_700_000_010_000L,
+                "Calibrated clock must follow monotonic elapsed time across backward wall-clock jump: " + calAfterJump);
+
+        outbox.resetForLogout();
+        clock.resetForLogout();
+    }
+
+    @Test
+    void syncMergeProtectsReopenAndUserBooksAndDiagnosticsSanitize(@TempDir Path tempDir) throws Exception {
+        // 1. User-uploaded book must never downgrade from user_books to server catalog shelf
+        Book prevUser = new Book("u1", "Lib", "A", "u1");
+        prevUser.setUserBook(true);
+        prevUser.setShelfType("user_books");
+        Book srv = new Book("u1", "Lib", "A", "u1");
+        srv.setShelfType("to_read");
+        SyncEngineFSM.MergeOutcome m1 = SyncEngineFSM.resolvePushResponse3WayMerge(prevUser, prevUser, srv);
+        assertEquals("user_books", m1.shelfType);
+
+        // 2. Reopened finished book (done -> reading with 0%) must keep target shelf/percent against echo done
+        Book prevReopen = new Book("b2", "Title", "A", "b2");
+        prevReopen.setShelfType("reading");
+        prevReopen.setPercent(0.0);
+        Book echoDone = new Book("b2", "Title", "A", "b2");
+        echoDone.setShelfType("done");
+        echoDone.setPercent(100.0);
+        SyncEngineFSM.MergeOutcome m2 = SyncEngineFSM.resolvePushResponse3WayMerge(prevReopen, prevReopen, echoDone);
+        assertEquals("reading", m2.shelfType);
+        assertFalse(m2.applyPercent);
+
+        // 3. DiagSanitizer preserves Java method references Foo::add while redacting tokens/UID/cached_books
+        String raw = "Method Foo::add failed at /data/data/com.onyx.yandexbooks/files/cached_books/abc/ch1.txt "
+                + "{\"auth_token\":\"tok_x\",\"uid\":987654321} ipv6=2001:db8::1";
+        String safe = DiagSanitizer.sanitize(raw);
+        assertTrue(safe.contains("Foo::add"), "Method reference :: must not be corrupted as IPv6: " + safe);
+        assertFalse(safe.contains("tok_x"));
+        assertFalse(safe.contains("987654321"));
+        assertFalse(safe.contains("ch1.txt"));
+        assertTrue(safe.contains("<IPv6>"));
+
+        // 4. Zero-byte free storage must fail OTA check (never bypass via -1L fallback)
+        assertFalse(AppUpdateManager.hasSufficientStorageBytes(0L, 10_000_000L));
+        assertTrue(ReadingStatsCalculator.clampDurationMs(2_400_000L) <= 1_800_000L);
+        assertTrue(DatabaseSchemaManager.COLUMN_MIGRATIONS.size() >= 30);
+        assertTrue(DatabaseSchemaManager.CHAPTERS_COMPOSITE_DDL.contains("PRIMARY KEY (book_uuid, chapter_index)"));
+
+        // 5. Empty local DB must never overwrite existing non-empty public backup file
+        File existingBackup = tempDir.resolve("yandex_books.db").toFile();
+        try (FileOutputStream bfos = new FileOutputStream(existingBackup)) {
+            bfos.write(new byte[64]);
+        }
+        assertTrue(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(0, existingBackup));
+        assertFalse(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(3, existingBackup));
+    }
+}

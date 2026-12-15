@@ -176,7 +176,10 @@ public class ProgressOutboxController {
     }
 
     public long getPendingTimespentMs() {
-        long elapsedNowMs = SystemClock.elapsedRealtime();
+        return getPendingTimespentMsAt(SystemClock.elapsedRealtime());
+    }
+
+    public long getPendingTimespentMsAt(long elapsedNowMs) {
         synchronized (trackingLock) {
             long total = accumulatedOutboxMs;
             if (pauseCounter == 0 && resumeAnchorElapsedMs > 0L) {

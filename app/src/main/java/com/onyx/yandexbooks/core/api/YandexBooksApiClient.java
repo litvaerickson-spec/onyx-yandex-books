@@ -3257,7 +3257,7 @@ public class YandexBooksApiClient {
                 if (card == null) card = json;
                 if (card.has("reading_progress") && !card.isNull("reading_progress")) {
                     double rp = card.optDouble("reading_progress", -1.0);
-                    if (!Double.isNaN(rp) && (rp >= 0.98 && rp <= 1.0 || rp >= 98.0)) {
+                    if (!Double.isNaN(rp) && ((rp >= 0.98 && rp <= 1.0) || rp >= 98.0)) {
                         return false;
                     }
                 }

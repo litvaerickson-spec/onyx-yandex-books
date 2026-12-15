@@ -3039,7 +3039,7 @@ public class EpubParser {
             String plainLine = normalizeForCfiMatch(rawLine);
             if (!plainLine.isEmpty()) {
                 boolean matchedBlock = plainLine.startsWith(probeHead)
-                        || probeHead.startsWith(plainLine) && plainLine.length() >= 12
+                        || (probeHead.startsWith(plainLine) && plainLine.length() >= 12)
                         || (probeHead.length() >= 16 && plainLine.contains(probeHead));
                 boolean matchedInline = !matchedBlock && !inlineHead.isEmpty() && inlineHead.length() >= 12 && plainLine.contains(inlineHead);
                 if (matchedBlock || matchedInline) {
@@ -3098,17 +3098,11 @@ public class EpubParser {
         FileInputStream fis = null;
         try {
             fis = new FileInputStream(file);
-            byte[] head = new byte[1024];
+            byte[] head = new byte[2048];
             int r = fis.read(head);
             if (r <= 0) return false;
-            String s;
-            if (r >= 2 && ((head[0] == (byte) 0xFF && head[1] == (byte) 0xFE)
-                    || (head[0] == (byte) 0xFE && head[1] == (byte) 0xFF))) {
-                String enc = (head[0] == (byte) 0xFE) ? "UTF-16BE" : "UTF-16LE";
-                s = new String(head, 2, r - 2, enc);
-            } else {
-                s = new String(head, 0, r, "ISO-8859-1");
-            }
+            byte[] slice = (r == head.length) ? head : java.util.Arrays.copyOf(head, r);
+            String s = ArchiveSafetyGuard.decodeTextBytes(slice);
             return s.contains("<FictionBook") || s.contains("<fictionbook")
                     || (s.contains("<?xml") && (s.contains("fictionbook") || s.contains("FictionBook")));
         } catch (Throwable ignored) {
