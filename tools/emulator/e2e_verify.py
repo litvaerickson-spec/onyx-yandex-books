@@ -255,6 +255,11 @@ def _run_tests(args):
         shell(f"chmod 771 {prefs_dir}", check=False)
         shell(f"chmod 660 {prefs_dir}/yandex_auth_prefs.xml", check=False)
     shell(f"restorecon -RF {prefs_dir} 2>/dev/null || restorecon -R {prefs_dir} 2>/dev/null || true", check=False)
+    # Ensure no respawned process cached empty SharedPreferences during adb push
+    shell(f"am force-stop {PKG}", check=False)
+    time.sleep(0.8)
+    shell(f"am force-stop {PKG}", check=False)
+    time.sleep(0.4)
 
     # Ensure clean /sdcard/Download and clean DownloadManager DB before rollback test
     shell("setprop debug.ybooks.strict 1", check=False)

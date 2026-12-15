@@ -2,7 +2,7 @@
 
 | Версия         | Файл                                    | Размер       | SHA-256                                                          |
 |----------------|-----------------------------------------|--------------|------------------------------------------------------------------|
-| v2.1.0         | yandex-books-lite-v2.1.0.apk            | 6205625 байт | 5020a93fa4cefec164c92510f6e4afd3db7e38167c8d2003a8397f3bb3f87fed |
+| v2.1.0         | yandex-books-lite-v2.1.0.apk            | 6213817 байт | 2cd4aaa885fd72bbcbcf55a74f06cecc5bfd665a95e59912c0d0421a5bfbee3b |
 | v2.0.14        | yandex-books-lite-v2.0.14.apk           | 6099129 байт | 087d62b21b6026d4e3c785b0a16fb443fe9f8ed4d9b0e88f89e14ff42d00570b |
 | v2.0.13        | yandex-books-lite-v2.0.13.apk           | 6058169 байт | a938e7f55901f55c6af444795cf2ada8edd48c14012c9a5fbc0eb000d3557904 |
 | v2.0.12        | yandex-books-lite-v2.0.12.apk           | 6054073 байт | 9e2a30e03ff7ce868613d62e0ffad79233954a1f1f18ac147b9ba7b5c20ce440 |
