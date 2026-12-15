@@ -207,6 +207,36 @@ public final class ReadingStatsCalculator {
         return Math.min(durationMs, MAX_SLICE_MS);
     }
 
+    public static List<long[]> splitDurationAcrossHours(long endEpochMs, long durationMs) {
+        List<long[]> parts = new ArrayList<>(2);
+        long clamped = clampDurationMs(durationMs);
+        if (clamped <= 0L) return parts;
+        long endMs = endEpochMs > 0L ? endEpochMs : System.currentTimeMillis();
+        long cursor = endMs - clamped;
+        Calendar cal = Calendar.getInstance();
+        int safety = 0;
+        while (cursor < endMs && safety < 48) {
+            safety++;
+            cal.setTimeInMillis(cursor);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            cal.add(Calendar.HOUR_OF_DAY, 1);
+            long nextHourMs = cal.getTimeInMillis();
+            if (nextHourMs <= cursor) {
+                nextHourMs = cursor + 3_600_000L;
+            }
+            long segEnd = Math.min(endMs, nextHourMs);
+            long segDur = segEnd - cursor;
+            if (segDur > 0L) {
+                long sampleTs = (segEnd > cursor) ? (segEnd - 1L) : cursor;
+                parts.add(new long[]{sampleTs, segDur});
+            }
+            cursor = segEnd;
+        }
+        return parts;
+    }
+
     public static String formatDayKey(long epochMs) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(epochMs > 0L ? epochMs : System.currentTimeMillis());
@@ -227,9 +257,10 @@ public final class ReadingStatsCalculator {
         return Math.max(0, Math.min(23, h));
     }
 
-    public static String shiftDayKey(String dayKey, int deltaDays) {
+    public static String shiftDayKey(@Nullable String dayKey, int deltaDays) {
+        if (dayKey == null || dayKey.trim().isEmpty()) return "";
         Calendar cal = parseDayKey(dayKey);
-        if (cal == null) cal = Calendar.getInstance();
+        if (cal == null) return "";
         cal.add(Calendar.DAY_OF_MONTH, deltaDays);
         return formatCalendarDayKey(cal);
     }
@@ -275,7 +306,8 @@ public final class ReadingStatsCalculator {
         return String.valueOf(cal.get(Calendar.DAY_OF_MONTH));
     }
 
-    public static String formatDayDisplayRu(String dayKey) {
+    public static String formatDayDisplayRu(@Nullable String dayKey) {
+        if (dayKey == null) return "";
         Calendar cal = parseDayKey(dayKey);
         if (cal == null) return dayKey;
         String[] dows = {"", "вс", "пн", "вт", "ср", "чт", "пт", "сб"};
@@ -309,26 +341,32 @@ public final class ReadingStatsCalculator {
         return many;
     }
 
-    public static int computeStreakEndingAt(Set<String> activeDayKeys, String targetDayKey) {
-        if (activeDayKeys.isEmpty() || targetDayKey.isEmpty()) return 0;
+    public static int computeStreakEndingAt(@Nullable Set<String> activeDayKeys, @Nullable String targetDayKey) {
+        if (activeDayKeys == null || activeDayKeys.isEmpty() || targetDayKey == null || targetDayKey.isEmpty()) return 0;
         String cur = targetDayKey;
         if (!activeDayKeys.contains(cur)) {
             return 0;
         }
         int streak = 0;
         for (int i = 0; i < 3660; i++) {
-            if (!activeDayKeys.contains(cur)) break;
+            if (cur.isEmpty() || !activeDayKeys.contains(cur)) break;
             streak++;
             cur = shiftDayKey(cur, -1);
         }
         return streak;
     }
 
-    public static int[] computeCurrentAndBestStreak(Set<String> activeDayKeys, String todayKey) {
-        if (activeDayKeys.isEmpty()) return new int[]{0, 0};
-        int curStreak = computeStreakEndingAt(activeDayKeys, todayKey);
+    public static int[] computeCurrentAndBestStreak(@Nullable Set<String> activeDayKeys, @Nullable String todayKey) {
+        if (activeDayKeys == null || activeDayKeys.isEmpty()) return new int[]{0, 0};
+        String safeToday = (todayKey != null && parseDayKey(todayKey) != null)
+                ? todayKey.trim()
+                : formatDayKey(System.currentTimeMillis());
+        int curStreak = computeStreakEndingAt(activeDayKeys, safeToday);
         if (curStreak == 0) {
-            curStreak = computeStreakEndingAt(activeDayKeys, shiftDayKey(todayKey, -1));
+            String yesterday = shiftDayKey(safeToday, -1);
+            if (!yesterday.isEmpty()) {
+                curStreak = computeStreakEndingAt(activeDayKeys, yesterday);
+            }
         }
         List<String> sorted = new ArrayList<>(activeDayKeys);
         Collections.sort(sorted);
@@ -337,7 +375,9 @@ public final class ReadingStatsCalculator {
         String prev = "";
         for (int i = 0; i < sorted.size(); i++) {
             String d = sorted.get(i);
-            if (!prev.isEmpty() && d.equals(shiftDayKey(prev, 1))) {
+            if (d == null || d.isEmpty()) continue;
+            String expectedNext = prev.isEmpty() ? "" : shiftDayKey(prev, 1);
+            if (!expectedNext.isEmpty() && d.equals(expectedNext)) {
                 run++;
             } else {
                 run = 1;
@@ -443,19 +483,22 @@ public final class ReadingStatsCalculator {
 
         int activeCount = activeDays.size();
         long avgMs = activeCount > 0 ? (totalMs / activeCount) : 0L;
-        int[] streaks = computeCurrentAndBestStreak(activeDays, todayKey);
+        String safeTodayKey = (todayKey != null && parseDayKey(todayKey) != null)
+                ? todayKey.trim()
+                : formatDayKey(System.currentTimeMillis());
+        int[] streaks = computeCurrentAndBestStreak(activeDays, safeTodayKey);
 
         // 1. Неделя (последние 7 дней включая todayKey)
         List<ChartPoint> weekSeries = new ArrayList<>(7);
         for (int delta = -6; delta <= 0; delta++) {
-            String dk = shiftDayKey(todayKey, delta);
-            Long v = dailyTotals.get(dk);
+            String dk = shiftDayKey(safeTodayKey, delta);
+            Long v = dk.isEmpty() ? null : dailyTotals.get(dk);
             String label = dk.length() == 10 ? dk.substring(8, 10) : dk;
             weekSeries.add(new ChartPoint(label, v != null ? v : 0L));
         }
 
         // 2. Текущий месяц (дни 1..maxDay)
-        Calendar todayCal = parseDayKey(todayKey);
+        Calendar todayCal = parseDayKey(safeTodayKey);
         if (todayCal == null) todayCal = Calendar.getInstance();
         int yr = todayCal.get(Calendar.YEAR);
         int mo1 = todayCal.get(Calendar.MONTH) + 1;

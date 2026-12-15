@@ -78,7 +78,9 @@ public final class BookmarkQuoteDao {
             cv.put("page_index", pageIndex);
             cv.put("title", title != null ? title : "");
             cv.put("snippet", snippet != null ? snippet : "");
-            cv.put("timestamp", System.currentTimeMillis());
+            long nowMs = System.currentTimeMillis();
+            cv.put("timestamp", nowMs);
+            cv.put("created_at", nowMs);
             return db.insert("bookmarks", null, cv);
         } catch (Exception e) {
             DiagLogger.e(TAG, "Failed to add bookmark", e);
@@ -285,6 +287,7 @@ public final class BookmarkQuoteDao {
                     cq.bookUuid = bookUuid;
                     cq.synced = true;
                     insertQuote(cq);
+                    existing.add(cq);
                 }
             }
         } catch (Exception e) {

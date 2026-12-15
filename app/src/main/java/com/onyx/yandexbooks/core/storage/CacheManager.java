@@ -654,7 +654,7 @@ public class CacheManager {
         if (apiClient != null) {
             apiClient.cancelBookDownloads(bookUuid);
         }
-        notifyInFlightError(bookUuid, "Загрузка отменена");
+        notifyInFlightError(bookUuid, null, "Загрузка отменена");
     }
 
     public static void cancelAllForLogout(Context ctx) {
@@ -764,11 +764,22 @@ public class CacheManager {
             File file = getChapterFile(bookUuid, chapterId);
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
-            bos = new java.io.BufferedOutputStream(new FileOutputStream(file), 16384);
+            File tmpFile = new File(file.getAbsolutePath() + ".tmp." + Thread.currentThread().getId());
+            bos = new java.io.BufferedOutputStream(new FileOutputStream(tmpFile), 16384);
             if (content != null) {
                 bos.write(content.getBytes("UTF-8"));
             }
             bos.flush();
+            com.onyx.yandexbooks.core.util.IoQuietly.close(bos);
+            bos = null;
+            if (tmpFile.exists()) {
+                if (file.exists()) {
+                    file.delete();
+                }
+                if (!tmpFile.renameTo(file)) {
+                    com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
+                }
+            }
         } catch (Exception e) {
             Log.e(TAG, "Error saving chapter " + chapterId, e);
         } finally {
@@ -779,10 +790,13 @@ public class CacheManager {
     }
 
     public String loadChapter(String bookUuid, String chapterId) {
+        if (bookUuid == null || bookUuid.trim().isEmpty()) {
+            return "";
+        }
         File file = getChapterFile(bookUuid, chapterId);
         if (!file.exists()) {
             // Проверяем альтернативные форматы имен файлов из кэша
-            File bDir = new File(booksDir, bookUuid);
+            File bDir = resolveBookDir(bookUuid, false);
             String rawId = chapterId != null ? chapterId.trim() : "0";
             File f1 = new File(bDir, rawId + ".txt");
             File f2 = new File(bDir, "ch_" + rawId + ".txt");
@@ -832,45 +846,50 @@ public class CacheManager {
         }
     }
 
-    public synchronized String extractChapterOnTheFly(String bookUuid, String chapterId) {
-        try {
-            File epub = getEpubFile(bookUuid);
-            if (!epub.exists() || epub.length() == 0) return null;
-
-            int chIndex = -1;
-            String cleanId = chapterId != null ? chapterId.trim() : "0";
-            if (cleanId.startsWith("ch_")) cleanId = cleanId.substring(3);
+    public String extractChapterOnTheFly(String bookUuid, String chapterId) {
+        if (bookUuid == null || bookUuid.trim().isEmpty()) return null;
+        synchronized (getBookLock(bookUuid)) {
+            long startEpoch = getDeleteEpoch(bookUuid);
             try {
-                chIndex = Integer.parseInt(cleanId);
-            } catch (Exception ignored) {}
+                File epub = getEpubFile(bookUuid);
+                if (!epub.exists() || epub.length() == 0) return null;
 
-            EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, getEpubFontsDir(bookUuid));
-            if (parsed != null && parsed.epubFonts != null && !parsed.epubFonts.isEmpty()) {
-                saveBookEpubFonts(bookUuid, parsed.epubFonts);
-            }
-            if (parsed == null || parsed.chapters == null || parsed.chapters.isEmpty()) return null;
+                int chIndex = -1;
+                String cleanId = chapterId != null ? chapterId.trim() : "0";
+                if (cleanId.startsWith("ch_")) cleanId = cleanId.substring(3);
+                try {
+                    chIndex = Integer.parseInt(cleanId);
+                } catch (Exception ignored) {}
 
-            EpubParser.ChapterData targetCd = null;
-            if (chIndex >= 0 && chIndex < parsed.chapters.size()) {
-                targetCd = parsed.chapters.get(chIndex);
-            } else {
-                for (EpubParser.ChapterData cd : parsed.chapters) {
-                    if (cd.id != null && (cd.id.equals(chapterId) || cd.id.equals("ch_" + cleanId) || cd.id.equals(cleanId))) {
-                        targetCd = cd;
-                        break;
+                EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, getEpubFontsDir(bookUuid));
+                if (getDeleteEpoch(bookUuid) != startEpoch) return null;
+                if (parsed != null && parsed.epubFonts != null && !parsed.epubFonts.isEmpty()) {
+                    saveBookEpubFonts(bookUuid, parsed.epubFonts);
+                }
+                if (parsed == null || parsed.chapters == null || parsed.chapters.isEmpty()) return null;
+
+                EpubParser.ChapterData targetCd = null;
+                if (chIndex >= 0 && chIndex < parsed.chapters.size()) {
+                    targetCd = parsed.chapters.get(chIndex);
+                } else {
+                    for (EpubParser.ChapterData cd : parsed.chapters) {
+                        if (cd.id != null && (cd.id.equals(chapterId) || cd.id.equals("ch_" + cleanId) || cd.id.equals(cleanId))) {
+                            targetCd = cd;
+                            break;
+                        }
                     }
                 }
-            }
 
-            if (targetCd != null) {
-                String text = targetCd.textContent != null ? targetCd.textContent : "";
-                saveChapter(bookUuid, cleanId, text);
-                return text;
+                if (targetCd != null && getDeleteEpoch(bookUuid) == startEpoch) {
+                    String text = targetCd.textContent != null ? targetCd.textContent : "";
+                    saveChapter(bookUuid, cleanId, text);
+                    return text;
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed on-the-fly chapter extraction for " + chapterId, t);
             }
-        } catch (Throwable t) {
-            Log.e(TAG, "Failed on-the-fly chapter extraction for " + chapterId, t);
+            return null;
         }
-        return null;
     }
 
     /**
@@ -1001,31 +1020,31 @@ public class CacheManager {
             long expectedGen,
             long startEpoch,
             boolean saveExtras) {
-        if (cancelFlag != null && cancelFlag.get()) return null;
-        if (expectedGen > 0L && getPrepGeneration(bookUuid) != expectedGen) return null;
-        if (startEpoch >= 0L && getDeleteEpoch(bookUuid) != startEpoch) return null;
-
-        List<Chapter> chapters = new ArrayList<>();
-        for (int i = 0; i < parsed.chapters.size(); i++) {
+        synchronized (getBookLock(bookUuid)) {
             if (cancelFlag != null && cancelFlag.get()) return null;
             if (expectedGen > 0L && getPrepGeneration(bookUuid) != expectedGen) return null;
             if (startEpoch >= 0L && getDeleteEpoch(bookUuid) != startEpoch) return null;
-            EpubParser.ChapterData cd = parsed.chapters.get(i);
-            String chId = String.valueOf(i);
-            saveChapter(bookUuid, chId, cd.textContent);
 
-            Chapter ch = new Chapter();
-            ch.setId(chId);
-            ch.setBookUuid(bookUuid);
-            ch.setChapterIndex(i);
-            ch.setTitle(cd.title);
-            ch.setOriginalOpfSpineIndex(cd.originalOpfSpineIndex);
-            ch.setOpfItemId(cd.opfItemId);
-            ch.setCharCount(com.onyx.yandexbooks.core.epub.EpubFormatting.countPlainChars(cd.textContent));
-            chapters.add(ch);
-        }
+            List<Chapter> chapters = new ArrayList<>();
+            for (int i = 0; i < parsed.chapters.size(); i++) {
+                if (cancelFlag != null && cancelFlag.get()) return null;
+                if (expectedGen > 0L && getPrepGeneration(bookUuid) != expectedGen) return null;
+                if (startEpoch >= 0L && getDeleteEpoch(bookUuid) != startEpoch) return null;
+                EpubParser.ChapterData cd = parsed.chapters.get(i);
+                String chId = String.valueOf(i);
+                saveChapter(bookUuid, chId, cd.textContent);
 
-        synchronized (getBookLock(bookUuid)) {
+                Chapter ch = new Chapter();
+                ch.setId(chId);
+                ch.setBookUuid(bookUuid);
+                ch.setChapterIndex(i);
+                ch.setTitle(cd.title);
+                ch.setOriginalOpfSpineIndex(cd.originalOpfSpineIndex);
+                ch.setOpfItemId(cd.opfItemId);
+                ch.setCharCount(com.onyx.yandexbooks.core.epub.EpubFormatting.countPlainChars(cd.textContent));
+                chapters.add(ch);
+            }
+
             if (cancelFlag != null && cancelFlag.get()) return null;
             if (expectedGen > 0L && getPrepGeneration(bookUuid) != expectedGen) return null;
             if (startEpoch >= 0L && getDeleteEpoch(bookUuid) != startEpoch) return null;
@@ -1038,8 +1057,8 @@ public class CacheManager {
             markFormattedCacheCurrent(bookUuid);
             dbHelper.saveChapters(bookUuid, chapters);
             dbHelper.updateBookDownloaded(bookUuid, true);
+            return chapters;
         }
-        return chapters;
     }
 
     private void scheduleBackgroundExtrasExtraction(
@@ -1312,8 +1331,19 @@ public class CacheManager {
         }
     }
 
-    private void notifyInFlightReady(final String bookUuid, final List<Chapter> chapters) {
-        final List<BookReadyCallback> waiters = inFlightPrep.remove(bookUuid);
+    private void notifyInFlightReady(
+            final String bookUuid,
+            final List<BookReadyCallback> expectedWaiters,
+            final List<Chapter> chapters) {
+        final List<BookReadyCallback> waiters;
+        if (expectedWaiters != null) {
+            if (!inFlightPrep.remove(bookUuid, expectedWaiters)) {
+                return;
+            }
+            waiters = expectedWaiters;
+        } else {
+            waiters = inFlightPrep.remove(bookUuid);
+        }
         inFlightStageListeners.remove(bookUuid);
         if (waiters == null) return;
         final List<BookReadyCallback> copy = snapshotWaiters(waiters);
@@ -1334,8 +1364,19 @@ public class CacheManager {
         });
     }
 
-    private void notifyInFlightError(final String bookUuid, final String message) {
-        final List<BookReadyCallback> waiters = inFlightPrep.remove(bookUuid);
+    private void notifyInFlightError(
+            final String bookUuid,
+            final List<BookReadyCallback> expectedWaiters,
+            final String message) {
+        final List<BookReadyCallback> waiters;
+        if (expectedWaiters != null) {
+            if (!inFlightPrep.remove(bookUuid, expectedWaiters)) {
+                return;
+            }
+            waiters = expectedWaiters;
+        } else {
+            waiters = inFlightPrep.remove(bookUuid);
+        }
         inFlightStageListeners.remove(bookUuid);
         if (waiters == null) return;
         final List<BookReadyCallback> copy = snapshotWaiters(waiters);
@@ -1378,7 +1419,7 @@ public class CacheManager {
         }
 
         // Дедупликация параллельных запусков для одного bookUuid (например, после «Отмена» и повторного нажатия)
-        List<BookReadyCallback> newWaiters = new ArrayList<>();
+        final List<BookReadyCallback> newWaiters = new ArrayList<>();
         if (callback != null) newWaiters.add(callback);
         List<BookReadyCallback> existingWaiters = inFlightPrep.putIfAbsent(bookUuid, newWaiters);
         if (stageListener != null) {
@@ -1403,12 +1444,12 @@ public class CacheManager {
         BookReadyCallback sharedCallback = new BookReadyCallback() {
             @Override
             public void onReady(List<Chapter> chs) {
-                notifyInFlightReady(bookUuid, chs);
+                notifyInFlightReady(bookUuid, newWaiters, chs);
             }
 
             @Override
             public void onError(String message) {
-                notifyInFlightError(bookUuid, message);
+                notifyInFlightError(bookUuid, newWaiters, message);
             }
         };
 
@@ -1437,15 +1478,15 @@ public class CacheManager {
             public void onComplete() {
                 List<Chapter> chs = dbHelper.getChapters(bookUuid);
                 if (chs != null && !chs.isEmpty()) {
-                    notifyInFlightReady(bookUuid, chs);
+                    notifyInFlightReady(bookUuid, newWaiters, chs);
                 } else {
-                    notifyInFlightError(bookUuid, "Книга загружена, но главы не найдены");
+                    notifyInFlightError(bookUuid, newWaiters, "Книга загружена, но главы не найдены");
                 }
             }
 
             @Override
             public void onError(String message) {
-                notifyInFlightError(bookUuid, message);
+                notifyInFlightError(bookUuid, newWaiters, message);
             }
         });
     }
@@ -1455,7 +1496,7 @@ public class CacheManager {
      * Дедуплицируется через inFlightPrep, чтобы два экрана не парсили один и тот же файл одновременно.
      */
     public void reparseAndSaveBook(final String bookUuid, final String bookTitle, final BookReadyCallback callback) {
-        List<BookReadyCallback> newWaiters = new ArrayList<>();
+        final List<BookReadyCallback> newWaiters = new ArrayList<>();
         if (callback != null) newWaiters.add(callback);
         List<BookReadyCallback> existingWaiters = inFlightPrep.putIfAbsent(bookUuid, newWaiters);
         if (existingWaiters != null) {
@@ -1469,12 +1510,12 @@ public class CacheManager {
         BookReadyCallback sharedCallback = new BookReadyCallback() {
             @Override
             public void onReady(List<Chapter> chs) {
-                notifyInFlightReady(bookUuid, chs);
+                notifyInFlightReady(bookUuid, newWaiters, chs);
             }
 
             @Override
             public void onError(String message) {
-                notifyInFlightError(bookUuid, message);
+                notifyInFlightError(bookUuid, newWaiters, message);
             }
         };
         reparseAndSaveBookInternal(bookUuid, bookTitle, sharedCallback);
@@ -1711,14 +1752,13 @@ public class CacheManager {
                 if (destFile == null) {
                     return null;
                 }
-                File tmpFile = new File(destFile.getAbsolutePath() + ".tmp");
-                copyFile(sourceEpub, tmpFile);
                 boolean exportedOk = false;
                 synchronized (lockObj) {
                     if (bookUuid != null && getDeleteEpoch(bookUuid) != startEpoch) {
-                        com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
                         return null;
                     }
+                    File tmpFile = new File(destFile.getAbsolutePath() + ".tmp." + Thread.currentThread().getId());
+                    copyFile(sourceEpub, tmpFile);
                     if (tmpFile.exists() && tmpFile.length() > 500) {
                         if (destFile.exists()) destFile.delete();
                         exportedOk = tmpFile.renameTo(destFile) && destFile.exists();
@@ -2123,8 +2163,8 @@ public class CacheManager {
             }
 
             // 2. Расчет коэффициента дискретизации и декодирование в RGB_565 для экономии RAM на Onyx
-            int safeReqW = Math.min(1600, Math.max(100, reqWidth));
-            int safeReqH = Math.min(1600, Math.max(100, reqHeight));
+            int safeReqW = Math.min(1024, Math.max(100, reqWidth));
+            int safeReqH = Math.min(1024, Math.max(100, reqHeight));
             opts.inSampleSize = calculateInSampleSize(opts, safeReqW, safeReqH);
             opts.inJustDecodeBounds = false;
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
@@ -2147,7 +2187,7 @@ public class CacheManager {
                 }
             }
 
-            if (bmp != null) {
+            if (bmp != null && (bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
                 imageCache.put(key, bmp);
             }
             return bmp;
@@ -2181,7 +2221,9 @@ public class CacheManager {
                 opts.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(diskCover.getAbsolutePath(), opts);
                 if (opts.outWidth > 0 && opts.outHeight > 0) {
-                    opts.inSampleSize = calculateInSampleSize(opts, reqWidth, reqHeight);
+                    int safeReqW = Math.min(1024, Math.max(100, reqWidth));
+                    int safeReqH = Math.min(1024, Math.max(100, reqHeight));
+                    opts.inSampleSize = calculateInSampleSize(opts, safeReqW, safeReqH);
                     opts.inJustDecodeBounds = false;
                     opts.inPreferredConfig = Bitmap.Config.RGB_565;
                     Bitmap bmp = BitmapFactory.decodeFile(diskCover.getAbsolutePath(), opts);
@@ -2189,7 +2231,9 @@ public class CacheManager {
                         if (new AppSettings(context).isDitherCoversEnabled()) {
                             bmp = EinkDitherer.applyFloydSteinbergDither(bmp);
                         }
-                        imageCache.put(key, bmp);
+                        if ((bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+                            imageCache.put(key, bmp);
+                        }
                         return bmp;
                     }
                 }
@@ -2212,7 +2256,9 @@ public class CacheManager {
                             if (new AppSettings(context).isDitherCoversEnabled()) {
                                 bmp = EinkDitherer.applyFloydSteinbergDither(bmp);
                             }
-                            imageCache.put(key, bmp);
+                            if ((bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+                                imageCache.put(key, bmp);
+                            }
                             return bmp;
                         }
                     }

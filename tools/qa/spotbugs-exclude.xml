@@ -21,6 +21,16 @@
         <Bug pattern="CIPHER_INTEGRITY,PADDING_ORACLE" />
     </Match>
 
+    <!-- API 17-18 Encrypt-then-MAC fallback (AES/CTR/NoPadding + explicit HmacSHA256 verification) -->
+    <Match>
+        <Class name="com.onyx.yandexbooks.core.storage.DatabaseHelper" />
+        <Or>
+            <Method name="encryptBackupSecretApi17" />
+            <Method name="decryptBackupSecretApi17" />
+        </Or>
+        <Bug pattern="CIPHER_INTEGRITY" />
+    </Match>
+
     <!-- PHASE 2 RATCHET: audit & eliminate remaining DE_MIGHT_IGNORE catches during empty-catch cleanup -->
     <Match>
         <Bug pattern="DE_MIGHT_IGNORE" />

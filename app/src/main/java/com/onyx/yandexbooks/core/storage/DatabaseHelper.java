@@ -95,6 +95,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
     @Override
     public void onCreate(SQLiteDatabase db) {
+        schemaManager.resetEnsuredFlags();
         createTables(db);
         ensureBookmarksTable(db);
         ensureSchemaMigration(db);
@@ -479,12 +480,24 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 db.delete("pending_shelf_moves", "uuid = ?", new String[]{staleUuid});
                 db.delete("book_reset_overrides", "uuid = ?", new String[]{staleUuid});
             }
+            java.util.Set<String> hiddenUserUuids = loadSyncMetaSetInternal("hidden_user_book_uuids");
+            if (!hiddenUserUuids.isEmpty()) {
+                boolean hiddenUserChanged = false;
+                java.util.Iterator<String> hit = hiddenUserUuids.iterator();
+                while (hit.hasNext()) {
+                    String hu = hit.next();
+                    if (!serverUuids.contains(hu)) {
+                        db.delete("hidden_books", "uuid = ?", new String[]{hu});
+                        hit.remove();
+                        hiddenUserChanged = true;
+                    }
+                }
+                if (hiddenUserChanged) {
+                    saveSyncMetaSetInternal("hidden_user_book_uuids", hiddenUserUuids);
+                }
+            }
             if (cloudUserBooks != null) {
                 for (Book book : cloudUserBooks) {
-                    if (book != null && book.getUuid() != null && !book.getUuid().isEmpty()) {
-                        // Если пользователь повторно загрузил ранее скрытый EPUB, восстанавливаем видимость
-                        db.delete("hidden_books", "uuid = ?", new String[]{book.getUuid()});
-                    }
                     saveOrUpdateBookInternal(db, book, null);
                 }
             }
@@ -579,14 +592,15 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     removed.add(item);
                 }
             }
-            // Очищаем скрытые записи для книг, уже удалённых с сервера (чтобы повторное добавление позже на смартфоне не блокировалось)
+            // Очищаем скрытые записи для каталожных книг, уже удалённых с сервера (не затрагивая пользовательские загрузки)
+            java.util.Set<String> hiddenUserUuids = loadSyncMetaSetInternal("hidden_user_book_uuids");
             java.util.List<String> staleHidden = new java.util.ArrayList<>();
             Cursor hc = null;
             try {
                 hc = db.rawQuery("SELECT uuid FROM hidden_books", null);
                 while (hc != null && hc.moveToNext()) {
                     String hu = hc.getString(0);
-                    if (hu != null && !serverUuids.contains(hu)) {
+                    if (hu != null && !serverUuids.contains(hu) && !hiddenUserUuids.contains(hu)) {
                         staleHidden.add(hu);
                     }
                 }
@@ -1424,10 +1438,26 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             ensureV13Tables(db);
             ensureHiddenBooksTable(db);
             ensureQuotesTable(db);
+            boolean isUserUploaded = false;
+            Cursor uc = null;
+            try {
+                uc = db.rawQuery("SELECT is_user_book, shelf_type FROM books WHERE uuid = ? LIMIT 1", new String[]{uuid});
+                if (uc != null && uc.moveToFirst()) {
+                    isUserUploaded = (uc.getInt(0) == 1) || "user_books".equals(uc.getString(1));
+                }
+            } finally {
+                if (uc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(uc);
+            }
             ContentValues cv = new ContentValues();
             cv.put("uuid", uuid);
-            cv.put("removed_at", System.currentTimeMillis());
+            cv.put("removed_at", com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
             db.insertWithOnConflict("hidden_books", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            if (isUserUploaded) {
+                java.util.Set<String> hiddenUserUuids = loadSyncMetaSetInternal("hidden_user_book_uuids");
+                if (hiddenUserUuids.add(uuid)) {
+                    saveSyncMetaSetInternal("hidden_user_book_uuids", hiddenUserUuids);
+                }
+            }
 
             db.delete("books", "uuid = ?", new String[]{uuid});
             db.delete("chapters", "book_uuid = ?", new String[]{uuid});
@@ -2608,7 +2638,29 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     changed = true;
                 }
             } else {
-                if (local.getChangesCount() != remoteBook.getChangesCount() || remoteBook.getChangesCount() == 0L) {
+                boolean hasUnsyncedLocal = false;
+                for (String uq : new String[]{
+                        "SELECT 1 FROM sync_queue WHERE book_uuid = ? LIMIT 1",
+                        "SELECT 1 FROM progress WHERE book_uuid = ? AND is_synced = 0 LIMIT 1",
+                        "SELECT 1 FROM books_reading WHERE book_uuid = ? LIMIT 1",
+                        "SELECT 1 FROM pending_shelf_moves WHERE uuid = ? LIMIT 1",
+                        "SELECT 1 FROM hidden_books WHERE uuid = ? LIMIT 1"
+                }) {
+                    Cursor uc = null;
+                    try {
+                        uc = db.rawQuery(uq, new String[]{remoteBook.getUuid()});
+                        if (uc != null && uc.moveToFirst()) {
+                            hasUnsyncedLocal = true;
+                            break;
+                        }
+                    } finally {
+                        if (uc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(uc);
+                    }
+                }
+                if (hasUnsyncedLocal) {
+                    saveOrUpdateBookInternal(db, remoteBook, null);
+                    changed = true;
+                } else if (local.getChangesCount() != remoteBook.getChangesCount() || remoteBook.getChangesCount() == 0L) {
                     remoteBook.setLocalStatus("updated");
                     long resetTs = getBookResetOverrideTimestampInternal(db, remoteBook.getUuid());
                     boolean resetPending = resetTs > 0L && (remoteBook.getUpdatedAtMs() <= resetTs + 60_000L);
@@ -2616,27 +2668,35 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             && remoteBook.getShelfType() != null && !remoteBook.getShelfType().isEmpty()) {
                         // При updated-статусе на клиенте изменение server changes_count авторитетно (в т.ч. done -> reading / откат)
                         long effTs = Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp());
+                        int parsedCh = Math.max(0, remoteBook.getCurrentChapterIndex());
+                        int parsedPar = Math.max(0, remoteBook.getCurrentParagraphIndex());
+                        if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
+                            com.onyx.yandexbooks.core.api.YandexBooksApiClient.CfiPosition pos =
+                                    com.onyx.yandexbooks.core.api.YandexBooksApiClient.parseCfiPosition(remoteBook.getCfi());
+                            parsedCh = pos.chapterIndex;
+                            parsedPar = pos.paragraphIndex;
+                        }
+                        boolean corruptedPercent = (remoteBook.getPercent() >= 99.0
+                                && parsedCh == 0
+                                && !"done".equals(remoteBook.getShelfType()));
                         ContentValues cv = new ContentValues();
-                        cv.put("shelf_type", remoteBook.getShelfType());
-                        cv.put("percent", remoteBook.getPercent());
+                        if (!corruptedPercent) {
+                            cv.put("shelf_type", remoteBook.getShelfType());
+                            cv.put("percent", remoteBook.getPercent());
+                            if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
+                                cv.put("cfi", remoteBook.getCfi());
+                            }
+                            cv.put("current_chapter", parsedCh);
+                            cv.put("current_paragraph", parsedPar);
+                            if (effTs > 0) {
+                                cv.put("updated_at", effTs);
+                                cv.put("last_read_timestamp", effTs);
+                            }
+                        }
                         if (remoteBook.getLibraryCardId() != null && !remoteBook.getLibraryCardId().isEmpty()) {
                             cv.put("card_id", remoteBook.getLibraryCardId());
                         }
                         cv.put("changes_count", remoteBook.getChangesCount());
-                        if (effTs > 0) {
-                            cv.put("updated_at", effTs);
-                            cv.put("last_read_timestamp", effTs);
-                        }
-                        if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
-                            cv.put("cfi", remoteBook.getCfi());
-                            com.onyx.yandexbooks.core.api.YandexBooksApiClient.CfiPosition pos =
-                                    com.onyx.yandexbooks.core.api.YandexBooksApiClient.parseCfiPosition(remoteBook.getCfi());
-                            cv.put("current_chapter", pos.chapterIndex);
-                            cv.put("current_paragraph", pos.paragraphIndex);
-                        } else {
-                            cv.put("current_chapter", Math.max(0, remoteBook.getCurrentChapterIndex()));
-                            cv.put("current_paragraph", Math.max(0, remoteBook.getCurrentParagraphIndex()));
-                        }
                         if (remoteBook.getTitle() != null && !remoteBook.getTitle().isEmpty()) cv.put("title", remoteBook.getTitle());
                         if (remoteBook.getAuthor() != null && !remoteBook.getAuthor().isEmpty()) cv.put("author", remoteBook.getAuthor());
                         if (remoteBook.getCoverUrl() != null && !remoteBook.getCoverUrl().isEmpty()) cv.put("cover_url", remoteBook.getCoverUrl());
@@ -2650,6 +2710,35 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         if (remoteBook.getAddedAtMs() > 0) cv.put("added_at", remoteBook.getAddedAtMs());
                         cv.put("local_status", "updated");
                         db.update("books", cv, "uuid = ?", new String[]{remoteBook.getUuid()});
+
+                        if (!corruptedPercent) {
+                            long progTs = effTs > 0
+                                    ? effTs
+                                    : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                            ReadingProgress syncRp = new ReadingProgress(
+                                    remoteBook.getUuid(),
+                                    remoteBook.getPercent(),
+                                    parsedCh,
+                                    parsedPar,
+                                    0,
+                                    progTs
+                            );
+                            syncRp.setCfi(remoteBook.getCfi());
+                            syncRp.setDocumentUuid(remoteBook.getDocumentUuid());
+                            syncRp.setLibraryCardId(remoteBook.getLibraryCardId());
+                            syncRp.setSyncedWithServer(true);
+                            internalSaveProgress(syncRp);
+
+                            ContentValues bpCv = new ContentValues();
+                            bpCv.put("book_uuid", remoteBook.getUuid());
+                            bpCv.put("document_uuid", remoteBook.getDocumentUuid() != null ? remoteBook.getDocumentUuid() : "");
+                            bpCv.put("cfi_start", remoteBook.getCfi() != null ? remoteBook.getCfi() : "");
+                            bpCv.put("cfi_end", remoteBook.getCfi() != null ? remoteBook.getCfi() : "");
+                            bpCv.put("progress", remoteBook.getPercent());
+                            bpCv.put("read_at_ms", progTs);
+                            bpCv.put("source", "REMOTE_REST");
+                            db.insertWithOnConflict("books_progress", null, bpCv, SQLiteDatabase.CONFLICT_REPLACE);
+                        }
                     } else {
                         saveOrUpdateBookInternal(db, remoteBook, null);
                     }
@@ -2729,10 +2818,32 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             ensureBookResetOverridesTable(db);
             ensureHiddenBooksTable(db);
             ensureQuotesTable(db);
+            java.util.Set<String> protectedUuids = new java.util.HashSet<>();
+            for (String q : new String[]{
+                    "SELECT DISTINCT book_uuid FROM sync_queue",
+                    "SELECT DISTINCT uuid FROM pending_shelf_moves",
+                    "SELECT DISTINCT book_uuid FROM books_reading",
+                    "SELECT DISTINCT book_uuid FROM progress WHERE is_synced = 0",
+                    "SELECT DISTINCT uuid FROM book_reset_overrides WHERE needs_cloud_reset = 1"
+            }) {
+                Cursor qc = null;
+                try {
+                    qc = db.rawQuery(q, null);
+                    while (qc != null && qc.moveToNext()) {
+                        String pu = qc.getString(0);
+                        if (pu != null && !pu.isEmpty()) {
+                            protectedUuids.add(pu);
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (qc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(qc);
+                }
+            }
             c = db.rawQuery("SELECT uuid FROM books WHERE local_status != 'pending' AND is_user_book = 0 AND uuid != 'local_only_book'", null);
             while (c != null && c.moveToNext()) {
                 String u = c.getString(0);
-                if (u != null && !u.isEmpty() && !activeSnapshotUuids.contains(u)) {
+                if (u != null && !u.isEmpty() && !activeSnapshotUuids.contains(u) && !protectedUuids.contains(u)) {
                     removedUuids.add(u);
                 }
             }
@@ -3246,10 +3357,14 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             } finally {
                 db.endTransaction();
             }
+            Cursor wc = null;
             try {
-                Cursor wc = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
-                if (wc != null) wc.close();
-            } catch (Throwable ignored) {}
+                wc = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
+                if (wc != null) wc.moveToFirst();
+            } catch (Throwable ignored) {
+            } finally {
+                if (wc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(wc);
+            }
         } catch (Throwable t) {
             android.util.Log.w("DatabaseHelper", "Failed to clear DB on logout", t);
         }
@@ -3332,16 +3447,23 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             boolean checkpointBusy = false;
             try {
                 SQLiteDatabase wdb = getWritableDatabase();
-                android.database.Cursor c = wdb.rawQuery("PRAGMA wal_checkpoint(FULL)", null);
-                if (c != null) {
-                    if (c.moveToFirst() && c.getColumnCount() >= 1) {
+                android.database.Cursor c = null;
+                try {
+                    c = wdb.rawQuery("PRAGMA wal_checkpoint(FULL)", null);
+                    if (c != null && c.moveToFirst() && c.getColumnCount() >= 1) {
                         checkpointBusy = (c.getInt(0) != 0);
                     }
-                    c.close();
+                } finally {
+                    if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
                 }
                 if (checkpointBusy) {
-                    android.database.Cursor tc = wdb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
-                    if (tc != null) tc.close();
+                    android.database.Cursor tc = null;
+                    try {
+                        tc = wdb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
+                        if (tc != null) tc.moveToFirst();
+                    } finally {
+                        if (tc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(tc);
+                    }
                 }
                 summary.booksCount = countTableRows(wdb, "books");
                 summary.bookmarksCount = countTableRows(wdb, "bookmarks");
@@ -3658,50 +3780,107 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         }
     }
 
-    private static byte[] deriveBackupAesKey(Context context) throws Exception {
+    private static byte[] deriveBackupSeedKey(Context context, String domainPrefix) throws Exception {
         String androidId = "";
         try {
             androidId = android.provider.Settings.Secure.getString(context.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
         } catch (Throwable ignored) {}
-        String seed = "YBooksBackupKey-v1|" + context.getPackageName() + "|" + (androidId != null ? androidId : "");
+        String seed = (domainPrefix != null ? domainPrefix : "") + "YBooksBackupKey-v1|"
+                + context.getPackageName() + "|" + (androidId != null ? androidId : "");
         java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
         return md.digest(seed.getBytes("UTF-8"));
     }
 
-    private static final java.security.SecureRandom BACKUP_RNG = new java.security.SecureRandom();
-
-    private static java.security.spec.AlgorithmParameterSpec buildGcmSpec(byte[] iv) {
-        if (android.os.Build.VERSION.SDK_INT >= 19) {
-            return new javax.crypto.spec.GCMParameterSpec(128, iv);
-        }
-        return new javax.crypto.spec.IvParameterSpec(iv);
+    private static byte[] deriveBackupAesKey(Context context) throws Exception {
+        return deriveBackupSeedKey(context, "");
     }
+
+    private static final java.security.SecureRandom BACKUP_RNG = new java.security.SecureRandom();
 
     private static String encryptBackupSecret(Context context, String plaintext) {
         if (context == null || plaintext == null || plaintext.isEmpty()) return null;
         try {
-            byte[] keyBytes = deriveBackupAesKey(context);
-            byte[] iv = new byte[12];
-            BACKUP_RNG.nextBytes(iv);
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
-                    new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
-                    buildGcmSpec(iv));
-            byte[] ct = cipher.doFinal(plaintext.getBytes("UTF-8"));
-            byte[] out = new byte[iv.length + ct.length];
-            System.arraycopy(iv, 0, out, 0, iv.length);
-            System.arraycopy(ct, 0, out, iv.length, ct.length);
-            return "v2:" + android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP);
+            if (android.os.Build.VERSION.SDK_INT >= 19) {
+                byte[] keyBytes = deriveBackupAesKey(context);
+                byte[] iv = new byte[12];
+                BACKUP_RNG.nextBytes(iv);
+                javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
+                        new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                        new javax.crypto.spec.GCMParameterSpec(128, iv));
+                byte[] ct = cipher.doFinal(plaintext.getBytes("UTF-8"));
+                byte[] out = new byte[iv.length + ct.length];
+                System.arraycopy(iv, 0, out, 0, iv.length);
+                System.arraycopy(ct, 0, out, iv.length, ct.length);
+                return "v2:" + android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP);
+            }
+            return encryptBackupSecretApi17(context, plaintext);
         } catch (Throwable t) {
             com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "encryptBackupSecret failed: " + t.getMessage());
             return null;
         }
     }
 
+    private static String encryptBackupSecretApi17(Context context, String plaintext) throws Exception {
+        // Android 4.2-4.3 (API 17-18): AES/CTR/NoPadding + Encrypt-then-MAC (HmacSHA256)
+        byte[] encKey = deriveBackupSeedKey(context, "enc|");
+        byte[] macKey = deriveBackupSeedKey(context, "mac|");
+        byte[] iv = new byte[16];
+        BACKUP_RNG.nextBytes(iv);
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
+                new javax.crypto.spec.SecretKeySpec(encKey, "AES"),
+                new javax.crypto.spec.IvParameterSpec(iv));
+        byte[] ct = cipher.doFinal(plaintext.getBytes("UTF-8"));
+        javax.crypto.Mac hmac = javax.crypto.Mac.getInstance("HmacSHA256");
+        hmac.init(new javax.crypto.spec.SecretKeySpec(macKey, "HmacSHA256"));
+        hmac.update(iv);
+        hmac.update(ct);
+        byte[] tag = hmac.doFinal();
+        byte[] out = new byte[iv.length + ct.length + tag.length];
+        System.arraycopy(iv, 0, out, 0, iv.length);
+        System.arraycopy(ct, 0, out, iv.length, ct.length);
+        System.arraycopy(tag, 0, out, iv.length + ct.length, tag.length);
+        return "v2ctr:" + android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP);
+    }
+
+    private static String decryptBackupSecretApi17(Context context, String trimmed) {
+        try {
+            byte[] raw = android.util.Base64.decode(trimmed.substring(6), android.util.Base64.DEFAULT);
+            if (raw == null || raw.length <= 48) return "";
+            int ctLen = raw.length - 16 - 32;
+            byte[] iv = new byte[16];
+            byte[] ct = new byte[ctLen];
+            byte[] tag = new byte[32];
+            System.arraycopy(raw, 0, iv, 0, 16);
+            System.arraycopy(raw, 16, ct, 0, ctLen);
+            System.arraycopy(raw, 16 + ctLen, tag, 0, 32);
+            byte[] macKey = deriveBackupSeedKey(context, "mac|");
+            javax.crypto.Mac hmac = javax.crypto.Mac.getInstance("HmacSHA256");
+            hmac.init(new javax.crypto.spec.SecretKeySpec(macKey, "HmacSHA256"));
+            hmac.update(iv);
+            hmac.update(ct);
+            byte[] expectedTag = hmac.doFinal();
+            if (!java.security.MessageDigest.isEqual(tag, expectedTag)) {
+                return "";
+            }
+            byte[] encKey = deriveBackupSeedKey(context, "enc|");
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(encKey, "AES"),
+                    new javax.crypto.spec.IvParameterSpec(iv));
+            byte[] pt = cipher.doFinal(ct);
+            return new String(pt, "UTF-8");
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "decryptBackupSecret v2ctr failed: " + t.getMessage());
+            return "";
+        }
+    }
+
     private static String decryptBackupSecret(Context context, String encoded) {
         if (context == null || encoded == null || encoded.trim().isEmpty()) return "";
         String trimmed = encoded.trim();
-        if (trimmed.startsWith("v2:")) {
+        if (trimmed.startsWith("v2:") && android.os.Build.VERSION.SDK_INT >= 19) {
             try {
                 byte[] raw = android.util.Base64.decode(trimmed.substring(3), android.util.Base64.DEFAULT);
                 if (raw == null || raw.length <= 12) return "";
@@ -3713,13 +3892,16 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
                         new javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
-                        buildGcmSpec(iv));
+                        new javax.crypto.spec.GCMParameterSpec(128, iv));
                 byte[] pt = cipher.doFinal(ct);
                 return new String(pt, "UTF-8");
             } catch (Throwable t) {
                 com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "decryptBackupSecret v2 failed: " + t.getMessage());
                 return "";
             }
+        }
+        if (trimmed.startsWith("v2ctr:")) {
+            return decryptBackupSecretApi17(context, trimmed);
         }
         return decryptLegacyBackupSecretV1(context, trimmed);
     }
@@ -3786,6 +3968,32 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         }
     }
 
+    private java.util.Set<String> loadSyncMetaSetInternal(String key) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        String raw = getSyncMeta(key, "");
+        if (raw == null || raw.trim().isEmpty()) return out;
+        String[] parts = raw.split(",");
+        for (String p : parts) {
+            String trimmed = p.trim();
+            if (!trimmed.isEmpty()) out.add(trimmed);
+        }
+        return out;
+    }
+
+    private void saveSyncMetaSetInternal(String key, java.util.Set<String> values) {
+        if (values == null || values.isEmpty()) {
+            setSyncMeta(key, "");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String v : values) {
+            if (v == null || v.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(v.trim());
+        }
+        setSyncMeta(key, sb.toString());
+    }
+
     private void recordReadingStatsSliceInternal(
             SQLiteDatabase db,
             String bookUuid,
@@ -3796,7 +4004,9 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             long durationMs) {
         long clamped = com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.clampDurationMs(durationMs);
         if (clamped <= 0L || bookUuid == null || bookUuid.trim().isEmpty()) return;
-        long ts = readAtMs > 0L ? readAtMs : System.currentTimeMillis();
+        long ts = readAtMs > 0L
+                ? readAtMs
+                : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
         String safeTitle = (bookTitle != null) ? bookTitle.trim() : "";
         String safeAuthor = (bookAuthor != null) ? bookAuthor.trim() : "";
         if (safeTitle.isEmpty() || safeAuthor.isEmpty()) {
@@ -3813,16 +4023,26 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
             }
         }
-        ContentValues cv = new ContentValues();
-        cv.put("day_key", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(ts));
-        cv.put("hour_of_day", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.hourOfDay(ts));
-        cv.put("book_uuid", bookUuid);
-        cv.put("book_title", !safeTitle.isEmpty() ? safeTitle : "Книга");
-        cv.put("book_author", safeAuthor);
-        cv.put("session_id", sessionId != null ? sessionId : "");
-        cv.put("read_at_ms", ts);
-        cv.put("duration_ms", clamped);
-        db.insert("reading_stats_log", null, cv);
+        java.util.List<long[]> slices =
+                com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.splitDurationAcrossHours(ts, clamped);
+        String resolvedTitle = safeTitle != null ? safeTitle.trim() : "";
+        String resolvedAuthor = safeAuthor != null ? safeAuthor.trim() : "";
+        String resolvedSession = sessionId != null ? sessionId : "";
+        for (long[] part : slices) {
+            long partTs = part[0];
+            long partDur = part[1];
+            if (partDur <= 0L) continue;
+            ContentValues cv = new ContentValues();
+            cv.put("day_key", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(partTs));
+            cv.put("hour_of_day", com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.hourOfDay(partTs));
+            cv.put("book_uuid", bookUuid);
+            cv.put("book_title", resolvedTitle);
+            cv.put("book_author", resolvedAuthor);
+            cv.put("session_id", resolvedSession);
+            cv.put("read_at_ms", partTs);
+            cv.put("duration_ms", partDur);
+            db.insert("reading_stats_log", null, cv);
+        }
     }
 
     private java.util.Set<String> queryAllActiveStatDaysInternal(SQLiteDatabase db) {
@@ -3843,16 +4063,17 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.DaySummary getReadingDaySummary(String dayKey) {
-        SQLiteDatabase db = getReadableDatabase();
+        SQLiteDatabase db = getWritableDatabase();
         ensureV13Tables(db);
         String safeDay = (dayKey != null && !dayKey.trim().isEmpty())
                 ? dayKey.trim()
-                : com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(System.currentTimeMillis());
+                : com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(
+                        com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
         List<com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.StatsSlice> slices = new ArrayList<>();
         Cursor c = null;
         try {
             c = db.rawQuery(
-                    "SELECT s.hour_of_day, s.book_uuid, COALESCE(NULLIF(s.book_title, ''), b.title, 'Книга'), "
+                    "SELECT s.hour_of_day, s.book_uuid, COALESCE(NULLIF(NULLIF(s.book_title, ''), 'Книга'), b.title, 'Книга'), "
                             + "COALESCE(NULLIF(s.book_author, ''), b.author, ''), s.session_id, s.read_at_ms, s.duration_ms "
                             + "FROM reading_stats_log s LEFT JOIN books b ON b.uuid = s.book_uuid "
                             + "WHERE s.day_key = ? ORDER BY s.read_at_ms ASC",
@@ -3879,7 +4100,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
     public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.MonthCalendarSummary getReadingMonthSummary(
             int year, int month1Based, String todayKey) {
-        SQLiteDatabase db = getReadableDatabase();
+        SQLiteDatabase db = getWritableDatabase();
         ensureV13Tables(db);
         String ymPrefix = String.format(java.util.Locale.US, "%04d-%02d-", year, month1Based);
         java.util.Map<Integer, Long> dayMs = new java.util.HashMap<>();
@@ -3912,8 +4133,12 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
     public synchronized com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.OverallStatsSummary getOverallReadingStatsSummary(
             String todayKey) {
-        SQLiteDatabase db = getReadableDatabase();
+        SQLiteDatabase db = getWritableDatabase();
         ensureV13Tables(db);
+        String resolvedTodayKey = (todayKey != null && com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.parseDayKey(todayKey) != null)
+                ? todayKey.trim()
+                : com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(
+                        com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs());
         java.util.Map<String, Long> dailyTotals = new java.util.HashMap<>();
         Cursor c = null;
         try {
@@ -3945,7 +4170,13 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         } catch (NumberFormatException ignored) {
             engUpd = 0L;
         }
+        if (engDays > 0 && engUpd > 0L && resolvedTodayKey.length() >= 7) {
+            String engYm = com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.formatDayKey(engUpd);
+            if (!engYm.startsWith(resolvedTodayKey.substring(0, 7))) {
+                engDays = 0;
+            }
+        }
         return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildOverallSummary(
-                dailyTotals, doneCnt, readingCnt, allCnt, engDays, engUpd, todayKey);
+                dailyTotals, doneCnt, readingCnt, allCnt, engDays, engUpd, resolvedTodayKey);
     }
 }
