@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Конвейер прогресса чтения V3 (очередь books_reading, батчинг 100, таймер 60с,
@@ -46,28 +47,39 @@ public class ProgressOutboxController {
 
     // --- 1. Шлюз безопасности при foreground-синхронизации ---
     private final AtomicBoolean savingGateLocked = new AtomicBoolean(false);
-    private volatile boolean pendingSaveWhileGated = false;
+    private final AtomicLong savingGateSeq = new AtomicLong(0L);
+    private final AtomicBoolean pendingSaveWhileGated = new AtomicBoolean(false);
 
     public boolean isSavingGateLocked() {
         return savingGateLocked.get();
     }
 
     public void acquireSavingGate() {
+        acquireSavingGateToken();
+    }
+
+    public long acquireSavingGateToken() {
+        long token = savingGateSeq.incrementAndGet();
         savingGateLocked.set(true);
+        return token;
     }
 
     public void releaseSavingGate() {
         savingGateLocked.set(false);
     }
 
+    public void releaseSavingGate(long token) {
+        if (token != 0L && savingGateSeq.get() == token) {
+            savingGateLocked.set(false);
+        }
+    }
+
     public void markPendingSaveWhileGated() {
-        pendingSaveWhileGated = true;
+        pendingSaveWhileGated.set(true);
     }
 
     public boolean consumePendingSaveWhileGated() {
-        boolean v = pendingSaveWhileGated;
-        pendingSaveWhileGated = false;
-        return v;
+        return pendingSaveWhileGated.getAndSet(false);
     }
 
     // --- 2. Точный секундомер активного чтения (SystemClock.elapsedRealtime) ---
@@ -114,7 +126,7 @@ public class ProgressOutboxController {
             pauseCounter = 1;
             resumeAnchorElapsedMs = 0L;
         }
-        pendingSaveWhileGated = false;
+        pendingSaveWhileGated.set(false);
     }
 
     public long getAndResetTimespentMs() {
@@ -181,8 +193,9 @@ public class ProgressOutboxController {
     }
 
     public void resetForLogout() {
+        savingGateSeq.incrementAndGet();
         savingGateLocked.set(false);
-        pendingSaveWhileGated = false;
+        pendingSaveWhileGated.set(false);
         synchronized (trackingLock) {
             pauseCounter = 1;
             resumeAnchorElapsedMs = 0L;
@@ -287,15 +300,16 @@ public class ProgressOutboxController {
 
     public boolean flushOutboxSync(DatabaseHelper db, YandexBooksApiClient api) {
         if (db == null || api == null) return false;
-        synchronized (flushLock) {
-            long startEpoch = com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch();
-            long nowElapsed = SystemClock.elapsedRealtime();
-            synchronized (trackingLock) {
-                if (throttleMultiplier > 0 && nowElapsed < throttleUntilElapsedMs) {
-                    return false;
+        long startEpoch = com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch();
+        while (true) {
+            long cooldownToSleepMs = 0L;
+            synchronized (flushLock) {
+                long nowElapsed = SystemClock.elapsedRealtime();
+                synchronized (trackingLock) {
+                    if (throttleMultiplier > 0 && nowElapsed < throttleUntilElapsedMs) {
+                        return false;
+                    }
                 }
-            }
-            while (true) {
                 if (com.onyx.yandexbooks.core.auth.TokenStorage.getCurrentAuthEpoch() != startEpoch) {
                     return false;
                 }
@@ -311,19 +325,15 @@ public class ProgressOutboxController {
                     markBatchSyncedAndDelete(db, batch);
                     long cooldownMs = consumePostRecoveryCooldownMs();
                     if (cooldownMs > 0L) {
-                        try {
-                            Thread.sleep(cooldownMs);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            return false;
+                        List<DatabaseHelper.ReadingOutboxRow> remaining = db.getReadingOutboxBatch(1);
+                        if (remaining != null && !remaining.isEmpty()) {
+                            cooldownToSleepMs = cooldownMs;
                         }
                     }
                 } else if (res.isClientRejected) {
                     // 4xx (кроме 401/403/429): не блокируем всю очередь 5xx-троттлингом — изолируем проблемную запись
                     if (batch.size() == 1) {
-                        List<Long> badId = new ArrayList<>(1);
-                        badId.add(batch.get(0).id);
-                        db.deleteReadingOutboxByIds(badId);
+                        dropRejectedOutboxBatch(db, batch);
                         DiagLogger.w(TAG, "Dropped rejected outbox item HTTP " + res.httpCode);
                     } else {
                         for (int i = 0; i < batch.size(); i++) {
@@ -340,9 +350,7 @@ public class ProgressOutboxController {
                             if (singleRes.confirmed) {
                                 markBatchSyncedAndDelete(db, singleBatch);
                             } else if (singleRes.isClientRejected) {
-                                List<Long> badId = new ArrayList<>(1);
-                                badId.add(singleRow.id);
-                                db.deleteReadingOutboxByIds(badId);
+                                dropRejectedOutboxBatch(db, singleBatch);
                                 DiagLogger.w(TAG, "Dropped single rejected outbox item HTTP " + singleRes.httpCode);
                             } else if (singleRes.isServerOrGqlError) {
                                 onBatchServerErrorAt(SystemClock.elapsedRealtime());
@@ -362,6 +370,37 @@ public class ProgressOutboxController {
                     // Обычный сетевой сбой или протухшая сессия — сохраняем очередь без включения 5xx-троттлинга
                     return false;
                 }
+            }
+            // Выполняем post-recovery паузу строго вне flushLock
+            if (cooldownToSleepMs > 0L) {
+                try {
+                    Thread.sleep(cooldownToSleepMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
+    }
+
+    private void dropRejectedOutboxBatch(DatabaseHelper db, List<DatabaseHelper.ReadingOutboxRow> dropped) {
+        java.util.Map<String, Long> maxTsByBook = new java.util.HashMap<>();
+        List<Long> ids = new ArrayList<>(dropped.size());
+        for (int i = 0; i < dropped.size(); i++) {
+            DatabaseHelper.ReadingOutboxRow r = dropped.get(i);
+            ids.add(r.id);
+            if (r.bookUuid != null && !r.bookUuid.isEmpty()) {
+                Long prev = maxTsByBook.get(r.bookUuid);
+                if (prev == null || r.readAtMs > prev) {
+                    maxTsByBook.put(r.bookUuid, r.readAtMs);
+                }
+            }
+        }
+        db.deleteReadingOutboxByIds(ids);
+        for (java.util.Map.Entry<String, Long> e : maxTsByBook.entrySet()) {
+            com.onyx.yandexbooks.core.api.models.ReadingProgress latest = db.getProgress(e.getKey());
+            if (latest == null || latest.getTimestamp() <= e.getValue()) {
+                db.removeFromSyncQueue(e.getKey());
             }
         }
     }

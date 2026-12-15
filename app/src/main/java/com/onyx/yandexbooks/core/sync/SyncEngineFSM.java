@@ -141,9 +141,18 @@ public final class SyncEngineFSM {
                 if (serverResponse.getShelfType() != null && !serverResponse.getShelfType().isEmpty()) {
                     mergedShelf = serverResponse.getShelfType();
                 }
+                if ("to_read".equals(mergedShelf)
+                        && ("user_books".equals(oldSnapshot.getShelfType()) || "user_books".equals(currentDb.getShelfType()))) {
+                    mergedShelf = "user_books";
+                }
+                boolean reopenedReadingProtect = "reading".equals(oldSnapshot.getShelfType())
+                        && currentDb.getPercent() < 95.0;
+                if (reopenedReadingProtect && "done".equals(mergedShelf)) {
+                    mergedShelf = "reading";
+                }
                 boolean isResetToRead = "to_read".equals(oldSnapshot.getShelfType())
                         || "to_read".equals(serverResponse.getShelfType());
-                if (!isResetToRead) {
+                if (!isResetToRead && !(reopenedReadingProtect && serverResponse.getPercent() >= 95.0)) {
                     mergedPercent = Math.max(currentDb.getPercent(), serverResponse.getPercent());
                     applyPercent = true;
                 }

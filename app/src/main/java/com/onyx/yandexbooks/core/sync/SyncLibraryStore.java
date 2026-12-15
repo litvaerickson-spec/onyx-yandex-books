@@ -29,6 +29,8 @@ public interface SyncLibraryStore {
 
     void deleteBookSafely(String uuid);
 
+    boolean deleteBookIfStillRemoved(String uuid);
+
     boolean applyRemoteLibraryCardWithConflictRulesTracked(Book remoteBook, boolean isRemoved);
 
     void applyPushResponseWith3WayMerge(Book oldSnapshot, Book serverResponse);

@@ -139,6 +139,13 @@ class SyncMockWebServerContractTest {
                 .setBody("{\"library_cards\":[{\"uuid\":\"card-live\",\"changes_count\":200,\"state\":\"want_to_read\",\"book\":{\"uuid\":\"book-live\",\"title\":\"Live\"}}]}"));
         primaryServer.enqueue(new MockResponse().setResponseCode(200)
                 .setBody("{\"library_cards\":[]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"library_cards\":[]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"user\":{\"library\":{\"libraryCards\":{\"cursor\":\"\",\"count\":0,\"page\":[]}}}}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"audio_cards\":[]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"contentsFromTimestamp\":{\"cursor\":\"\",\"lastSyncServerTimestamp\":\"2026-01-01T00:00:00Z\",\"page\":[]}}}"));
 
         YandexBooksApiClient.SyncStateResult st = client.fetchSyncStateSync();
         assertEquals(SyncEngineFSM.DeltaAction.FULL_SYNC,
@@ -369,6 +376,11 @@ class SyncMockWebServerContractTest {
             if (b != null) b.setDocumentUuid(d);
         }
         @Override public void deleteBookSafely(String u) { books.remove(u); }
+        @Override public boolean deleteBookIfStillRemoved(String u) {
+            Book cur = books.get(u);
+            if (cur != null && !"removed".equals(cur.getShelfType())) return false;
+            return books.remove(u) != null;
+        }
         @Override public boolean applyRemoteLibraryCardWithConflictRulesTracked(Book remoteBook, boolean isRemoved) {
             if (remoteBook == null || remoteBook.getUuid() == null) return false;
             if (isRemoved) return books.remove(remoteBook.getUuid()) != null;

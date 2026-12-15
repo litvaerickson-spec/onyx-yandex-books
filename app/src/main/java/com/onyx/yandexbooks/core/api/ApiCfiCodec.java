@@ -107,6 +107,8 @@ public final class ApiCfiCodec {
                     char ch = rawOffset.charAt(i);
                     if (ch >= '0' && ch <= '9') {
                         digits.append(ch);
+                    } else {
+                        break;
                     }
                 }
                 if (digits.length() > 0) {
@@ -212,17 +214,30 @@ public final class ApiCfiCodec {
             @Nullable String fallbackItemId,
             int fallbackPar,
             int fallbackOffset) {
-        if (startCfi != null && startCfi.startsWith("epubcfi(") && startCfi.endsWith(")")) {
-            int bang = startCfi.indexOf('!');
-            int colon = startCfi.lastIndexOf(':');
-            if (bang > 0 && colon > bang && colon < startCfi.length() - 1) {
-                String numPart = startCfi.substring(colon + 1, startCfi.length() - 1).trim();
-                try {
-                    int baseOff = Math.max(0, Integer.parseInt(numPart));
-                    int safeEnd = (baseOff == 0) ? 1 : baseOff;
-                    return startCfi.substring(0, colon + 1) + safeEnd + ")";
-                } catch (NumberFormatException ignored) {
-                    // Fallback to canonical end construction below.
+        if (startCfi != null) {
+            String trimmed = startCfi.trim();
+            boolean wrapped = trimmed.startsWith("epubcfi(") && trimmed.endsWith(")");
+            String inner = wrapped ? trimmed.substring(8, trimmed.length() - 1).trim() : trimmed;
+            if (inner.startsWith("/")) {
+                int bang = inner.indexOf('!');
+                int colon = inner.lastIndexOf(':');
+                if (bang > 0 && colon > bang && colon < inner.length() - 1) {
+                    String tailAfterColon = inner.substring(colon + 1).trim();
+                    StringBuilder numDigits = new StringBuilder();
+                    for (int i = 0; i < tailAfterColon.length(); i++) {
+                        char ch = tailAfterColon.charAt(i);
+                        if (ch >= '0' && ch <= '9') numDigits.append(ch);
+                        else break;
+                    }
+                    if (numDigits.length() > 0) {
+                        try {
+                            int baseOff = Math.max(0, Integer.parseInt(numDigits.toString()));
+                            int safeEnd = (baseOff == 0) ? 1 : baseOff;
+                            return "epubcfi(" + inner.substring(0, colon + 1) + safeEnd + ")";
+                        } catch (NumberFormatException ignored) {
+                            // Fallback to canonical end construction below.
+                        }
+                    }
                 }
             }
         }
@@ -236,9 +251,7 @@ public final class ApiCfiCodec {
     }
 
     public static String generateCfiEnd(int chapterIndex, int paragraphIndex) {
-        int itemNum = Math.max(2, (chapterIndex + 1) * 2);
-        int pNum = Math.max(2, (paragraphIndex + 1) * 2);
-        return "epubcfi(/6/" + itemNum + "!/4/" + pNum + "/1:100)";
+        return buildCanonicalCfiEnd(chapterIndex, null, paragraphIndex, 0);
     }
 
     public static String normalizeOutgoingCfi(@Nullable String rawCfi, int chapterIndex, int paragraphIndex) {

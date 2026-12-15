@@ -140,8 +140,7 @@ public class AuthWebViewActivity extends Activity {
         });
 
         setupWebView();
-        clearWebViewSessionCookies();
-        webView.loadUrl(AUTH_URL);
+        clearWebViewSessionCookiesThenLoad(AUTH_URL);
     }
 
     @SuppressWarnings("deprecation")
@@ -175,15 +174,59 @@ public class AuthWebViewActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private void clearWebViewSessionCookies() {
-        clearWebViewCookiesAndStorage(this);
+    private void clearWebViewLocalCaches() {
+        try {
+            android.webkit.WebStorage.getInstance().deleteAllData();
+        } catch (Throwable t) {
+            Log.d(TAG, "WebStorage cleanup skipped: " + t.getMessage());
+        }
         try {
             if (webView != null) {
                 webView.clearCache(true);
                 webView.clearHistory();
                 webView.clearFormData();
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            Log.d(TAG, "WebView cleanup skipped: " + t.getMessage());
+        }
+    }
+
+    private void clearWebViewSessionCookiesThenLoad(final String targetUrl) {
+        final java.util.concurrent.atomic.AtomicBoolean loaded = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable loadOnce = new Runnable() {
+            @Override
+            public void run() {
+                if (!isFinishing() && webView != null && loaded.compareAndSet(false, true)) {
+                    webView.loadUrl(targetUrl);
+                }
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 21) {
+                final android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                if (cm != null) {
+                    styleHandler.postDelayed(loadOnce, 450L);
+                    android.webkit.ValueCallback<Boolean> cb = new android.webkit.ValueCallback<Boolean>() {
+                        @Override
+                        public void onReceiveValue(Boolean value) {
+                            runOnUiThread(loadOnce);
+                        }
+                    };
+                    cm.getClass().getMethod("removeSessionCookies", android.webkit.ValueCallback.class)
+                            .invoke(cm, new Object[]{null});
+                    cm.getClass().getMethod("removeAllCookies", android.webkit.ValueCallback.class)
+                            .invoke(cm, new Object[]{cb});
+                    cm.getClass().getMethod("flush").invoke(cm);
+                    clearWebViewLocalCaches();
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.d(TAG, "Async cookie clear fallback: " + t.getMessage());
+        }
+        clearWebViewCookiesAndStorage(this);
+        clearWebViewLocalCaches();
+        loadOnce.run();
     }
 
     @Override
@@ -427,11 +470,13 @@ public class AuthWebViewActivity extends Activity {
             }
 
             @Override
-            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                String safeHost = extractHost(error != null ? error.getUrl() : null);
+            public void onReceivedSslError(WebView view, final SslErrorHandler handler, SslError error) {
+                final String safeHost = extractHost(error != null ? error.getUrl() : null);
                 if (Build.VERSION.SDK_INT < 24 && isTrustedSslError(view, error)) {
                     Log.w(TAG, "Accepted Conscrypt-verified certificate for legacy WebView: " + safeHost);
                     handler.proceed();
+                } else if (Build.VERSION.SDK_INT < 24 && canVerifyChainAsync(view, error)) {
+                    verifySslChainViaOkHttpAsync(view, error, safeHost, handler);
                 } else {
                     Log.e(TAG, "Rejected untrusted SSL certificate in WebView: " + safeHost
                             + " err=" + (error != null ? error.getPrimaryError() : -1));
@@ -506,43 +551,100 @@ public class AuthWebViewActivity extends Activity {
     };
 
     private boolean isTrustedSslError(WebView view, SslError error) {
-        if (error == null) return false;
-        if (error.getPrimaryError() != SslError.SSL_UNTRUSTED) {
-            return false;
-        }
-        String url = error.getUrl();
-        if ((url == null || url.trim().isEmpty()) && view != null) {
-            url = view.getUrl();
-        }
-        String host = extractHost(url);
-        if (!isAllowedAuthHost(host)) {
-            return false;
-        }
-        SslCertificate sslCert = error.getCertificate();
-        if (sslCert == null) {
-            return false;
-        }
+        String[] hostOut = new String[1];
+        X509Certificate x509 = extractLeafCertificate(view, error, hostOut);
+        if (x509 == null) return false;
+        String host = hostOut[0];
         try {
-            Bundle state = SslCertificate.saveState(sslCert);
-            byte[] certBytes = state != null ? state.getByteArray("x509-certificate") : null;
-            if (certBytes == null || certBytes.length == 0) {
-                return false;
-            }
-            CertificateFactory cf = CertificateFactory.getInstance("X.509");
-            X509Certificate x509 = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certBytes));
-            x509.checkValidity();
-            if (!verifyHostMatchesCertificate(host, x509)) {
-                return false;
-            }
             X509TrustManager trustManager = HttpClientFactory.getSharedTrustManager();
             String alg = x509.getPublicKey() != null ? x509.getPublicKey().getAlgorithm() : "RSA";
             String authType = "EC".equalsIgnoreCase(alg) ? "ECDHE_ECDSA" : "RSA";
             trustManager.checkServerTrusted(new X509Certificate[]{x509}, authType);
             return true;
         } catch (Throwable t) {
-            Log.w(TAG, "WebView SSL validation failed for host " + host + ": " + t.getMessage());
+            Log.w(TAG, "WebView direct SSL check deferred for host " + host + ": " + t.getMessage());
             return false;
         }
+    }
+
+    private X509Certificate extractLeafCertificate(WebView view, SslError error, String[] outHost) {
+        if (error == null || error.getPrimaryError() != SslError.SSL_UNTRUSTED) return null;
+        String url = error.getUrl();
+        if ((url == null || url.trim().isEmpty()) && view != null) {
+            url = view.getUrl();
+        }
+        String host = extractHost(url);
+        if (!isAllowedAuthHost(host)) return null;
+        SslCertificate sslCert = error.getCertificate();
+        if (sslCert == null) return null;
+        try {
+            Bundle state = SslCertificate.saveState(sslCert);
+            byte[] certBytes = state != null ? state.getByteArray("x509-certificate") : null;
+            if (certBytes == null || certBytes.length == 0) return null;
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate x509 = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certBytes));
+            x509.checkValidity();
+            if (!verifyHostMatchesCertificate(host, x509)) return null;
+            if (outHost != null && outHost.length > 0) outHost[0] = host;
+            return x509;
+        } catch (Throwable t) {
+            Log.w(TAG, "WebView leaf certificate parse failed for host " + host + ": " + t.getMessage());
+            return null;
+        }
+    }
+
+    private boolean canVerifyChainAsync(WebView view, SslError error) {
+        return extractLeafCertificate(view, error, null) != null;
+    }
+
+    private void verifySslChainViaOkHttpAsync(WebView view, SslError error, final String safeHost, final SslErrorHandler handler) {
+        String[] hostHolder = new String[1];
+        final X509Certificate webLeaf = extractLeafCertificate(view, error, hostHolder);
+        final String host = hostHolder[0];
+        if (webLeaf == null || host == null) {
+            handler.cancel();
+            return;
+        }
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network().execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean verified = false;
+                try {
+                    okhttp3.Request req = new okhttp3.Request.Builder()
+                            .url("https://" + host + "/")
+                            .head()
+                            .build();
+                    try (okhttp3.Response resp = HttpClientFactory.getFastClient().newCall(req).execute()) {
+                        okhttp3.Handshake hs = resp.handshake();
+                        if (hs != null && hs.peerCertificates() != null && !hs.peerCertificates().isEmpty()) {
+                            java.security.cert.Certificate peerLeaf = hs.peerCertificates().get(0);
+                            if (peerLeaf instanceof X509Certificate) {
+                                byte[] expected = webLeaf.getEncoded();
+                                byte[] actual = peerLeaf.getEncoded();
+                                verified = java.util.Arrays.equals(expected, actual);
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Async Conscrypt chain verify failed for host " + safeHost + ": " + t.getMessage());
+                }
+                final boolean ok = verified;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) {
+                            handler.cancel();
+                        } else if (ok) {
+                            Log.w(TAG, "Accepted Conscrypt full-chain certificate for legacy WebView: " + safeHost);
+                            handler.proceed();
+                        } else {
+                            Log.e(TAG, "Rejected untrusted SSL certificate after chain verify: " + safeHost);
+                            handler.cancel();
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private String extractHost(String url) {

@@ -2795,6 +2795,12 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             }
             cv.put("local_status", merged.localStatus);
             db.update("books", cv, "uuid = ?", new String[]{oldSnapshot.getUuid()});
+            if (merged.applyPercent && merged.percent > currentDb.getPercent()) {
+                ContentValues pCv = new ContentValues();
+                pCv.put("percent", merged.percent);
+                db.update("progress", pCv, "book_uuid = ? AND percent < ?",
+                        new String[]{oldSnapshot.getUuid(), String.valueOf(merged.percent)});
+            }
             if (!merged.localChangedInFlight && oldSnapshot.getShelfType() != null) {
                 clearPendingShelfMoveIfMatches(oldSnapshot.getUuid(), oldSnapshot.getShelfType());
             }
@@ -2909,6 +2915,30 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             deleteBookCascadeInternal(db, bookUuid);
             db.setTransactionSuccessful();
         } finally {
+            db.endTransaction();
+        }
+    }
+
+    @Override
+    public synchronized boolean deleteBookIfStillRemoved(String bookUuid) {
+        if (bookUuid == null || bookUuid.isEmpty()) return false;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT shelf_type FROM books WHERE uuid = ?", new String[]{bookUuid});
+            if (c != null && c.moveToFirst()) {
+                String shelf = c.getString(0);
+                if (!"removed".equals(shelf)) {
+                    db.setTransactionSuccessful();
+                    return false;
+                }
+            }
+            deleteBookCascadeInternal(db, bookUuid);
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            if (c != null) c.close();
             db.endTransaction();
         }
     }

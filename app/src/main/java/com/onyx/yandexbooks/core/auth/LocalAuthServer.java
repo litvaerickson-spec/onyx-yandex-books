@@ -74,7 +74,8 @@ public class LocalAuthServer {
             serverSocket = new ServerSocket();
             serverSocket.setReuseAddress(true);
             serverSocket.bind(new InetSocketAddress(port));
-            clientExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().network();
+            clientExecutor = Executors.newFixedThreadPool(
+                    2, com.onyx.yandexbooks.core.concurrency.AppExecutors.namedDaemonFactory("LocalAuthClient"));
             isRunning = true;
             workerFuture = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().submit(new Runnable() {
                 @Override
@@ -86,6 +87,9 @@ public class LocalAuthServer {
             return true;
         } catch (Exception e) {
             Log.e(TAG, "Failed to start local auth server", e);
+            com.onyx.yandexbooks.core.util.IoQuietly.close(serverSocket);
+            serverSocket = null;
+            isRunning = false;
             return false;
         }
     }
@@ -97,6 +101,7 @@ public class LocalAuthServer {
             serverSocket = null;
         }
         if (clientExecutor != null) {
+            clientExecutor.shutdownNow();
             clientExecutor = null;
         }
         if (workerFuture != null) {
@@ -129,6 +134,7 @@ public class LocalAuthServer {
     private void handleClient(Socket socket) {
         try {
             socket.setSoTimeout(10000);
+            long deadlineNs = System.nanoTime() + 15_000_000_000L;
             java.io.InputStream in = socket.getInputStream();
             OutputStream out = socket.getOutputStream();
 
@@ -136,6 +142,9 @@ public class LocalAuthServer {
             int b;
             int crlfState = 0;
             while (headerBuf.size() < 16384 && (b = in.read()) != -1) {
+                if (System.nanoTime() > deadlineNs) {
+                    return;
+                }
                 headerBuf.write(b);
                 if ((crlfState == 0 || crlfState == 2) && b == '\r') {
                     crlfState++;
@@ -160,7 +169,7 @@ public class LocalAuthServer {
             int contentLength = 0;
             for (int hi = 1; hi < headerLines.length; hi++) {
                 String line = headerLines[hi];
-                if (line.toLowerCase().startsWith("content-length:")) {
+                if (line.toLowerCase(java.util.Locale.US).startsWith("content-length:")) {
                     try {
                         contentLength = Integer.parseInt(line.substring(15).trim());
                     } catch (NumberFormatException ignored) {
@@ -176,6 +185,9 @@ public class LocalAuthServer {
                     byte[] bodyBytes = new byte[contentLength];
                     int offset = 0;
                     while (offset < contentLength) {
+                        if (System.nanoTime() > deadlineNs) {
+                            return;
+                        }
                         int r = in.read(bodyBytes, offset, contentLength - offset);
                         if (r <= 0) break;
                         offset += r;
@@ -380,8 +392,8 @@ public class LocalAuthServer {
             String fallback = null;
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
                 NetworkInterface intf = en.nextElement();
-                if (!intf.isUp() || intf.isLoopback() || intf.isVirtual()) continue;
-                String ifaceName = intf.getName() != null ? intf.getName().toLowerCase() : "";
+                if (!intf.isUp() || intf.isLoopback() || intf.isVirtual() || intf.isPointToPoint()) continue;
+                String ifaceName = intf.getName() != null ? intf.getName().toLowerCase(java.util.Locale.US) : "";
                 if (ifaceName.startsWith("tun") || ifaceName.startsWith("tap")
                         || ifaceName.startsWith("ppp") || ifaceName.startsWith("wg")
                         || ifaceName.startsWith("p2p") || ifaceName.startsWith("rmnet")

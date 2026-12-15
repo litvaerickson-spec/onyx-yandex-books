@@ -30,11 +30,20 @@ public class ServerTimeClock {
 
     private volatile long offsetMs = 0L;
     private volatile long syncedAtSystemMs = 0L;
+    private volatile long syncedAtMonoMs = 0L;
     private volatile String subscriptionCountry = "";
     private volatile boolean loadedFromDb = false;
 
     private volatile long lastPersistedOffsetMs = Long.MIN_VALUE;
     private volatile long lastPersistedAtMs = 0L;
+
+    private static long currentMonotonicMs() {
+        try {
+            long er = android.os.SystemClock.elapsedRealtime();
+            if (er > 0L) return er;
+        } catch (Throwable ignored) {}
+        return System.nanoTime() / 1_000_000L;
+    }
 
     public static ServerTimeClock getInstance() {
         return INSTANCE;
@@ -76,6 +85,7 @@ public class ServerTimeClock {
     public synchronized void resetForLogout() {
         this.offsetMs = 0L;
         this.syncedAtSystemMs = 0L;
+        this.syncedAtMonoMs = 0L;
         this.subscriptionCountry = "";
         this.loadedFromDb = false;
         this.lastPersistedOffsetMs = Long.MIN_VALUE;
@@ -95,6 +105,7 @@ public class ServerTimeClock {
         long safeRtt = Math.max(0L, Math.min(rttMs, 60_000L));
         long estimatedServerNowMs = serverEpochMs + (safeRtt / 2L);
         long newOffset = estimatedServerNowMs - currentSystemMs;
+        long monoNow = currentMonotonicMs();
         boolean persistNow = false;
         synchronized (this) {
             if (syncedAtSystemMs > 0L && Math.abs(newOffset - offsetMs) > CLOCK_JUMP_THRESHOLD_MS) {
@@ -102,6 +113,7 @@ public class ServerTimeClock {
             }
             this.offsetMs = newOffset;
             this.syncedAtSystemMs = currentSystemMs;
+            this.syncedAtMonoMs = monoNow;
             if (lastPersistedAtMs <= 0L
                     || Math.abs(newOffset - lastPersistedOffsetMs) >= 2_000L
                     || Math.abs(currentSystemMs - lastPersistedAtMs) >= 60_000L) {
@@ -143,9 +155,25 @@ public class ServerTimeClock {
     }
 
     public synchronized long calibratedFromSystemMs(long systemNowMs) {
+        return calibratedFromSystemAndMonoMs(systemNowMs, currentMonotonicMs());
+    }
+
+    public synchronized long calibratedFromSystemAndMonoMs(long systemNowMs, long monoNowMs) {
         long syncTs = this.syncedAtSystemMs;
         if (syncTs <= 0L) {
             return systemNowMs;
+        }
+        long syncMono = this.syncedAtMonoMs;
+        if (syncMono > 0L && monoNowMs >= syncMono) {
+            long elapsedMono = monoNowMs - syncMono;
+            long elapsedWall = systemNowMs - syncTs;
+            if (Math.abs(elapsedWall - elapsedMono) > CLOCK_JUMP_THRESHOLD_MS) {
+                // Системные часы переведены/скорректированы по NTP оффлайн: опираемся на монотонный отсчёт от последней калибровки
+                if (elapsedMono <= DISCARD_OFFSET_AGE_MS) {
+                    return syncTs + this.offsetMs + elapsedMono;
+                }
+                return systemNowMs;
+            }
         }
         long ageMs = systemNowMs - syncTs;
         if (ageMs < -DISCARD_OFFSET_AGE_MS || ageMs > DISCARD_OFFSET_AGE_MS) {
@@ -158,6 +186,17 @@ public class ServerTimeClock {
     public synchronized boolean isOffsetFresh(long systemNowMs) {
         long syncTs = this.syncedAtSystemMs;
         if (syncTs <= 0L) return false;
+        long syncMono = this.syncedAtMonoMs;
+        if (syncMono > 0L) {
+            long monoNow = currentMonotonicMs();
+            if (monoNow >= syncMono) {
+                long elapsedMono = monoNow - syncMono;
+                long elapsedWall = systemNowMs - syncTs;
+                if (Math.abs(elapsedWall - elapsedMono) > CLOCK_JUMP_THRESHOLD_MS) {
+                    return elapsedMono <= SERVER_OFFSET_TTL_MS;
+                }
+            }
+        }
         long ageMs = systemNowMs - syncTs;
         return ageMs >= 0L && ageMs <= SERVER_OFFSET_TTL_MS;
     }

@@ -233,6 +233,8 @@ public class ReaderActivity extends Activity {
     private volatile String lastSavedCloudSignature = "";
     private volatile ReadingProgress pendingCloudProgress = null;
     private volatile boolean pendingDeferredSave = false;
+    private volatile boolean pendingDeferredGatedSave = false;
+    private volatile long activeSavingGateToken = 0L;
     private volatile String pendingNextSeriesUuid = null;
     private Runnable pendingConfigRepagRunnable = null;
 
@@ -5670,7 +5672,15 @@ public class ReaderActivity extends Activity {
                 renderCurrentPage();
                 updateMenuControls();
                 isInitialLoading = false;
-                if (pendingDeferredSave && userHasInteracted) {
+                if (pendingDeferredGatedSave) {
+                    pendingDeferredGatedSave = false;
+                    pendingDeferredSave = false;
+                    if (userHasInteracted
+                            || com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().getCumulativeBookActiveMs()
+                            >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS) {
+                        saveProgress();
+                    }
+                } else if (pendingDeferredSave && userHasInteracted) {
                     pendingDeferredSave = false;
                     saveLocalProgressOnly();
                     scheduleAutoSaveProgress();
@@ -5874,7 +5884,15 @@ public class ReaderActivity extends Activity {
                             renderCurrentPage();
                             updateMenuControls();
                             isInitialLoading = false;
-                            if (pendingDeferredSave && userHasInteracted) {
+                            if (pendingDeferredGatedSave) {
+                                pendingDeferredGatedSave = false;
+                                pendingDeferredSave = false;
+                                if (userHasInteracted
+                                        || com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().getCumulativeBookActiveMs()
+                                        >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS) {
+                                    saveProgress();
+                                }
+                            } else if (pendingDeferredSave && userHasInteracted) {
                                 pendingDeferredSave = false;
                                 saveLocalProgressOnly();
                                 scheduleAutoSaveProgress();
@@ -7089,7 +7107,8 @@ public class ReaderActivity extends Activity {
             public void run() {
                 final com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
                         com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
-                outbox.acquireSavingGate();
+                final long gateToken = outbox.acquireSavingGateToken();
+                activeSavingGateToken = gateToken;
                 boolean postedToUi = false;
                 try {
                     final ReadingProgress remote = apiClient.fetchBookCurrentProgressQuickSync(bookUuid);
@@ -7132,11 +7151,18 @@ public class ReaderActivity extends Activity {
                                         applyCloudProgressIfNewer(remote, allowDirectJump);
                                     }
                                 } finally {
-                                    outbox.releaseSavingGate();
+                                    outbox.releaseSavingGate(gateToken);
+                                    if (activeSavingGateToken == gateToken) {
+                                        activeSavingGateToken = 0L;
+                                    }
                                     if (outbox.consumePendingSaveWhileGated()
-                                            && !isPaginating && !isInitialLoading
+                                            && !isFinishing() && !isActivityDestroyedCompat()
                                             && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
-                                        saveProgress();
+                                        if (isPaginating || isInitialLoading) {
+                                            pendingDeferredGatedSave = true;
+                                        } else {
+                                            saveProgress();
+                                        }
                                     }
                                 }
                             }
@@ -7145,17 +7171,35 @@ public class ReaderActivity extends Activity {
                 } catch (Throwable ignored) {
                 } finally {
                     if (!postedToUi) {
-                        outbox.releaseSavingGate();
+                        outbox.releaseSavingGate(gateToken);
+                        if (activeSavingGateToken == gateToken) {
+                            activeSavingGateToken = 0L;
+                        }
                         if (outbox.consumePendingSaveWhileGated()) {
-                            autoSaveHandler.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (!isPaginating && !isInitialLoading
-                                            && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
-                                        saveProgress();
+                            boolean flushedOnBg = false;
+                            if (!isFinishing() && !isActivityDestroyedCompat()) {
+                                flushedOnBg = autoSaveHandler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isFinishing() || isActivityDestroyedCompat()) return;
+                                        if (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS) {
+                                            if (isPaginating || isInitialLoading) {
+                                                pendingDeferredGatedSave = true;
+                                            } else {
+                                                saveProgress();
+                                            }
+                                        }
                                     }
+                                });
+                            }
+                            if (!flushedOnBg) {
+                                long leftoverMs = outbox.getAndResetTimespentMs();
+                                if (leftoverMs >= 5_000L && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
+                                    long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                                    dbHelper.recordLocalReadingStatsSlice(
+                                            bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, leftoverMs);
                                 }
-                            });
+                            }
                         }
                     }
                 }
@@ -7203,7 +7247,19 @@ public class ReaderActivity extends Activity {
         } else if (!isInitialLoading && !isPaginating && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
             Book curBook = !isLocalOnlyBook ? dbHelper.getBookByUuid(bookUuid) : null;
             if (!isLocalOnlyBook && curBook != null && "reading".equals(curBook.getShelfType())
-                    && !outbox.isSavingGateLocked() && outbox.getPendingTimespentMs() >= 5_000L) {
+                    && outbox.isSavingGateLocked()) {
+                if (!isFinishing()) {
+                    outbox.markPendingSaveWhileGated();
+                } else {
+                    long tailMs = outbox.getAndResetTimespentMs();
+                    if (tailMs >= 5_000L) {
+                        long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                        dbHelper.recordLocalReadingStatsSlice(
+                                bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, tailMs);
+                    }
+                }
+            } else if (!isLocalOnlyBook && curBook != null && "reading".equals(curBook.getShelfType())
+                    && outbox.getPendingTimespentMs() >= 5_000L) {
                 long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                 double curPct = calculateCurrentGlobalPercent();
                 ReadingProgress snap = buildCurrentProgressSnapshot(curPct, nowCal, false);
@@ -7213,7 +7269,7 @@ public class ReaderActivity extends Activity {
                 outbox.recordReadingEvent(
                         dbHelper, bookUuid, snap.getDocumentUuid(), sCfi, eCfi,
                         curPct, snap.getChapterIndex(), snap.getParagraphIndex(), currentPageIndex);
-            } else {
+            } else if (!outbox.isSavingGateLocked() || isFinishing()) {
                 long tailMs = outbox.getAndResetTimespentMs();
                 if (tailMs >= 5_000L) {
                     long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
@@ -7234,6 +7290,20 @@ public class ReaderActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
+                com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
+        long heldToken = activeSavingGateToken;
+        if (heldToken != 0L) {
+            activeSavingGateToken = 0L;
+            outbox.releaseSavingGate(heldToken);
+        }
+        outbox.consumePendingSaveWhileGated();
+        long leftoverTailMs = outbox.getAndResetTimespentMs();
+        if (leftoverTailMs > 0L && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
+            long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+            dbHelper.recordLocalReadingStatsSlice(
+                    bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, leftoverTailMs);
+        }
         autoSaveHandler.removeCallbacks(periodicOutboxFlushRunnable);
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
         if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);

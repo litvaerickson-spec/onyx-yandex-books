@@ -527,6 +527,19 @@ public class SyncOrchestrator {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
         }
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                flushOfflineQueueInternal(onComplete);
+            }
+        });
+    }
+
+    private void flushOfflineQueueInternal(final @Nullable SyncCompleteCallback onComplete) {
+        if (!isNetworkConnected(appContext)) {
+            if (onComplete != null) onComplete.onSyncFinished(0);
+            return;
+        }
         final DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
         final YandexBooksApiClient apiClient = new YandexBooksApiClient(new TokenStorage(appContext));
         java.util.Set<String> v3OutboxBooks = new java.util.HashSet<>();
@@ -810,6 +823,7 @@ public class SyncOrchestrator {
             java.util.concurrent.atomic.AtomicInteger progAppliedCount = new java.util.concurrent.atomic.AtomicInteger(0);
             java.util.List<String> removedBookUuids = new java.util.ArrayList<>();
 
+            onCloudSyncStarted();
             try {
                 if (doFull || doFlush) {
                     if (doFull && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
@@ -884,53 +898,81 @@ public class SyncOrchestrator {
                     }
                     syncBookshelvesAndAuthorsBlocking(api, db, startEpoch);
                 }
+
+                if (doForceFull && !pendingForceFull.get()) {
+                    boolean epochOk = TokenStorage.getCurrentAuthEpoch() == startEpoch;
+                    int allCnt = db.getBooksCountByShelf("all");
+                    int readCnt = db.getBooksCountByShelf("reading");
+                    int toReadCnt = db.getBooksCountByShelf("to_read");
+                    int doneCnt = db.getBooksCountByShelf("done");
+                    int ownShelves = db.getBookshelvesByKind("own").size();
+                    int folShelves = db.getBookshelvesByKind("followed").size();
+                    int serCnt = db.getBooksCountByShelf("series_count");
+                    int authCnt = db.getBooksCountByShelf("followed_authors");
+                    finishManualListeners(new SyncSummary(
+                            epochOk && cycleError == null,
+                            doForceFull,
+                            localPushedCount,
+                            libAppliedCount.get(),
+                            progAppliedCount.get(),
+                            allCnt,
+                            readCnt,
+                            toReadCnt,
+                            doneCnt,
+                            ownShelves,
+                            folShelves,
+                            serCnt,
+                            authCnt,
+                            epochOk ? cycleError : "Сессия устарела, войдите в аккаунт повторно."));
+                }
+
+                if (TokenStorage.getCurrentAuthEpoch() == startEpoch && (libChanged || progChanged || doFull)) {
+                    final String finalMode = mode;
+                    final boolean finalLib = libChanged;
+                    final boolean finalProg = progChanged;
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            for (SyncObserver obs : observers) {
+                                try {
+                                    obs.onSyncCompleted(finalMode, finalLib, finalProg);
+                                } catch (Throwable t) {
+                                    DiagLogger.w(TAG, "SyncObserver callback failed: " + t.getMessage());
+                                }
+                            }
+                        }
+                    });
+                }
             } catch (Throwable t) {
                 DiagLogger.w(TAG, "Cycle error (" + mode + "): " + t.getMessage());
                 cycleError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-            }
-
-            if (doForceFull && !pendingForceFull.get()) {
-                int allCnt = db.getBooksCountByShelf("all");
-                int readCnt = db.getBooksCountByShelf("reading");
-                int toReadCnt = db.getBooksCountByShelf("to_read");
-                int doneCnt = db.getBooksCountByShelf("done");
-                int ownShelves = db.getBookshelvesByKind("own").size();
-                int folShelves = db.getBookshelvesByKind("followed").size();
-                int serCnt = db.getBooksCountByShelf("series_count");
-                int authCnt = db.getBooksCountByShelf("followed_authors");
-                finishManualListeners(new SyncSummary(
-                        cycleError == null,
-                        doForceFull,
-                        localPushedCount,
-                        libAppliedCount.get(),
-                        progAppliedCount.get(),
-                        allCnt,
-                        readCnt,
-                        toReadCnt,
-                        doneCnt,
-                        ownShelves,
-                        folShelves,
-                        serCnt,
-                        authCnt,
-                        cycleError));
-            }
-
-            if (TokenStorage.getCurrentAuthEpoch() == startEpoch && (libChanged || progChanged || doFull)) {
-                final String finalMode = mode;
-                final boolean finalLib = libChanged;
-                final boolean finalProg = progChanged;
-                mainHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        for (SyncObserver obs : observers) {
-                            try {
-                                obs.onSyncCompleted(finalMode, finalLib, finalProg);
-                            } catch (Throwable t) {
-                                DiagLogger.w(TAG, "SyncObserver callback failed: " + t.getMessage());
-                            }
-                        }
-                    }
-                });
+                if (doForceFull && !pendingForceFull.get()) {
+                    int allCnt = db.getBooksCountByShelf("all");
+                    int readCnt = db.getBooksCountByShelf("reading");
+                    int toReadCnt = db.getBooksCountByShelf("to_read");
+                    int doneCnt = db.getBooksCountByShelf("done");
+                    int ownShelves = db.getBookshelvesByKind("own").size();
+                    int folShelves = db.getBookshelvesByKind("followed").size();
+                    int serCnt = db.getBooksCountByShelf("series_count");
+                    int authCnt = db.getBooksCountByShelf("followed_authors");
+                    finishManualListeners(new SyncSummary(
+                            false,
+                            doForceFull,
+                            localPushedCount,
+                            libAppliedCount.get(),
+                            progAppliedCount.get(),
+                            allCnt,
+                            readCnt,
+                            toReadCnt,
+                            doneCnt,
+                            ownShelves,
+                            folShelves,
+                            serCnt,
+                            authCnt,
+                            cycleError));
+                }
+            } finally {
+                onCloudSyncFinished();
             }
         }
         return true;
