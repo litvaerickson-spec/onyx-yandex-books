@@ -504,6 +504,16 @@ public final class ReaderCanvasView extends View {
                 page != null ? (page.pageIndex + 1) : 1, Math.max(1, totalBookPages));
     }
 
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(einkFlashClearRunnable);
+        removeCallbacks(longPressRunnable);
+        removeCallbacks(hideBrightnessHudRunnable);
+        pendingFlashPostAction = null;
+        einkFlashActive = false;
+        super.onDetachedFromWindow();
+    }
+
     public void triggerEinkFlashRefresh(Runnable onPostFlashCommit) {
         removeCallbacks(einkFlashClearRunnable);
         pendingFlashPostAction = onPostFlashCommit;

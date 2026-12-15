@@ -233,6 +233,8 @@ public class ReaderActivity extends Activity {
     private volatile String lastSavedCloudSignature = "";
     private volatile ReadingProgress pendingCloudProgress = null;
     private volatile boolean pendingDeferredSave = false;
+    private volatile String pendingNextSeriesUuid = null;
+    private Runnable pendingConfigRepagRunnable = null;
 
     private TypographyConfig typographyConfig;
     private TextPaginator paginator;
@@ -2488,14 +2490,24 @@ public class ReaderActivity extends Activity {
         }
         updateOrientationButtonText();
         adjustFormatPanelHeight();
+        if (pendingConfigRepagRunnable != null && readerCanvas != null) {
+            readerCanvas.removeCallbacks(pendingConfigRepagRunnable);
+        }
         if (readerCanvas != null) {
-            readerCanvas.post(new Runnable() {
+            pendingConfigRepagRunnable = new Runnable() {
                 @Override
                 public void run() {
-                    repaginateCurrentChapter();
+                    pendingConfigRepagRunnable = null;
+                    if (isFinishing() || isActivityDestroyedCompat()) return;
+                    int cw = readerCanvas.getWidth();
+                    int ch = readerCanvas.getHeight();
+                    if (cw <= 0 || ch <= 0 || (cw == lastPaginatedWidth && ch == lastPaginatedHeight)) {
+                        repaginateCurrentChapter();
+                    }
                     EpdController.requestFullRefresh(ReaderActivity.this, readerCanvas);
                 }
-            });
+            };
+            readerCanvas.post(pendingConfigRepagRunnable);
         }
     }
 
@@ -4698,9 +4710,12 @@ public class ReaderActivity extends Activity {
             targetParagraph = 0;
         }
 
-        // Если книга завершена (100% или >= 99.0%), при повторном открытии для чтения
+        // Если книга завершена (на полке «Закончено» или >= 99.9%), при повторном открытии для чтения
         // начинаем с первой главы (Глава 0 или Глава 1 при искусственной обложке), чтобы ридер не зависал на странице выходных данных/тиража
-        if (percent >= 99.0) {
+        Book openBookRecord = (!isLocalOnlyBook && dbHelper != null && bookUuid != null)
+                ? dbHelper.getBookByUuid(bookUuid) : null;
+        boolean isDoneShelf = openBookRecord != null && "done".equals(openBookRecord.getShelfType());
+        if ((isDoneShelf && percent >= 99.0) || percent >= 99.9) {
             currentChapterIndex = spineIndexToChapterIndex(0);
             currentPageIndex = 0;
             loadChapter(currentChapterIndex, 0);
@@ -5144,7 +5159,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showTextSelectionActionDialog(final String selectedText, final int startOffset, final int endOffset) {
-        if (isFinishing() || selectedText == null || selectedText.trim().isEmpty()) {
+        if (isFinishing() || isActivityDestroyedCompat() || selectedText == null || selectedText.trim().isEmpty()) {
             if (readerCanvas != null) readerCanvas.clearSelection();
             return;
         }
@@ -5293,7 +5308,10 @@ public class ReaderActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
-                EpdController.requestFullRefresh(ReaderActivity.this, null);
+                activeDialogs.remove(dialog);
+                if (!isFinishing() && !isActivityDestroyedCompat()) {
+                    EpdController.requestFullRefresh(ReaderActivity.this, null);
+                }
             }
         });
 
@@ -5309,6 +5327,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showQuoteNoteDialog(final String selectedText, final int startOffset, final int endOffset) {
+        if (isFinishing() || isActivityDestroyedCompat()) return;
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         applyEinkDialogWindowFlags(dialog);
@@ -5390,7 +5409,10 @@ public class ReaderActivity extends Activity {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
-                EpdController.requestFullRefresh(ReaderActivity.this, null);
+                activeDialogs.remove(dialog);
+                if (!isFinishing() && !isActivityDestroyedCompat()) {
+                    EpdController.requestFullRefresh(ReaderActivity.this, null);
+                }
             }
         });
 
@@ -5886,7 +5908,10 @@ public class ReaderActivity extends Activity {
             boolean found = false;
             for (int i = 0; i < currentPages.size(); i++) {
                 TextPaginator.Page p = currentPages.get(i);
-                if (targetCharOffset >= p.startCharOffset && targetCharOffset <= p.endCharOffset) {
+                boolean inPage = (i == currentPages.size() - 1)
+                        ? (targetCharOffset >= p.startCharOffset && targetCharOffset <= p.endCharOffset)
+                        : (targetCharOffset >= p.startCharOffset && targetCharOffset < p.endCharOffset);
+                if (inPage) {
                     resolvedP = i;
                     found = true;
                     break;
@@ -5906,7 +5931,10 @@ public class ReaderActivity extends Activity {
             boolean found = false;
             for (int i = 0; i < currentPages.size(); i++) {
                 TextPaginator.Page p = currentPages.get(i);
-                if (charOff >= p.startCharOffset && charOff <= p.endCharOffset) {
+                boolean inPage = (i == currentPages.size() - 1)
+                        ? (charOff >= p.startCharOffset && charOff <= p.endCharOffset)
+                        : (charOff >= p.startCharOffset && charOff < p.endCharOffset);
+                if (inPage) {
                     resolvedP = i;
                     found = true;
                     break;
@@ -6088,7 +6116,10 @@ public class ReaderActivity extends Activity {
                                 boolean found = false;
                                 for (int i = 0; i < currentPages.size(); i++) {
                                     TextPaginator.Page p = currentPages.get(i);
-                                    if (targetCharOffset >= p.startCharOffset && targetCharOffset <= p.endCharOffset) {
+                                    boolean inPage = (i == currentPages.size() - 1)
+                                            ? (targetCharOffset >= p.startCharOffset && targetCharOffset <= p.endCharOffset)
+                                            : (targetCharOffset >= p.startCharOffset && targetCharOffset < p.endCharOffset);
+                                    if (inPage) {
                                         resolvedP = i;
                                         found = true;
                                         break;
@@ -6108,7 +6139,10 @@ public class ReaderActivity extends Activity {
                                 boolean found = false;
                                 for (int i = 0; i < currentPages.size(); i++) {
                                     TextPaginator.Page p = currentPages.get(i);
-                                    if (charOff >= p.startCharOffset && charOff <= p.endCharOffset) {
+                                    boolean inPage = (i == currentPages.size() - 1)
+                                            ? (charOff >= p.startCharOffset && charOff <= p.endCharOffset)
+                                            : (charOff >= p.startCharOffset && charOff < p.endCharOffset);
+                                    if (inPage) {
                                         resolvedP = i;
                                         found = true;
                                         break;
@@ -6220,6 +6254,10 @@ public class ReaderActivity extends Activity {
     }
 
     private void repaginateCurrentChapterInternal(double anchorOverride, int anchorCharOverride, boolean debouncePrepag) {
+        if (pendingConfigRepagRunnable != null && readerCanvas != null) {
+            readerCanvas.removeCallbacks(pendingConfigRepagRunnable);
+            pendingConfigRepagRunnable = null;
+        }
         // Очищаем только свёрстанные страницы, сохраняя сырой текст главы в RAM (0 мс чтения диска!)
         chapterPagesMemoryCache.clear();
         double fraction = anchorOverride;
@@ -6655,18 +6693,27 @@ public class ReaderActivity extends Activity {
                 return;
             }
             showLoadingOverlay("Загрузка следующего тома:\n" + (nextBook.getTitle() != null ? nextBook.getTitle() : ""));
+            final String nextUuid = nextBook.getUuid();
+            pendingNextSeriesUuid = nextUuid;
             cacheManager.ensureBookReady(nextBook.getUuid(), nextBook.getTitle(), new CacheManager.BookReadyCallback() {
                 @Override
                 public void onReady(List<Chapter> loadedChapters) {
+                    boolean cancelled = !nextUuid.equals(pendingNextSeriesUuid);
+                    if (nextUuid.equals(pendingNextSeriesUuid)) {
+                        pendingNextSeriesUuid = null;
+                    }
                     hideLoadingOverlay();
-                    if (isFinishing()) return;
+                    if (cancelled || isFinishing() || isActivityDestroyedCompat()) return;
                     launchNextSeriesReaderActivity(nextBook);
                 }
 
                 @Override
                 public void onError(String message) {
+                    if (nextUuid.equals(pendingNextSeriesUuid)) {
+                        pendingNextSeriesUuid = null;
+                    }
                     hideLoadingOverlay();
-                    if (!isFinishing()) {
+                    if (!isFinishing() && !isActivityDestroyedCompat()) {
                         EinkNotice.show(ReaderActivity.this, "Ошибка загрузки",
                                 "Не удалось загрузить следующий том серии: " + (message != null ? message : "проверьте соединение"));
                     }
@@ -6674,7 +6721,7 @@ public class ReaderActivity extends Activity {
             }, new CacheManager.PrepStageListener() {
                 @Override
                 public void onStageChanged(String stageMessage) {
-                    if (!isFinishing() && stageMessage != null) {
+                    if (!isFinishing() && !isActivityDestroyedCompat() && stageMessage != null) {
                         showLoadingOverlay(stageMessage);
                     }
                 }
@@ -6821,18 +6868,23 @@ public class ReaderActivity extends Activity {
 
     private void attachReadingSessionStats(ReadingProgress progress, boolean consumeWindow) {
         if (progress == null) return;
-        if (readingSessionId == null || readingSessionId.isEmpty()) {
-            readingSessionId = YandexBooksApiClient.generateSessionId();
-        }
+        com.onyx.yandexbooks.core.sync.ProgressOutboxController outbox =
+                com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance();
         long nowElapsed = android.os.SystemClock.elapsedRealtime();
-        long elapsed = (readingStatsAnchorElapsedMs > 0L && nowElapsed >= readingStatsAnchorElapsedMs)
-                ? (nowElapsed - readingStatsAnchorElapsedMs)
-                : 15000L;
-        long boundedMs = Math.max(5000L, Math.min(elapsed, 1800000L));
-        progress.setSessionId(readingSessionId);
-        progress.setTimespentMs(boundedMs);
+        String activeSessionId = outbox.getOrRotateSessionIdAt(bookUuid, nowElapsed);
+        readingSessionId = activeSessionId;
+        progress.setSessionId(activeSessionId);
         if (consumeWindow) {
+            long outboxMs = outbox.getAndResetTimespentMs();
+            progress.setTimespentMs(outboxMs);
+            if (!isLocalOnlyBook && dbHelper != null && bookUuid != null && !bookUuid.isEmpty() && outboxMs > 0L) {
+                long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                dbHelper.recordLocalReadingStatsSlice(
+                        bookUuid, initialBookTitle, initialBookAuthor, activeSessionId, nowCal, outboxMs);
+            }
             readingStatsAnchorElapsedMs = nowElapsed;
+        } else {
+            progress.setTimespentMs(0L);
         }
     }
 
@@ -6943,6 +6995,12 @@ public class ReaderActivity extends Activity {
             }
             double percent = calculateCurrentGlobalPercent();
             if (isProtectedFinishedPreview(percent)) {
+                long previewMs = outbox.getAndResetTimespentMs();
+                if (previewMs > 0L && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
+                    long previewNow = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                    dbHelper.recordLocalReadingStatsSlice(
+                            bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, previewNow, previewMs);
+                }
                 return;
             }
             long now = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
@@ -7076,7 +7134,7 @@ public class ReaderActivity extends Activity {
                                 } finally {
                                     outbox.releaseSavingGate();
                                     if (outbox.consumePendingSaveWhileGated()
-                                            && !isActivityDestroyedCompat()
+                                            && !isPaginating && !isInitialLoading
                                             && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
                                         saveProgress();
                                     }
@@ -7092,7 +7150,7 @@ public class ReaderActivity extends Activity {
                             autoSaveHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (!isActivityDestroyedCompat()
+                                    if (!isPaginating && !isInitialLoading
                                             && (userHasInteracted || outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
                                         saveProgress();
                                     }
@@ -7138,15 +7196,30 @@ public class ReaderActivity extends Activity {
         }
         if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
-        if (userHasInteracted || (!isLocalOnlyBook && !isInitialLoading && !isPaginating
+        if ((userHasInteracted && !isPaginating && !isInitialLoading)
+                || (!isLocalOnlyBook && !isInitialLoading && !isPaginating
                 && outbox.getCumulativeBookActiveMs() >= com.onyx.yandexbooks.core.sync.ProgressOutboxController.AUTO_ADD_ACTIVE_MS)) {
             saveProgress();
         } else if (!isInitialLoading && !isPaginating && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
-            long tailMs = outbox.getAndResetTimespentMs();
-            if (tailMs >= 10_000L) {
+            Book curBook = !isLocalOnlyBook ? dbHelper.getBookByUuid(bookUuid) : null;
+            if (!isLocalOnlyBook && curBook != null && "reading".equals(curBook.getShelfType())
+                    && !outbox.isSavingGateLocked() && outbox.getPendingTimespentMs() >= 5_000L) {
                 long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
-                dbHelper.recordLocalReadingStatsSlice(
-                        bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, tailMs);
+                double curPct = calculateCurrentGlobalPercent();
+                ReadingProgress snap = buildCurrentProgressSnapshot(curPct, nowCal, false);
+                String sCfi = snap.getCfi();
+                String eCfi = YandexBooksApiClient.buildCanonicalCfiEndFromStart(
+                        sCfi, snap.getChapterIndex(), null, snap.getParagraphIndex(), 0);
+                outbox.recordReadingEvent(
+                        dbHelper, bookUuid, snap.getDocumentUuid(), sCfi, eCfi,
+                        curPct, snap.getChapterIndex(), snap.getParagraphIndex(), currentPageIndex);
+            } else {
+                long tailMs = outbox.getAndResetTimespentMs();
+                if (tailMs >= 5_000L) {
+                    long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                    dbHelper.recordLocalReadingStatsSlice(
+                            bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, tailMs);
+                }
             }
         }
     }
@@ -7161,8 +7234,26 @@ public class ReaderActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
         autoSaveHandler.removeCallbacks(periodicOutboxFlushRunnable);
+        autoSaveHandler.removeCallbacks(autoSaveRunnable);
+        if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);
+        if (pendingPrepagRunnable != null) autoSaveHandler.removeCallbacks(pendingPrepagRunnable);
+        if (pendingConfigRepagRunnable != null && readerCanvas != null) {
+            readerCanvas.removeCallbacks(pendingConfigRepagRunnable);
+            pendingConfigRepagRunnable = null;
+        }
+        if (pendingNextSeriesUuid != null && cacheManager != null) {
+            cacheManager.cancelBookPrep(pendingNextSeriesUuid);
+            pendingNextSeriesUuid = null;
+        }
+        if (pendingReparseWatchdog != null) {
+            autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
+            pendingReparseWatchdog = null;
+            if (cacheManager != null && bookUuid != null) {
+                cacheManager.cancelBookPrep(bookUuid);
+            }
+        }
+        autoSaveHandler.removeCallbacksAndMessages(null);
         if (apiClient != null && bookUuid != null) {
             apiClient.cancelQuickProgressCheck(bookUuid);
         }
@@ -7181,22 +7272,17 @@ public class ReaderActivity extends Activity {
             cacheManager.setExtrasReadyListener(bookUuid, null);
         }
         if (readerCanvas != null) readerCanvas.cancelEinkFlashRefresh();
-        autoSaveHandler.removeCallbacks(autoSaveRunnable);
-        if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);
-        if (pendingPrepagRunnable != null) autoSaveHandler.removeCallbacks(pendingPrepagRunnable);
-        if (pendingReparseWatchdog != null) {
-            autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
-            pendingReparseWatchdog = null;
-            if (cacheManager != null && bookUuid != null) {
-                cacheManager.cancelBookPrep(bookUuid);
-            }
-        }
         paginationExecutor.shutdownNow();
         prepaginationExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
+        if (pendingNextSeriesUuid != null && cacheManager != null) {
+            cacheManager.cancelBookPrep(pendingNextSeriesUuid);
+            pendingNextSeriesUuid = null;
+        }
         if (pendingReparseWatchdog != null) {
             autoSaveHandler.removeCallbacks(pendingReparseWatchdog);
             pendingReparseWatchdog = null;
@@ -7209,7 +7295,7 @@ public class ReaderActivity extends Activity {
             return;
         }
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
-        if (userHasInteracted) {
+        if (userHasInteracted && !isPaginating && !isInitialLoading) {
             saveProgress();
             if (!isLocalOnlyBook && isNetworkAvailable()) {
                 SyncOrchestrator.getInstance(ReaderActivity.this).flushOfflineQueue();
