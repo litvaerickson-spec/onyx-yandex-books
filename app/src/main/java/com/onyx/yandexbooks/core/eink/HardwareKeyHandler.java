@@ -43,21 +43,6 @@ public class HardwareKeyHandler {
             return true;
         }
 
-        // Безопасная проверка скан-кода (если метод доступен в среде рантайма)
-        int scanCode = 0;
-        if (event != null) {
-            try {
-                scanCode = event.getScanCode();
-            } catch (Throwable ignored) {}
-        }
-        if (scanCode == 93 || scanCode == 109) { // 93 / KEY_PAGEDOWN (109)
-            listener.onPageForward();
-            return true;
-        } else if (scanCode == 92 || scanCode == 104) { // 92 / KEY_PAGEUP (104)
-            listener.onPageBackward();
-            return true;
-        }
-
         switch (keyCode) {
             // Листание вперед (правая / нижняя боковая клавиша)
             case KeyEvent.KEYCODE_PAGE_DOWN: // 93
@@ -80,6 +65,21 @@ public class HardwareKeyHandler {
                 return true;
         }
 
+        // Безопасная проверка скан-кода только для немаппированных аппаратных клавиш (keyCode == 0 / vendor)
+        if (event != null && (keyCode == KeyEvent.KEYCODE_UNKNOWN || keyCode <= 0 || keyCode > 280)) {
+            int scanCode = 0;
+            try {
+                scanCode = event.getScanCode();
+            } catch (Throwable ignored) {}
+            if (scanCode == 93 || scanCode == 109) {
+                listener.onPageForward();
+                return true;
+            } else if (scanCode == 92 || scanCode == 104) {
+                listener.onPageBackward();
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -93,16 +93,7 @@ public class HardwareKeyHandler {
     }
 
     public static boolean isPageKey(int keyCode, KeyEvent event) {
-        int scanCode = 0;
-        if (event != null) {
-            try {
-                scanCode = event.getScanCode();
-            } catch (Throwable ignored) {}
-        }
-        if (scanCode == 92 || scanCode == 93 || scanCode == 104 || scanCode == 109) {
-            return true;
-        }
-        return keyCode == KeyEvent.KEYCODE_PAGE_DOWN ||
+        if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN ||
                keyCode == KeyEvent.KEYCODE_PAGE_UP ||
                keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
                keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
@@ -115,6 +106,16 @@ public class HardwareKeyHandler {
                keyCode == 166 ||
                keyCode == 167 ||
                keyCode == 260 ||
-               keyCode == 261;
+               keyCode == 261) {
+            return true;
+        }
+        if (event != null && (keyCode == KeyEvent.KEYCODE_UNKNOWN || keyCode <= 0 || keyCode > 280)) {
+            int scanCode = 0;
+            try {
+                scanCode = event.getScanCode();
+            } catch (Throwable ignored) {}
+            return scanCode == 92 || scanCode == 93 || scanCode == 104 || scanCode == 109;
+        }
+        return false;
     }
 }

@@ -3,6 +3,7 @@ package com.onyx.yandexbooks.core.diag;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,8 +20,19 @@ public final class AnrWatchdog {
     private static final long ANR_THRESHOLD_MS = 4_000L;
 
     private static final AtomicBoolean STARTED = new AtomicBoolean(false);
+    private static volatile boolean appInForeground = true;
+    private static volatile boolean resetStallBaseline = false;
 
     private AnrWatchdog() {}
+
+    public static void setAppInForeground(boolean inForeground) {
+        if (appInForeground != inForeground) {
+            appInForeground = inForeground;
+            if (inForeground) {
+                resetStallBaseline = true;
+            }
+        }
+    }
 
     public static void startIfNeeded() {
         if (!STARTED.compareAndSet(false, true)) {
@@ -39,16 +51,28 @@ public final class AnrWatchdog {
             @Override
             public void run() {
                 boolean reportedForCurrentStall = false;
-                long stallStartMs = 0L;
+                long stallStartUptimeMs = 0L;
                 while (!Thread.currentThread().isInterrupted()) {
                     try {
+                        if (!appInForeground) {
+                            reportedForCurrentStall = false;
+                            tick.set(0);
+                            stallStartUptimeMs = 0L;
+                            Thread.sleep(POLL_INTERVAL_MS);
+                            continue;
+                        }
+                        if (resetStallBaseline) {
+                            resetStallBaseline = false;
+                            reportedForCurrentStall = false;
+                            tick.set(0);
+                        }
                         if (tick.get() == 0) {
                             reportedForCurrentStall = false;
-                            stallStartMs = System.currentTimeMillis();
+                            stallStartUptimeMs = SystemClock.uptimeMillis();
                             tick.set(1);
                             mainHandler.post(ticker);
                         } else {
-                            long stalledMs = System.currentTimeMillis() - stallStartMs;
+                            long stalledMs = SystemClock.uptimeMillis() - stallStartUptimeMs;
                             if (stalledMs >= ANR_THRESHOLD_MS && !reportedForCurrentStall && !Debug.isDebuggerConnected()) {
                                 reportedForCurrentStall = true;
                                 reportStall(stalledMs);

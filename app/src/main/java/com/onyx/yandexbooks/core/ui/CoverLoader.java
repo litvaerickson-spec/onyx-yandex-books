@@ -40,11 +40,17 @@ public class CoverLoader {
     private static CoverLoader instance;
 
     private final Context appContext;
+    private final AppSettings appSettings;
     private final LruCache<String, Bitmap> memoryCache;
+    private final LruCache<String, Bitmap> placeholderCache;
     private final File diskCacheDir;
     private final OkHttpClient httpClient;
     private final ExecutorService executor;
     private final Handler mainHandler;
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>> inFlightTargets =
+            new java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> bookLocks =
+            new java.util.concurrent.ConcurrentHashMap<String, Object>();
 
     public static synchronized CoverLoader getInstance(Context context) {
         if (instance == null) {
@@ -66,10 +72,12 @@ public class CoverLoader {
 
     private CoverLoader(Context context) {
         this.appContext = context.getApplicationContext();
+        this.appSettings = new AppSettings(this.appContext);
         // Кэш в памяти на ~30 обложек (около 4-6 МБ)
         int maxMemory = (int) (Runtime.getRuntime().maxMemory() / 1024);
         int cacheSize = Math.max(1024, maxMemory / 8);
         memoryCache = new BitmapLruCache(cacheSize);
+        placeholderCache = new BitmapLruCache(1024);
 
         diskCacheDir = new File(context.getCacheDir(), "book_covers");
         if (!diskCacheDir.exists()) {
@@ -84,7 +92,31 @@ public class CoverLoader {
     public void clearMemoryCache() {
         try {
             memoryCache.evictAll();
+            placeholderCache.evictAll();
         } catch (Throwable ignored) {}
+    }
+
+    private Object getBookLock(String bookUuid) {
+        Object lock = bookLocks.get(bookUuid);
+        if (lock == null) {
+            Object fresh = new Object();
+            Object prev = bookLocks.putIfAbsent(bookUuid, fresh);
+            lock = (prev != null) ? prev : fresh;
+        }
+        return lock;
+    }
+
+    private Bitmap getOrCreatePlaceholder(String title) {
+        String key = (title != null && !title.trim().isEmpty()) ? title.trim() : "__default__";
+        Bitmap cached = placeholderCache.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
+        Bitmap created = createTypographyCover(title);
+        if (created != null && !created.isRecycled()) {
+            placeholderCache.put(key, created);
+        }
+        return created;
     }
 
     public static void clearAllCaches(Context ctx) {
@@ -136,64 +168,109 @@ public class CoverLoader {
             return;
         }
 
-        // Показываем временную контрастную заглушку с названием книги
-        Bitmap placeholder = createTypographyCover(title);
-        imageView.setImageBitmap(placeholder);
+        // Показываем временную контрастную заглушку с названием книги (из общего LRU-кэша)
+        Bitmap placeholder = getOrCreatePlaceholder(title);
+        if (placeholder != null) {
+            imageView.setImageBitmap(placeholder);
+        }
 
         final WeakReference<ImageView> imageViewRef = new WeakReference<ImageView>(imageView);
         final boolean hasNetworkCoverUrl = coverUrl != null && !coverUrl.trim().isEmpty() && !"null".equalsIgnoreCase(coverUrl.trim());
 
-        // 2. Фоновая загрузка с диска или сети
+        final java.util.List<WeakReference<ImageView>> newWaiters = new java.util.ArrayList<WeakReference<ImageView>>();
+        newWaiters.add(imageViewRef);
+        java.util.List<WeakReference<ImageView>> existingWaiters = inFlightTargets.putIfAbsent(bookUuid, newWaiters);
+        if (existingWaiters != null) {
+            synchronized (existingWaiters) {
+                if (inFlightTargets.get(bookUuid) == existingWaiters) {
+                    existingWaiters.add(imageViewRef);
+                    return;
+                }
+            }
+            inFlightTargets.put(bookUuid, newWaiters);
+        }
+
+        // 2. Фоновая загрузка с диска или сети (дедуплицирована по bookUuid)
         executor.execute(new Runnable() {
             @Override
             public void run() {
                 Bitmap bitmap = null;
+                boolean isRealCover = false;
+                try {
+                    synchronized (getBookLock(bookUuid)) {
+                        Bitmap memAgain = memoryCache.get(bookUuid);
+                        if (memAgain != null && !memAgain.isRecycled()) {
+                            bitmap = memAgain;
+                            isRealCover = true;
+                        } else {
+                            // Проверка на диске
+                            File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
+                            if (diskFile.exists() && diskFile.length() > 0) {
+                                bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
+                                if (bitmap == null) {
+                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
+                                }
+                            }
 
-                // Проверка на диске
-                File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
-                if (diskFile.exists() && diskFile.length() > 0) {
-                    bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
-                    if (bitmap == null) {
-                        com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
-                    }
-                }
+                            // Загрузка из сети
+                            if (bitmap == null && hasNetworkCoverUrl) {
+                                bitmap = downloadBitmap(coverUrl, diskFile);
+                            }
 
-                // Загрузка из сети
-                if (bitmap == null && hasNetworkCoverUrl) {
-                    bitmap = downloadBitmap(coverUrl, diskFile);
-                }
+                            if (bitmap != null && !bitmap.isRecycled() && appSettings.isDitherCoversEnabled()) {
+                                Bitmap dithered = EinkDitherer.applyFloydSteinbergDither(bitmap);
+                                if (dithered != null && dithered != bitmap) {
+                                    bitmap.recycle();
+                                    bitmap = dithered;
+                                }
+                            }
 
-                if (bitmap != null && !bitmap.isRecycled() && new AppSettings(appContext).isDitherCoversEnabled()) {
-                    Bitmap dithered = EinkDitherer.applyFloydSteinbergDither(bitmap);
-                    if (dithered != null && dithered != bitmap) {
-                        bitmap.recycle();
-                        bitmap = dithered;
-                    }
-                }
+                            isRealCover = (bitmap != null && !bitmap.isRecycled());
+                            if (!isRealCover) {
+                                bitmap = getOrCreatePlaceholder(title);
+                            }
 
-                boolean isRealCover = (bitmap != null && !bitmap.isRecycled());
-                if (!isRealCover) {
-                    bitmap = createTypographyCover(title);
-                }
-
-                if (bitmap != null && !bitmap.isRecycled()) {
-                    // Не кэшируем текстовую заглушку в памяти при наличии URL, чтобы после включения Wi-Fi скачалась реальная обложка
-                    if (isRealCover || !hasNetworkCoverUrl) {
-                        memoryCache.put(bookUuid, bitmap);
-                    }
-                    final Bitmap finalBmp = bitmap;
-                    mainHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            ImageView target = imageViewRef.get();
-                            if (target != null && bookUuid.equals(target.getTag()) && !finalBmp.isRecycled()) {
-                                target.setImageBitmap(finalBmp);
+                            if (bitmap != null && !bitmap.isRecycled()) {
+                                // Не кэшируем текстовую заглушку в памяти при наличии URL, чтобы после включения Wi-Fi скачалась реальная обложка
+                                if (isRealCover || !hasNetworkCoverUrl) {
+                                    memoryCache.put(bookUuid, bitmap);
+                                }
                             }
                         }
-                    });
+                    }
+                } finally {
+                    final java.util.List<WeakReference<ImageView>> targetsSnap =
+                            drainCoverWaiters(inFlightTargets, bookUuid, newWaiters);
+                    final Bitmap finalBmp = bitmap;
+                    if (finalBmp != null && !finalBmp.isRecycled()) {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (finalBmp.isRecycled()) return;
+                                for (WeakReference<ImageView> ref : targetsSnap) {
+                                    ImageView target = ref != null ? ref.get() : null;
+                                    if (target != null && bookUuid.equals(target.getTag())) {
+                                        target.setImageBitmap(finalBmp);
+                                    }
+                                }
+                            }
+                        });
+                    }
                 }
             }
         });
+    }
+
+    private static java.util.List<WeakReference<ImageView>> drainCoverWaiters(
+            java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>> map,
+            String bookUuid,
+            java.util.List<WeakReference<ImageView>> waiters) {
+        synchronized (waiters) {
+            map.remove(bookUuid, waiters);
+            java.util.List<WeakReference<ImageView>> copy = new java.util.ArrayList<WeakReference<ImageView>>(waiters);
+            waiters.clear();
+            return copy;
+        }
     }
 
     private Bitmap downloadBitmap(String url, File destFile) {
@@ -268,7 +345,9 @@ public class CoverLoader {
         if (height > reqHeight || width > reqWidth) {
             final int halfHeight = height / 2;
             final int halfWidth = width / 2;
-            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+            while (((halfHeight / inSampleSize) >= reqHeight || (halfWidth / inSampleSize) >= reqWidth)
+                    && (height / (inSampleSize * 2)) >= 48
+                    && (width / (inSampleSize * 2)) >= 48) {
                 inSampleSize *= 2;
             }
         }

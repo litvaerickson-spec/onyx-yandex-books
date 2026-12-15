@@ -35,6 +35,7 @@ public class SafeModeActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        CrashLoopGuard.markSafeModeEntered();
         super.onCreate(savedInstanceState);
 
         final float density = getResources().getDisplayMetrics().density;

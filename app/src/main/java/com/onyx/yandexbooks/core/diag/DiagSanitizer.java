@@ -19,9 +19,9 @@ public final class DiagSanitizer {
     private static final Pattern COOKIE_HEADER = Pattern.compile(
             "(?i)\\b(Cookie|Set-Cookie)\\b\\s*[:=]\\s*[^\\r\\n]+");
     private static final Pattern QUERY_SECRET = Pattern.compile(
-            "(?i)\\b(access_token|refresh_token|oauth_token|token|password|passwd|secret|client_secret|cookie|session_id|sessionid|sid|csrf_token|yandexuid|user_login|uid|login|email)\\s*(?:=|%3[dD])\\s*[^&\\s,;\"']+");
+            "(?i)\\b(access_token|refresh_token|oauth_token|auth_token|x_auth_token|token|password|passwd|secret|client_secret|cookie|session_id|sessionid|sid|csrf_token|yandexuid|user_login|uid|login|email)\\s*(?:=|%3[dD])\\s*[^&\\s,;\"']+");
     private static final Pattern JSON_SECRET = Pattern.compile(
-            "(?i)\"(access_token|refresh_token|oauth_token|token|password|passwd|secret|client_secret|cookie|user_login|login|email)\"\\s*:\\s*\"[^\"]*\"");
+            "(?i)\"(access_token|refresh_token|oauth_token|auth_token|x_auth_token|token|password|passwd|secret|client_secret|cookie|session_id|sessionid|sid|csrf_token|yandexuid|user_login|uid|login|email)\"\\s*:\\s*(?:\"[^\"]*\"|[0-9]+)");
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
             "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
     private static final Pattern PHONE_PATTERN = Pattern.compile(
@@ -29,13 +29,15 @@ public final class DiagSanitizer {
     private static final Pattern IPV4_PATTERN = Pattern.compile(
             "\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b");
     private static final Pattern IPV6_PATTERN = Pattern.compile(
-            "(?i)(?:[0-9A-F]{1,4}:){3,7}[0-9A-F]{1,4}|(?:[0-9A-F]{1,4}:)*::(?:[0-9A-F]{1,4}:)*[0-9A-F]{0,4}");
+            "(?i)(?<![A-Za-z0-9_:])(?:(?:[0-9A-F]{1,4}:){3,7}[0-9A-F]{1,4}|(?:[0-9A-F]{1,4}:){1,7}:|(?:[0-9A-F]{1,4}:){1,6}:[0-9A-F]{1,4}|(?:[0-9A-F]{1,4}:){1,5}(?::[0-9A-F]{1,4}){1,2}|(?:[0-9A-F]{1,4}:){1,4}(?::[0-9A-F]{1,4}){1,3}|(?:[0-9A-F]{1,4}:){1,3}(?::[0-9A-F]{1,4}){1,4}|(?:[0-9A-F]{1,4}:){1,2}(?::[0-9A-F]{1,4}){1,5}|[0-9A-F]{1,4}:(?::[0-9A-F]{1,4}){1,6}|:(?::[0-9A-F]{1,4}){1,7})(?![A-Za-z0-9_:])");
     private static final Pattern MAC_PATTERN = Pattern.compile(
             "\\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\\b");
     private static final Pattern DEVICE_ID_KV = Pattern.compile(
             "(?i)\\b(android_id|serial|ro\\.serialno|imei|imsi|hardware_id)\\b\\s*[:=]\\s*[A-Za-z0-9._-]+");
     private static final Pattern USER_PATH_PATTERN = Pattern.compile(
             "(?i)/(users|home)/[^/\\s]+");
+    private static final Pattern CACHED_BOOK_PATH_PATTERN = Pattern.compile(
+            "(?i)/(?:files|cache)/cached_books/[^\\s\"'<>]+");
     private static final Pattern SDCARD_BOOK_PATH_PATTERN = Pattern.compile(
             "(?i)/(?:sdcard|storage/(?:emulated/\\d+|[A-Za-z0-9-]+)|mnt/[^/\\s]+)/[^\\r\\n\"'<>]+?\\.(?:fb2\\.zip|epub|fb2|pdf|txt|mobi|djvu|zip)");
 
@@ -63,6 +65,7 @@ public final class DiagSanitizer {
         s = IPV4_PATTERN.matcher(s).replaceAll("<IP>");
         s = DEVICE_ID_KV.matcher(s).replaceAll("$1=<REDACTED>");
         s = USER_PATH_PATTERN.matcher(s).replaceAll("/$1/<USER>");
+        s = CACHED_BOOK_PATH_PATTERN.matcher(s).replaceAll("/cached_books/<REDACTED>");
         s = SDCARD_BOOK_PATH_PATTERN.matcher(s).replaceAll("/<STORAGE>/<FILE>");
         return s;
     }

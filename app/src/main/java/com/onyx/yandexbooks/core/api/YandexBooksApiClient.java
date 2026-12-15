@@ -147,9 +147,19 @@ public class YandexBooksApiClient {
         }
     }
 
-    public static synchronized void clearLastExpiredAuthEpoch() {
-        lastExpiredAuthEpoch = -1L;
-        pendingExpiredAuthEpoch = -1L;
+    public static void clearLastExpiredAuthEpoch() {
+        synchronized (YandexBooksApiClient.class) {
+            lastExpiredAuthEpoch = -1L;
+            pendingExpiredAuthEpoch = -1L;
+        }
+    }
+
+    public static void clearAuthExpiredListenerIfSame(final AuthExpiredListener expected) {
+        synchronized (YandexBooksApiClient.class) {
+            if (authExpiredListener == expected) {
+                authExpiredListener = null;
+            }
+        }
     }
 
     public static final class EndpointConfig {

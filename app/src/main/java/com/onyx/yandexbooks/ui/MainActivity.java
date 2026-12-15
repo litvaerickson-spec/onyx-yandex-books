@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
                         if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                 && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)
                                 && !"user_books".equals(currentShelf)) {
-                            currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+                            setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
                             adapter.notifyDataSetChanged();
                             updateEmptyState();
                             updateShelfFooter();
@@ -146,7 +146,12 @@ public class MainActivity extends Activity {
             };
     private volatile boolean isCatalogLoading = false;
     private List<Book> currentBooks = new ArrayList<>();
+    private final Object currentBooksLock = new Object();
     private BooksAdapter adapter;
+    private long lastReaderLaunchElapsedMs = 0L;
+    private String lastReaderLaunchUuid = null;
+    private long lastDialogOpenElapsedMs = 0L;
+    private YandexBooksApiClient.AuthExpiredListener registeredAuthExpiredListener;
     private boolean isAuthLaunching = false;
     private boolean justReturnedFromAuth = false;
     private final java.util.concurrent.atomic.AtomicLong loadBooksSeqId = new java.util.concurrent.atomic.AtomicLong(0L);
@@ -185,7 +190,57 @@ public class MainActivity extends Activity {
         public void onDialogCreated(Dialog dialog) {
             registerActiveDialog(dialog);
         }
+
+        @Override
+        public void onDialogDismissed(Dialog dialog) {
+            activeDialogs.remove(dialog);
+        }
     };
+
+    private boolean canOpenDialogNow() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastDialogOpenElapsedMs < 400L) {
+            return false;
+        }
+        lastDialogOpenElapsedMs = now;
+        return true;
+    }
+
+    private void setCurrentBooks(List<Book> books) {
+        synchronized (currentBooksLock) {
+            currentBooks = (books != null) ? books : new ArrayList<Book>();
+        }
+    }
+
+    private void clearCurrentBooks() {
+        synchronized (currentBooksLock) {
+            currentBooks.clear();
+        }
+    }
+
+    private List<Book> getCurrentBooksSnapshot() {
+        synchronized (currentBooksLock) {
+            return new ArrayList<>(currentBooks);
+        }
+    }
+
+    private int getCurrentBooksCount() {
+        synchronized (currentBooksLock) {
+            return currentBooks.size();
+        }
+    }
+
+    private void removeBookFromCurrentBooksByUuid(String uuid) {
+        if (uuid == null) return;
+        synchronized (currentBooksLock) {
+            for (int i = currentBooks.size() - 1; i >= 0; i--) {
+                Book cb = currentBooks.get(i);
+                if (cb != null && uuid.equals(cb.getUuid())) {
+                    currentBooks.remove(i);
+                }
+            }
+        }
+    }
 
     private void scheduleCrashRecoveryDialogIfNeeded() {
         if (crashDialogCheckedThisLaunch) return;
@@ -337,9 +392,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).removeObserver(orchestratorObserver);
-        if (isFinishing()) {
-            YandexBooksApiClient.setAuthExpiredListener(null);
-        }
+        YandexBooksApiClient.clearAuthExpiredListenerIfSame(registeredAuthExpiredListener);
+        registeredAuthExpiredListener = null;
         com.onyx.yandexbooks.core.ui.EinkNotice.dismissForActivity(this);
         mainUiHandler.removeCallbacksAndMessages(null);
         for (Dialog d : new ArrayList<Dialog>(activeDialogs)) {
@@ -377,11 +431,13 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         boolean bypassSafeMode = getIntent() != null && getIntent().getBooleanExtra(SafeModeActivity.EXTRA_BYPASS_AUTO_OPEN, false);
         if (!bypassSafeMode && com.onyx.yandexbooks.core.diag.CrashLoopGuard.shouldEnterSafeMode(this)) {
+            com.onyx.yandexbooks.core.diag.CrashLoopGuard.markSafeModeEntered();
             com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MAIN", "enter SafeMode");
             startActivity(new Intent(this, SafeModeActivity.class));
             finish();
             return;
         }
+        com.onyx.yandexbooks.YandexBooksApp.ensureServicesInitialized(this);
         com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MAIN", "onCreate restored=" + (savedInstanceState != null));
         if (savedInstanceState != null) {
             String savedShelf = savedInstanceState.getString("state_current_shelf");
@@ -460,7 +516,7 @@ public class MainActivity extends Activity {
         myBooksBtnUserFiles = (Button) findViewById(R.id.my_books_btn_user_files);
         setupMyBooksAndFilters();
         com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(this).addObserver(orchestratorObserver);
-        YandexBooksApiClient.setAuthExpiredListener(new YandexBooksApiClient.AuthExpiredListener() {
+        registeredAuthExpiredListener = new YandexBooksApiClient.AuthExpiredListener() {
             @Override
             public void onAuthExpired() {
                 if (!isActivityAlive() || isAuthLaunching) return;
@@ -470,7 +526,8 @@ public class MainActivity extends Activity {
                 }
                 showAuthExpiredPrompt();
             }
-        });
+        };
+        YandexBooksApiClient.setAuthExpiredListener(registeredAuthExpiredListener);
 
         catalogBarContainer = (LinearLayout) findViewById(R.id.catalog_bar_container);
         catalogBarDivider = findViewById(R.id.catalog_bar_divider);
@@ -592,7 +649,40 @@ public class MainActivity extends Activity {
             }
         } else {
             isAuthLaunching = false;
-            refreshBooksFromLocalCache(currentShelf);
+            if ("my_books".equals(currentShelf)) {
+                loadingTextView.setVisibility(View.GONE);
+                if (booksListView != null) booksListView.setVisibility(View.GONE);
+                if (emptyStateContainer != null) emptyStateContainer.setVisibility(View.GONE);
+                updateMyBooksHubCounts();
+                updateTabBadges();
+                updateTabStyles();
+                updateShelfFooter();
+                refreshMyBooksCloudCountsAsync();
+            } else if ("catalog".equals(currentShelf)) {
+                loadCatalog();
+            } else if ("search".equals(currentShelf)) {
+                loadingTextView.setVisibility(View.GONE);
+                clearCurrentBooks();
+                adapter.notifyDataSetChanged();
+                updateTabBadges();
+                updateTabStyles();
+                updateEmptyState();
+                updateShelfFooter();
+                String restoredQ = searchQueryInput != null ? searchQueryInput.getText().toString().trim() : "";
+                if (!restoredQ.isEmpty() && isNetworkAvailable()) {
+                    executeSearch(restoredQ);
+                }
+            } else if ("user_books".equals(currentShelf)) {
+                loadUserUploadedBooks();
+            } else if ("custom_shelf".equals(currentShelf)) {
+                if (activeCustomShelfUuid != null && !activeCustomShelfUuid.isEmpty()) {
+                    loadCustomBookshelfBooks(activeCustomShelfUuid, activeCustomShelfTitle, activeCustomShelfKind, activeCustomShelfEditable);
+                } else {
+                    switchTab("my_books");
+                }
+            } else {
+                refreshBooksFromLocalCache(currentShelf);
+            }
             if (isNetworkAvailable()) {
                 if (loadingTextView != null && currentBooks != null && currentBooks.isEmpty()
                         && !"my_books".equals(currentShelf) && !"catalog".equals(currentShelf)
@@ -680,7 +770,7 @@ public class MainActivity extends Activity {
                                 searchQueryInput.setText("");
                                 searchQueryInput.requestFocus();
                             }
-                            currentBooks.clear();
+                            clearCurrentBooks();
                             adapter.notifyDataSetChanged();
                             updateEmptyState();
                             updateShelfFooter();
@@ -724,6 +814,7 @@ public class MainActivity extends Activity {
     }
 
     private void showMainMenuDialog() {
+        if (!isActivityAlive() || !canOpenDialogNow()) return;
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         applyEinkDialogWindowFlags(dialog);
@@ -756,8 +847,7 @@ public class MainActivity extends Activity {
         btnTopClose.setText("X");
         btnTopClose.setTextSize(12);
         btnTopClose.setTypeface(null, Typeface.BOLD);
-        btnTopClose.setTextColor(Color.BLACK);
-        btnTopClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnTopClose, false);
         btnTopClose.setPadding(0, 0, 0, 0);
         btnTopClose.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -930,8 +1020,7 @@ public class MainActivity extends Activity {
         btnClose.setText("Свернуть меню");
         btnClose.setTextSize(11.5f);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setPadding((int) (4 * density), 0, (int) (4 * density), 0);
         btnClose.setSingleLine(true);
         btnClose.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -950,8 +1039,7 @@ public class MainActivity extends Activity {
         btnExitApp.setText("Выйти из ПО");
         btnExitApp.setTextSize(11.0f);
         btnExitApp.setTypeface(null, Typeface.BOLD);
-        btnExitApp.setTextColor(Color.BLACK);
-        btnExitApp.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnExitApp, false);
         btnExitApp.setPadding((int) (4 * density), 0, (int) (4 * density), 0);
         btnExitApp.setSingleLine(true);
         btnExitApp.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1170,8 +1258,7 @@ public class MainActivity extends Activity {
         btn.setText(text);
         btn.setTextSize(12);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setTextColor(Color.BLACK);
-        btn.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btn, false);
         btn.setPadding((int) (8 * density), (int) (3 * density), (int) (8 * density), (int) (3 * density));
         btn.setSingleLine(false);
         btn.setMaxLines(2);
@@ -1295,8 +1382,7 @@ public class MainActivity extends Activity {
         btnCancel.setText("Отмена");
         btnCancel.setTextSize(12);
         btnCancel.setTypeface(null, Typeface.BOLD);
-        btnCancel.setTextColor(Color.BLACK);
-        btnCancel.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnCancel, false);
         btnCancel.setPadding(0, 0, 0, 0);
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (34 * density));
         btnLp.setMargins(0, (int) (4 * density), 0, 0);
@@ -1588,7 +1674,7 @@ public class MainActivity extends Activity {
                         cachedOwnShelvesCount = 0;
                         cachedFollowedShelvesCount = 0;
                         cachedFollowedAuthorsCount = 0;
-                        currentBooks.clear();
+                        clearCurrentBooks();
                         adapter.notifyDataSetChanged();
                         updateTabBadges();
                         updateEmptyState();
@@ -1858,7 +1944,7 @@ public class MainActivity extends Activity {
             refreshMyBooksCloudCountsAsync();
         } else if (isSearch) {
             loadingTextView.setVisibility(View.GONE);
-            currentBooks.clear();
+            clearCurrentBooks();
             adapter.notifyDataSetChanged();
             if (searchQueryInput != null) searchQueryInput.requestFocus();
             updateEmptyState();
@@ -2035,8 +2121,7 @@ public class MainActivity extends Activity {
         btnClose.setText("Закрыть");
         btnClose.setTextSize(14);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setMinHeight((int) (40 * density));
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2104,7 +2189,7 @@ public class MainActivity extends Activity {
         updateCatalogCategoryButtonText();
         if (!isNetworkAvailable()) {
             isCatalogLoading = false;
-            currentBooks.clear();
+            clearCurrentBooks();
             adapter.notifyDataSetChanged();
             loadingTextView.setVisibility(View.GONE);
             updateEmptyState();
@@ -2121,7 +2206,7 @@ public class MainActivity extends Activity {
         }
 
         isCatalogLoading = true;
-        currentBooks.clear();
+        clearCurrentBooks();
         adapter.notifyDataSetChanged();
 
         loadingTextView.setText("Загрузка: " + selectedCatalogShelfTitle + "...");
@@ -2152,9 +2237,9 @@ public class MainActivity extends Activity {
                 loadingTextView.setVisibility(View.GONE);
                 if (books != null) {
                     enrichBooksWithLocalState(books);
-                    currentBooks = books;
+                    setCurrentBooks(books);
                 } else {
-                    currentBooks = new ArrayList<>();
+                    setCurrentBooks(new ArrayList<Book>());
                 }
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
@@ -2206,7 +2291,7 @@ public class MainActivity extends Activity {
 
     private void loadUserUploadedBooks() {
         final long reqSeq = loadBooksSeqId.incrementAndGet();
-        currentBooks = dbHelper.getBooksByShelf("user_books");
+        setCurrentBooks(dbHelper.getBooksByShelf("user_books"));
         adapter.notifyDataSetChanged();
         updateTabBadges();
         updateTabStyles();
@@ -2230,7 +2315,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 loadingTextView.setVisibility(View.GONE);
-                currentBooks = dbHelper.getBooksByShelf("user_books");
+                setCurrentBooks(dbHelper.getBooksByShelf("user_books"));
                 adapter.notifyDataSetChanged();
                 updateTabBadges();
                 updateEmptyState();
@@ -2317,7 +2402,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
 
         if (!isNetworkAvailable()) {
-            currentBooks.clear();
+            clearCurrentBooks();
             adapter.notifyDataSetChanged();
             loadingTextView.setVisibility(View.GONE);
             updateEmptyState();
@@ -2346,14 +2431,14 @@ public class MainActivity extends Activity {
                 loadingTextView.setVisibility(View.GONE);
                 if (books != null) {
                     enrichBooksWithLocalState(books);
-                    currentBooks = books;
+                    setCurrentBooks(books);
                 } else {
-                    currentBooks = new ArrayList<>();
+                    setCurrentBooks(new ArrayList<Book>());
                 }
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
-                if (currentBooks.isEmpty()) {
+                if (getCurrentBooksCount() == 0) {
                     EinkNotice.show(MainActivity.this, "Поиск", "По запросу «" + query.trim() + "» ничего не найдено.");
                 }
                 EpdController.requestFullRefresh(MainActivity.this, booksListView);
@@ -2500,7 +2585,8 @@ public class MainActivity extends Activity {
         else if ("catalog".equals(currentShelf)) title = "Каталог";
         else if ("search".equals(currentShelf)) title = "Поиск";
 
-        shelfFooterStatus.setText(title + ": " + currentBooks.size() + " • v" + curVer);
+        int totalBooksCount = getCurrentBooksCount();
+        shelfFooterStatus.setText(title + ": " + totalBooksCount + " • v" + curVer);
         shelfFooterStatus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2508,10 +2594,10 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (currentBooks.isEmpty() || booksListView == null) {
+        if (totalBooksCount == 0 || booksListView == null) {
             shelfPageIndicator.setText(" 0/0 ");
         } else {
-            int totalItems = currentBooks.size();
+            int totalItems = totalBooksCount;
             int firstPos = Math.max(0, booksListView.getFirstVisiblePosition());
             int lastPos = booksListView.getLastVisiblePosition();
             int childCount = booksListView.getChildCount();
@@ -2726,7 +2812,7 @@ public class MainActivity extends Activity {
         loadBooksSeqId.incrementAndGet();
         final String dbQueryKey = "all".equals(shelf) ? allShelfFilter : shelf;
         if (!"my_books".equals(dbQueryKey) && !"custom_shelf".equals(dbQueryKey)) {
-            currentBooks = getBooksForCurrentView(dbQueryKey);
+            setCurrentBooks(getBooksForCurrentView(dbQueryKey));
             adapter.notifyDataSetChanged();
             updateTabBadges();
             updateTabStyles();
@@ -2737,8 +2823,11 @@ public class MainActivity extends Activity {
             updateTabBadges();
             updateTabStyles();
             if ("my_books".equals(dbQueryKey)) {
+                if (booksListView != null) booksListView.setVisibility(View.GONE);
+                updateEmptyState();
                 updateMyBooksHubCounts();
             }
+            updateShelfFooter();
         }
     }
 
@@ -2747,7 +2836,7 @@ public class MainActivity extends Activity {
         final String dbQueryKey = "all".equals(shelf) ? allShelfFilter : shelf;
         if (!"my_books".equals(dbQueryKey) && !"custom_shelf".equals(dbQueryKey)) {
             // 1. Мгновенно отображаем книги из локальной БД SQLite
-            currentBooks = getBooksForCurrentView(dbQueryKey);
+            setCurrentBooks(getBooksForCurrentView(dbQueryKey));
             adapter.notifyDataSetChanged();
             updateTabBadges();
             updateTabStyles();
@@ -2781,7 +2870,7 @@ public class MainActivity extends Activity {
                         && !"user_books".equals(currentShelf) && !"my_books".equals(currentShelf)
                         && !"custom_shelf".equals(currentShelf)) {
                     loadingTextView.setVisibility(View.GONE);
-                    currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+                    setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
                     adapter.notifyDataSetChanged();
                     updateEmptyState();
                     updateShelfFooter();
@@ -2796,7 +2885,7 @@ public class MainActivity extends Activity {
                         if (removed > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                 && !"user_books".equals(currentShelf) && !"my_books".equals(currentShelf)
                                 && !"custom_shelf".equals(currentShelf)) {
-                            currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+                            setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
                             adapter.notifyDataSetChanged();
                             updateEmptyState();
                             updateShelfFooter();
@@ -2876,9 +2965,9 @@ public class MainActivity extends Activity {
 
         if (tokenStorage.isAuthorized()) {
             // Перезагружаем прогресс после возврата из ридера (не затирая результаты поиска, каталога и полки)
-            if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
+                if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                     && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
-                currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+                setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
                 adapter.notifyDataSetChanged();
             } else if ("my_books".equals(currentShelf)) {
                 updateMyBooksHubCounts();
@@ -2953,12 +3042,20 @@ public class MainActivity extends Activity {
             EpdController.requestFullRefresh(MainActivity.this, myBooksScroll);
             return;
         }
-        if (booksListView != null && currentBooks != null && !currentBooks.isEmpty()) {
-            if (!booksListView.pageScrollEink(delta > 0)) {
+        int total = getCurrentBooksCount();
+        if (booksListView != null && total > 0) {
+            boolean scrolled = booksListView.pageScrollEink(delta > 0);
+            if (!scrolled) {
+                if (booksListView.getChildCount() > 0) {
+                    return;
+                }
                 int current = booksListView.getFirstVisiblePosition();
                 int target = (delta > 0)
-                        ? Math.min(currentBooks.size() - 1, current + delta)
+                        ? Math.min(total - 1, current + delta)
                         : Math.max(0, current + delta);
+                if (target == current) {
+                    return;
+                }
                 booksListView.setSelection(target);
             }
             booksListView.post(new Runnable() {
@@ -3280,7 +3377,7 @@ public class MainActivity extends Activity {
             updateTabStyles();
             updateTabAccessoryBars();
             updateTabBadges();
-            currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+            setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
             adapter.notifyDataSetChanged();
             updateEmptyState();
             updateShelfFooter();
@@ -3325,19 +3422,12 @@ public class MainActivity extends Activity {
         if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                 && !"custom_shelf".equals(currentShelf) && !"my_books".equals(currentShelf)) {
             if ("all".equals(currentShelf)) {
-                currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+                setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
             } else if (!currentShelf.equals(targetShelf) && !"downloaded".equals(currentShelf)) {
-                synchronized (currentBooks) {
-                    for (int i = 0; i < currentBooks.size(); i++) {
-                        if (book.getUuid().equals(currentBooks.get(i).getUuid())) {
-                            currentBooks.remove(i);
-                            break;
-                        }
-                    }
-                }
+                removeBookFromCurrentBooksByUuid(book.getUuid());
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
@@ -3367,14 +3457,7 @@ public class MainActivity extends Activity {
         updateTabBadges();
 
         if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)) {
-            synchronized (currentBooks) {
-                for (int i = 0; i < currentBooks.size(); i++) {
-                    if (book.getUuid().equals(currentBooks.get(i).getUuid())) {
-                        currentBooks.remove(i);
-                        break;
-                    }
-                }
-            }
+            removeBookFromCurrentBooksByUuid(book.getUuid());
             adapter.notifyDataSetChanged();
             updateEmptyState();
             updateShelfFooter();
@@ -3429,19 +3512,12 @@ public class MainActivity extends Activity {
 
         if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf) && !"my_books".equals(currentShelf)) {
             if ("all".equals(currentShelf)) {
-                currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+                setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
             } else if (!"to_read".equals(currentShelf) && !"downloaded".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
-                synchronized (currentBooks) {
-                    for (int i = 0; i < currentBooks.size(); i++) {
-                        if (book.getUuid().equals(currentBooks.get(i).getUuid())) {
-                            currentBooks.remove(i);
-                            break;
-                        }
-                    }
-                }
+                removeBookFromCurrentBooksByUuid(book.getUuid());
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
@@ -3689,7 +3765,14 @@ public class MainActivity extends Activity {
     }
 
     private void launchReader(Book book) {
-        Book fresh = (dbHelper != null && book != null) ? dbHelper.getBookByUuid(book.getUuid()) : null;
+        if (book == null || book.getUuid() == null || !isActivityAlive()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (book.getUuid().equals(lastReaderLaunchUuid) && (now - lastReaderLaunchElapsedMs) < 800L) {
+            return;
+        }
+        lastReaderLaunchUuid = book.getUuid();
+        lastReaderLaunchElapsedMs = now;
+        Book fresh = (dbHelper != null) ? dbHelper.getBookByUuid(book.getUuid()) : null;
         Book src = (fresh != null) ? fresh : book;
         Intent intent = new Intent(MainActivity.this, ReaderActivity.class);
         intent.putExtra("book_uuid", src.getUuid());
@@ -3738,9 +3821,15 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public int getCount() { return currentBooks.size(); }
+        public int getCount() {
+            return getCurrentBooksCount();
+        }
         @Override
-        public Object getItem(int position) { return currentBooks.get(position); }
+        public Object getItem(int position) {
+            synchronized (currentBooksLock) {
+                return (position >= 0 && position < currentBooks.size()) ? currentBooks.get(position) : null;
+            }
+        }
         @Override
         public long getItemId(int position) { return position; }
 
@@ -3764,7 +3853,13 @@ public class MainActivity extends Activity {
                 holder = (BookRowViewHolder) convertView.getTag();
             }
 
-            final Book book = currentBooks.get(position);
+            final Book book;
+            synchronized (currentBooksLock) {
+                book = (position >= 0 && position < currentBooks.size()) ? currentBooks.get(position) : null;
+            }
+            if (book == null) {
+                return convertView;
+            }
 
             if (book.isSeriesEntry()) {
                 holder.title.setText("Серия: " + book.getTitle());
@@ -3940,6 +4035,7 @@ public class MainActivity extends Activity {
     }
 
     private void showBookDetailsDialog(final Book book) {
+        if (book == null || !isActivityAlive() || !canOpenDialogNow()) return;
         final boolean isDownloaded = cacheManager.isBookDownloaded(book.getUuid());
 
         final Dialog dialog = new Dialog(this);
@@ -4166,8 +4262,7 @@ public class MainActivity extends Activity {
         btnAlReader.setText("AlReader");
         btnAlReader.setTextSize(10.5f);
         btnAlReader.setTypeface(null, Typeface.BOLD);
-        btnAlReader.setTextColor(Color.BLACK);
-        btnAlReader.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnAlReader, false);
         btnAlReader.setPadding(0, 0, 0, 0);
         btnAlReader.setSingleLine(true);
         LinearLayout.LayoutParams lpAl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
@@ -4192,8 +4287,7 @@ public class MainActivity extends Activity {
         btnLite.setText("Ридер Lite");
         btnLite.setTextSize(10.5f);
         btnLite.setTypeface(null, Typeface.BOLD);
-        btnLite.setTextColor(Color.BLACK);
-        btnLite.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnLite, false);
         btnLite.setPadding(0, 0, 0, 0);
         btnLite.setSingleLine(true);
         LinearLayout.LayoutParams lpLite = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
@@ -4417,7 +4511,7 @@ public class MainActivity extends Activity {
                                     dbHelper.setManuallyRemovedDownload(book.getUuid(), true);
                                     book.setDownloaded(false);
                                     boolean stillPresent = cacheManager.isBookDownloaded(book.getUuid());
-                                    synchronized (currentBooks) {
+                                    synchronized (currentBooksLock) {
                                         for (int i = currentBooks.size() - 1; i >= 0; i--) {
                                             Book cb = currentBooks.get(i);
                                             if (cb != null && book.getUuid().equals(cb.getUuid())) {
@@ -4586,14 +4680,7 @@ public class MainActivity extends Activity {
                                         @Override
                                         public void onSuccess(Boolean res) {
                                             if (!isActivityAlive()) return;
-                                            synchronized (currentBooks) {
-                                                for (int i = currentBooks.size() - 1; i >= 0; i--) {
-                                                    Book cb = currentBooks.get(i);
-                                                    if (cb != null && book.getUuid().equals(cb.getUuid())) {
-                                                        currentBooks.remove(i);
-                                                    }
-                                                }
-                                            }
+                                            removeBookFromCurrentBooksByUuid(book.getUuid());
                                             adapter.notifyDataSetChanged();
                                             updateEmptyState();
                                             updateShelfFooter();
@@ -4627,8 +4714,7 @@ public class MainActivity extends Activity {
         btnClose.setText("Закрыть");
         btnClose.setTextSize(11);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setPadding(0, 0, 0, 0);
         btnClose.setSingleLine(true);
         LinearLayout.LayoutParams lpClose = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
@@ -4745,8 +4831,7 @@ public class MainActivity extends Activity {
         actionBtn.setText("Скрыть");
         actionBtn.setTextSize(13);
         actionBtn.setTypeface(null, Typeface.BOLD);
-        actionBtn.setTextColor(Color.BLACK);
-        actionBtn.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(actionBtn, false);
         actionBtn.setMinHeight((int) (38 * density));
         actionBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -5074,7 +5159,7 @@ public class MainActivity extends Activity {
         updateTabAccessoryBars();
         if (!"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                 && !"my_books".equals(currentShelf) && !"custom_shelf".equals(currentShelf)) {
-            currentBooks = getBooksForCurrentView(getDbShelfKeyForCurrentView());
+            setCurrentBooks(getBooksForCurrentView(getDbShelfKeyForCurrentView()));
             adapter.notifyDataSetChanged();
             updateEmptyState();
             updateShelfFooter();
@@ -5087,7 +5172,7 @@ public class MainActivity extends Activity {
         if (!"all".equals(currentShelf)) return;
         loadBooksSeqId.incrementAndGet();
         loadingTextView.setVisibility(View.GONE);
-        currentBooks = getBooksForCurrentView(allShelfFilter);
+        setCurrentBooks(getBooksForCurrentView(allShelfFilter));
         adapter.notifyDataSetChanged();
         updateEmptyState();
         updateShelfFooter();
@@ -5204,6 +5289,7 @@ public class MainActivity extends Activity {
     }
 
     private void showBookshelvesDialog(final String kind) {
+        if (!isActivityAlive() || !canOpenDialogNow()) return;
         final boolean isOwn = "own".equals(kind);
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -5256,8 +5342,7 @@ public class MainActivity extends Activity {
         btnClose.setText("X");
         btnClose.setTextSize(12);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -5820,7 +5905,7 @@ public class MainActivity extends Activity {
         currentShelf = "custom_shelf";
         updateTabStyles();
         updateTabAccessoryBars();
-        currentBooks.clear();
+        clearCurrentBooks();
         adapter.notifyDataSetChanged();
         loadingTextView.setText("Загрузка полки «" + activeCustomShelfTitle + "»...");
         loadingTextView.setVisibility(View.VISIBLE);
@@ -5835,9 +5920,9 @@ public class MainActivity extends Activity {
                 loadingTextView.setVisibility(View.GONE);
                 if (books != null) {
                     enrichBooksWithLocalState(books);
-                    currentBooks = books;
+                    setCurrentBooks(books);
                 } else {
-                    currentBooks = new ArrayList<>();
+                    setCurrentBooks(new ArrayList<Book>());
                 }
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
@@ -5858,6 +5943,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSeriesHubDialog() {
+        if (!isActivityAlive() || !canOpenDialogNow()) return;
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         applyEinkDialogWindowFlags(dialog);
@@ -5884,8 +5970,7 @@ public class MainActivity extends Activity {
         btnClose.setText("X");
         btnClose.setTextSize(12);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -6005,8 +6090,7 @@ public class MainActivity extends Activity {
         btnClose.setText("X");
         btnClose.setTextSize(12);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -6030,8 +6114,7 @@ public class MainActivity extends Activity {
         btnFollowSeries.setText("Подписаться");
         btnFollowSeries.setTextSize(11);
         btnFollowSeries.setTypeface(null, Typeface.BOLD);
-        btnFollowSeries.setTextColor(Color.BLACK);
-        btnFollowSeries.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnFollowSeries, false);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, (int) (32 * density), 1.0f);
         flp.setMargins(0, 0, (int) (4 * density), 0);
         actionsBar.addView(btnFollowSeries, flp);
@@ -6040,8 +6123,7 @@ public class MainActivity extends Activity {
         btnBatchSeries.setText("Скачать всю серию");
         btnBatchSeries.setTextSize(11);
         btnBatchSeries.setTypeface(null, Typeface.BOLD);
-        btnBatchSeries.setTextColor(Color.BLACK);
-        btnBatchSeries.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnBatchSeries, false);
         LinearLayout.LayoutParams bslp = new LinearLayout.LayoutParams(0, (int) (32 * density), 1.0f);
         bslp.setMargins((int) (4 * density), 0, 0, 0);
         actionsBar.addView(btnBatchSeries, bslp);
@@ -6295,8 +6377,7 @@ public class MainActivity extends Activity {
         btnClose.setText("X");
         btnClose.setTextSize(12);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

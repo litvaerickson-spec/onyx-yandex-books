@@ -66,21 +66,26 @@ public final class AboutSupportDialogs {
 
     private static final String ASSET_USER_GUIDE = "user_guide.epub";
     private static final String GUIDE_CRC_FILE = "guide_crc.txt";
+    private static long sLastDialogOpenElapsedMs = 0L;
 
     private AboutSupportDialogs() {}
 
     public interface DialogRegistry {
         void onDialogCreated(Dialog dialog);
+        void onDialogDismissed(Dialog dialog);
     }
 
-    private static boolean isActivityAlive(Activity activity) {
-        if (activity == null || activity.isFinishing()) return false;
-        if (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed()) return false;
+    private static boolean canOpenDialogNow() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - sLastDialogOpenElapsedMs < 400L) {
+            return false;
+        }
+        sLastDialogOpenElapsedMs = now;
         return true;
     }
 
-    private static Dialog createBaseEinkDialog(Activity activity, DialogRegistry registry) {
-        Dialog dialog = new Dialog(activity);
+    private static Dialog createBaseEinkDialog(Activity activity, final DialogRegistry registry) {
+        final Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (dialog.getWindow() != null) {
             dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -100,6 +105,12 @@ public final class AboutSupportDialogs {
         gd.setStroke(strokePx, strokeColor);
         gd.setCornerRadius(radiusPx);
         return gd;
+    }
+
+    private static boolean isActivityAlive(Activity activity) {
+        if (activity == null || activity.isFinishing()) return false;
+        if (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed()) return false;
+        return true;
     }
 
     private static void installDialogKeyAndRefresh(final Activity activity, final Dialog dialog,
@@ -198,7 +209,7 @@ public final class AboutSupportDialogs {
 
     public static void showAboutDialog(final Activity activity, final DialogRegistry registry,
                                        final Runnable onBackToMenu) {
-        if (!isActivityAlive(activity)) return;
+        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
 
         final Dialog dialog = createBaseEinkDialog(activity, registry);
         final DisplayMetrics dm = activity.getResources().getDisplayMetrics();
@@ -443,8 +454,7 @@ public final class AboutSupportDialogs {
         btnClose.setText("Закрыть");
         btnClose.setTextSize(11.5f);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setSingleLine(false);
         btnClose.setMaxLines(2);
         btnClose.setMinHeight((int) (38 * density));
@@ -512,7 +522,7 @@ public final class AboutSupportDialogs {
 
     public static void showBugReportDialog(final Activity activity, final DialogRegistry registry,
                                            final Runnable onBackToAbout) {
-        if (!isActivityAlive(activity)) return;
+        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
 
         final EditText[] commentInputRef = new EditText[]{null};
         final View[] focusSinkRef = new View[]{null};
@@ -811,8 +821,7 @@ public final class AboutSupportDialogs {
         btnCancel.setText("Отмена");
         btnCancel.setTextSize(12);
         btnCancel.setTypeface(null, Typeface.BOLD);
-        btnCancel.setTextColor(Color.BLACK);
-        btnCancel.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnCancel, false);
         btnCancel.setMinHeight((int) (38 * density));
         LinearLayout.LayoutParams lpCancel = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
@@ -845,8 +854,7 @@ public final class AboutSupportDialogs {
         btnDoneClose.setText("Закрыть");
         btnDoneClose.setTextSize(12);
         btnDoneClose.setTypeface(null, Typeface.BOLD);
-        btnDoneClose.setTextColor(Color.BLACK);
-        btnDoneClose.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnDoneClose, false);
         btnDoneClose.setMinHeight((int) (38 * density));
         btnDoneClose.setVisibility(View.GONE);
         LinearLayout.LayoutParams bDoneLp = new LinearLayout.LayoutParams(
@@ -1001,6 +1009,7 @@ public final class AboutSupportDialogs {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                if (registry != null) registry.onDialogDismissed(dialog);
                 hideBugReportKeyboardForce(activity, focusSink, commentInput);
                 if (activityDecor != null) {
                     try {
@@ -1148,8 +1157,7 @@ public final class AboutSupportDialogs {
         btnSkip.setText("Не отправлять");
         btnSkip.setTextSize(12);
         btnSkip.setTypeface(null, Typeface.BOLD);
-        btnSkip.setTextColor(Color.BLACK);
-        btnSkip.setBackgroundResource(R.drawable.btn_eink);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnSkip, false);
         btnSkip.setMinHeight((int) (38 * density));
         btnSkip.setSingleLine(false);
         btnSkip.setMaxLines(2);
@@ -1195,13 +1203,13 @@ public final class AboutSupportDialogs {
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                if (!isActivityAlive(activity)) return;
+                                if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
                                 btnSendCrash.setText("Отправка...");
                                 BugReportClient.sendReportAsync(activity, payload, new BugReportClient.SendCallback() {
                                     @Override
                                     public void onSuccess(String reportId) {
                                         CrashHandler.clearPendingCrash(activity);
-                                        if (!isActivityAlive(activity)) return;
+                                        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
                                         com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                                         EinkNotice.show(activity, "Спасибо, отчёт отправлен",
                                                 "Анонимный отчёт о сбое " + reportId + " доставлен разработчику.\nЛичные данные не передавались.");
@@ -1209,7 +1217,7 @@ public final class AboutSupportDialogs {
 
                                     @Override
                                     public void onError(String message) {
-                                        if (!isActivityAlive(activity)) return;
+                                        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
                                         btnSendCrash.setEnabled(true);
                                         btnSkip.setEnabled(true);
                                         btnSendCrash.setText("Отправить");
@@ -1260,7 +1268,7 @@ public final class AboutSupportDialogs {
     }
 
     private static void openUserGuideEpub(Activity activity) {
-        if (!isActivityAlive(activity)) return;
+        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
         File epubFile = extractAssetEpubToReaderCache(activity);
         if (epubFile == null || !epubFile.exists() || epubFile.length() == 0L) {
             showGuideOpenFallbackNotice(activity);

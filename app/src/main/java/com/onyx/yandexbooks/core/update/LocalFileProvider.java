@@ -60,41 +60,56 @@ public class LocalFileProvider extends ContentProvider {
         }
     }
 
-    private static boolean hasAllowedExtension(String fileName) {
+    private static boolean hasAllowedExtension(String fileName, boolean isBookRoot) {
         if (fileName == null) return false;
         String lower = fileName.toLowerCase(java.util.Locale.US);
-        return lower.endsWith(".apk")
+        if (lower.endsWith(".apk")
                 || lower.endsWith(".epub")
                 || lower.endsWith(".fb2")
-                || lower.endsWith(".pdf");
+                || lower.endsWith(".fb2.zip")
+                || lower.endsWith(".pdf")) {
+            return true;
+        }
+        return isBookRoot && lower.endsWith(".zip");
     }
 
     private boolean isInsideAllowedRoot(Context ctx, File canonicalTarget) {
-        if (!hasAllowedExtension(canonicalTarget.getName())) {
-            return false;
-        }
+        String name = canonicalTarget.getName();
         String targetPath = canonicalTarget.getAbsolutePath();
-        File[] roots = new File[] {
+        File[] bookRoots = new File[] {
                 new File(ctx.getFilesDir(), "cached_books"),
+                ctx.getExternalFilesDir("Books"),
+                new File(Environment.getExternalStorageDirectory(), "Books/YandexBooks")
+        };
+        for (File r : bookRoots) {
+            if (isPathUnderRoot(targetPath, r) && hasAllowedExtension(name, true)) {
+                return true;
+            }
+        }
+        File[] generalRoots = new File[] {
                 new File(ctx.getFilesDir(), "updates"),
                 ctx.getCacheDir(),
                 ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                ctx.getExternalFilesDir("Books"),
                 ctx.getExternalCacheDir(),
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                new File(Environment.getExternalStorageDirectory(), "Books/YandexBooks"),
                 new File("/sdcard/Download")
         };
-        for (File r : roots) {
-            if (r == null) continue;
-            try {
-                String rootPath = r.getCanonicalPath();
-                if (targetPath.equals(rootPath) || targetPath.startsWith(rootPath + File.separator)) {
-                    return true;
-                }
-            } catch (IOException ignored) {}
+        for (File r : generalRoots) {
+            if (isPathUnderRoot(targetPath, r) && hasAllowedExtension(name, false)) {
+                return true;
+            }
         }
         return false;
+    }
+
+    private static boolean isPathUnderRoot(String targetPath, @Nullable File root) {
+        if (targetPath == null || root == null) return false;
+        try {
+            String rootPath = root.getCanonicalPath();
+            return targetPath.equals(rootPath) || targetPath.startsWith(rootPath + File.separator);
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     @Override
@@ -134,9 +149,11 @@ public class LocalFileProvider extends ContentProvider {
     public String getType(Uri uri) {
         String path = uri != null ? uri.getQueryParameter("path") : null;
         if (path != null) {
-            String lower = path.toLowerCase();
+            String lower = path.toLowerCase(java.util.Locale.US);
             if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
             if (lower.endsWith(".epub")) return "application/epub+zip";
+            if (lower.endsWith(".fb2")) return "application/x-fictionbook+xml";
+            if (lower.endsWith(".fb2.zip") || lower.endsWith(".zip")) return "application/zip";
             if (lower.endsWith(".pdf")) return "application/pdf";
         }
         return "application/octet-stream";

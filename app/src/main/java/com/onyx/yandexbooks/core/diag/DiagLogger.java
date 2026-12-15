@@ -25,7 +25,8 @@ public final class DiagLogger {
     private static final int MAX_PERSIST_BYTES = 6 * 1024;
     private static final String DIAG_TAIL_FILE = "diag_tail.txt";
 
-    private static volatile int ioFailureCount = 0;
+    private static final java.util.concurrent.atomic.AtomicInteger ioFailureCount =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     private static final Object LOCK = new Object();
     private static final Deque<String> RING = new ArrayDeque<String>(MAX_ENTRIES + 1);
     @SuppressWarnings("NullAway")
@@ -102,7 +103,7 @@ public final class DiagLogger {
         } catch (Throwable ignored) {
         }
         return String.format(Locale.US, "heap=%d/%dMB openFd=%d diagEntries=%d ioErr=%d",
-                usedMb, maxMb, fdCount, getEntryCount(), ioFailureCount);
+                usedMb, maxMb, fdCount, getEntryCount(), ioFailureCount.get());
     }
 
     public static void w(String tag, String message) {
@@ -246,7 +247,7 @@ public final class DiagLogger {
                 }
             }
         } catch (Throwable err) {
-            ioFailureCount++;
+            ioFailureCount.incrementAndGet();
         } finally {
             if (fos != null) {
                 closeQuiet(fos);
@@ -259,7 +260,7 @@ public final class DiagLogger {
 
     private static void closeQuiet(FileOutputStream s) {
         if (s != null) {
-            try { s.close(); } catch (Throwable e) { ioFailureCount++; }
+            try { s.close(); } catch (Throwable e) { ioFailureCount.incrementAndGet(); }
         }
     }
 
@@ -267,10 +268,10 @@ public final class DiagLogger {
         if (f != null && f.exists()) {
             try {
                 if (!f.delete()) {
-                    ioFailureCount++;
+                    ioFailureCount.incrementAndGet();
                 }
             } catch (Throwable e) {
-                ioFailureCount++;
+                ioFailureCount.incrementAndGet();
             }
         }
     }

@@ -216,14 +216,15 @@ public class AppUpdateManager {
                 if (archiveInfo.signatures == null || archiveInfo.signatures.length == 0) {
                     return false;
                 }
-                for (android.content.pm.Signature archSig : archiveInfo.signatures) {
-                    for (android.content.pm.Signature instSig : installedInfo.signatures) {
-                        if (archSig != null && archSig.equals(instSig)) {
-                            return true;
-                        }
-                    }
+                java.util.Set<android.content.pm.Signature> instSet = new java.util.HashSet<android.content.pm.Signature>();
+                for (android.content.pm.Signature s : installedInfo.signatures) {
+                    if (s != null) instSet.add(s);
                 }
-                return false;
+                java.util.Set<android.content.pm.Signature> archSet = new java.util.HashSet<android.content.pm.Signature>();
+                for (android.content.pm.Signature s : archiveInfo.signatures) {
+                    if (s != null) archSet.add(s);
+                }
+                return !instSet.isEmpty() && instSet.equals(archSet);
             }
             return false;
         } catch (Throwable t) {
@@ -374,12 +375,17 @@ public class AppUpdateManager {
 
     private static int parseIntSafe(String part) {
         if (part == null) return 0;
-        String digits = part.replaceAll("\\D+", "");
-        if (digits.isEmpty()) return 0;
+        String trimmed = part.trim();
+        int i = 0;
+        while (i < trimmed.length() && trimmed.charAt(i) >= '0' && trimmed.charAt(i) <= '9') {
+            i++;
+        }
+        if (i == 0) return 0;
         try {
-            return Integer.parseInt(digits);
+            long val = Long.parseLong(trimmed.substring(0, i));
+            return val > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) val;
         } catch (Exception ignored) {
-            return 0;
+            return Integer.MAX_VALUE;
         }
     }
 
@@ -622,11 +628,11 @@ public class AppUpdateManager {
             com.onyx.yandexbooks.core.storage.AppSettings settings =
                     new com.onyx.yandexbooks.core.storage.AppSettings(context);
             String reportUrl = json.optString("reportUrl", "").trim();
-            if (!reportUrl.isEmpty() && reportUrl.startsWith("https://")) {
+            if (com.onyx.yandexbooks.core.diag.BugReportClient.isValidReportUrl(reportUrl)) {
                 settings.setReportUrl(reportUrl);
             }
             String supportUrl = json.optString("supportUrl", "").trim();
-            if (!supportUrl.isEmpty() && supportUrl.startsWith("https://")) {
+            if (com.onyx.yandexbooks.core.diag.BugReportClient.isValidSupportUrl(supportUrl)) {
                 settings.setSupportUrl(supportUrl);
             }
         } catch (Throwable ignored) {}
@@ -1189,8 +1195,9 @@ public class AppUpdateManager {
                         }
                     }
 
-                    // Даем права на чтение системному PackageInstaller
+                    // Даем права на чтение системному PackageInstaller и защищаем свежий staged APK от автоочистки
                     targetFile.setReadable(true, false);
+                    markPendingDowngrade(appCtx, targetFile.getName(), release.versionName);
 
                     final File finalFile = targetFile;
                     mainHandler.post(new Runnable() {
@@ -1378,7 +1385,7 @@ public class AppUpdateManager {
             if (dir == null || !dir.exists() || !dir.isDirectory()) continue;
             String canon = safeCanonicalPath(dir);
             if (!seenCanonical.add(canon)) continue;
-            ApkCleanupResult part = cleanupApksInDirectory(dir, explicitKeepFileName);
+            ApkCleanupResult part = cleanupApksInDirectory(dir, protectedPublicApk);
             total.deletedFiles += part.deletedFiles;
             total.freedBytes += part.freedBytes;
         }
@@ -1519,11 +1526,11 @@ public class AppUpdateManager {
             if (android.os.Build.VERSION.SDK_INT >= 18) {
                 android.os.StatFs statFs = new android.os.StatFs(target.getAbsolutePath());
                 long statAvail = statFs.getAvailableBytes();
-                if (statAvail > 0L) {
-                    return usable > 0L ? Math.min(statAvail, usable) : statAvail;
+                if (statAvail >= 0L) {
+                    return usable >= 0L ? Math.min(statAvail, usable) : statAvail;
                 }
             }
-            return usable > 0L ? usable : -1L;
+            return usable >= 0L ? usable : -1L;
         } catch (Throwable ignored) {
             return -1L;
         }
@@ -1588,6 +1595,7 @@ public class AppUpdateManager {
                 java.lang.reflect.Method canInstallMethod = pm.getClass().getMethod("canRequestPackageInstalls");
                 boolean canInstall = Boolean.TRUE.equals(canInstallMethod.invoke(pm));
                 if (!canInstall) {
+                    markPendingDowngrade(context, apkFile.getName(), "");
                     final Intent settingsIntent = new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES");
                     settingsIntent.setData(Uri.parse("package:" + context.getPackageName()));
                     settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -2289,16 +2297,9 @@ public class AppUpdateManager {
         android.content.pm.PackageManager pm = activity.getPackageManager();
         File downloadDir = (apkFile != null) ? apkFile.getParentFile() : null;
 
-        // 1. Сначала пробуем открыть реальную папку Download в диспетчере файлов (а не пустую БД DownloadManager)
-        if (downloadDir != null && downloadDir.exists()) {
-            // 1. Сначала пробуем штатный диспетчер файлов Onyx (resource/folder)
+        // 1. Сначала пробуем открыть реальную папку Download в диспетчере файлов (только Android < 7, без StrictMode-хаков)
+        if (android.os.Build.VERSION.SDK_INT < 24 && downloadDir != null && downloadDir.exists()) {
             try {
-                if (android.os.Build.VERSION.SDK_INT >= 24) {
-                    try {
-                        java.lang.reflect.Method m = android.os.StrictMode.class.getMethod("disableDeathOnFileUriExposure");
-                        m.invoke(null);
-                    } catch (Throwable ignored) {}
-                }
                 Intent folderIntent = new Intent(Intent.ACTION_VIEW);
                 folderIntent.setDataAndType(Uri.fromFile(downloadDir), "resource/folder");
                 folderIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

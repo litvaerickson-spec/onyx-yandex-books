@@ -24,11 +24,17 @@ public final class CrashLoopGuard {
     private static final int CRASH_THRESHOLD = 2;
 
     private static volatile long processStartElapsedMs = SystemClock.elapsedRealtime();
+    private static volatile boolean safeModeActiveThisProcess = false;
 
     private CrashLoopGuard() {}
 
     public static void markProcessStart() {
         processStartElapsedMs = SystemClock.elapsedRealtime();
+        safeModeActiveThisProcess = false;
+    }
+
+    public static void markSafeModeEntered() {
+        safeModeActiveThisProcess = true;
     }
 
     public static void recordExceptionIfEarlyStartup(Context context) {
@@ -88,13 +94,15 @@ public final class CrashLoopGuard {
     }
 
     public static void scheduleHealthyMark(final Context context) {
-        if (context == null) return;
+        if (context == null || safeModeActiveThisProcess) return;
         final Context appCtx = context.getApplicationContext();
         try {
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    reset(appCtx);
+                    if (!safeModeActiveThisProcess) {
+                        reset(appCtx);
+                    }
                 }
             }, HEALTHY_UPTIME_DELAY_MS);
         } catch (Throwable schedErr) {

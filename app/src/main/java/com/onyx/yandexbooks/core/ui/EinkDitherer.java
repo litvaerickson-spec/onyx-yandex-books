@@ -9,11 +9,16 @@ import android.graphics.Bitmap;
  */
 public final class EinkDitherer {
 
+    private static final long MAX_PIXELS = 1_500_000L;
+    private static final long HEAVY_GATE_THRESHOLD_PIXELS = 200_000L;
+    private static final java.util.concurrent.Semaphore HEAVY_DITHER_SEMAPHORE =
+            new java.util.concurrent.Semaphore(2, true);
+
     private EinkDitherer() {}
 
     /**
      * Применяет диффузию ошибки Флойда — Стейнберга с квантованием в 16 уровней серого (0..255 с шагом 17).
-     * Возвращает новый оптимизированный Bitmap или исходный при ошибке / невалидных параметрах.
+     * Использует построчный буфер O(width), чтобы минимизировать пик памяти на старом Dalvik VM (512 МБ RAM).
      */
     public static Bitmap applyFloydSteinbergDither(Bitmap source) {
         if (source == null || source.isRecycled()) {
@@ -24,30 +29,35 @@ public final class EinkDitherer {
         if (width <= 1 || height <= 1) {
             return source;
         }
-        // Защита от OOM для сверхкрупных текстур на Darwin 1 (512 МБ RAM)
-        if ((long) width * (long) height > 2000000L) {
+        long totalPixels = (long) width * (long) height;
+        if (totalPixels > MAX_PIXELS) {
             return source;
         }
 
+        boolean acquiredPermit = false;
         try {
-            int total = width * height;
-            int[] pixels = new int[total];
-            int[] luma = new int[total];
-            source.getPixels(pixels, 0, width, 0, 0, width, height);
-
-            for (int i = 0; i < total; i++) {
-                int c = pixels[i];
-                int r = (c >> 16) & 0xFF;
-                int g = (c >> 8) & 0xFF;
-                int b = c & 0xFF;
-                luma[i] = (77 * r + 150 * g + 29 * b) >> 8;
+            if (totalPixels > HEAVY_GATE_THRESHOLD_PIXELS) {
+                HEAVY_DITHER_SEMAPHORE.acquire();
+                acquiredPermit = true;
             }
+            Bitmap.Config outConfig = source.hasAlpha() ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
+            Bitmap outBitmap = Bitmap.createBitmap(width, height, outConfig);
+            int[] rowPixels = new int[width];
+            int[] curLuma = new int[width];
+            int[] nextLuma = new int[width];
+
+            source.getPixels(rowPixels, 0, width, 0, 0, width, 1);
+            fillLumaRow(rowPixels, curLuma, width);
 
             for (int y = 0; y < height; y++) {
-                int rowOffset = y * width;
+                if (y + 1 < height) {
+                    source.getPixels(rowPixels, 0, width, 0, y + 1, width, 1);
+                    fillLumaRow(rowPixels, nextLuma, width);
+                    source.getPixels(rowPixels, 0, width, 0, y, width, 1);
+                }
+
                 for (int x = 0; x < width; x++) {
-                    int idx = rowOffset + x;
-                    int oldVal = luma[idx];
+                    int oldVal = curLuma[x];
                     if (oldVal < 0) oldVal = 0;
                     else if (oldVal > 255) oldVal = 255;
 
@@ -56,32 +66,47 @@ public final class EinkDitherer {
                     else if (level > 15) level = 15;
                     int newVal = level * 17;
 
-                    int alpha = pixels[idx] & 0xFF000000;
-                    pixels[idx] = alpha | (newVal << 16) | (newVal << 8) | newVal;
+                    int alpha = rowPixels[x] & 0xFF000000;
+                    rowPixels[x] = alpha | (newVal << 16) | (newVal << 8) | newVal;
 
                     int err = oldVal - newVal;
                     if (err == 0) continue;
 
                     if (x + 1 < width) {
-                        luma[idx + 1] += (err * 7) >> 4;
+                        curLuma[x + 1] += (err * 7) >> 4;
                     }
                     if (y + 1 < height) {
-                        int nextRow = idx + width;
                         if (x > 0) {
-                            luma[nextRow - 1] += (err * 3) >> 4;
+                            nextLuma[x - 1] += (err * 3) >> 4;
                         }
-                        luma[nextRow] += (err * 5) >> 4;
+                        nextLuma[x] += (err * 5) >> 4;
                         if (x + 1 < width) {
-                            luma[nextRow + 1] += err >> 4;
+                            nextLuma[x + 1] += err >> 4;
                         }
                     }
                 }
+                outBitmap.setPixels(rowPixels, 0, width, 0, y, width, 1);
+                int[] swap = curLuma;
+                curLuma = nextLuma;
+                nextLuma = swap;
             }
-
-            Bitmap.Config outConfig = source.hasAlpha() ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
-            return Bitmap.createBitmap(pixels, width, height, outConfig);
+            return outBitmap;
         } catch (Throwable ignored) {
             return source;
+        } finally {
+            if (acquiredPermit) {
+                HEAVY_DITHER_SEMAPHORE.release();
+            }
+        }
+    }
+
+    private static void fillLumaRow(int[] rowPixels, int[] lumaRow, int width) {
+        for (int i = 0; i < width; i++) {
+            int c = rowPixels[i];
+            int r = (c >> 16) & 0xFF;
+            int g = (c >> 8) & 0xFF;
+            int b = c & 0xFF;
+            lumaRow[i] = (77 * r + 150 * g + 29 * b) >> 8;
         }
     }
 }

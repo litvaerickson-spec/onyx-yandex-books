@@ -257,4 +257,28 @@ public class UiScaleHelper {
             }
         } catch (Throwable ignored) {}
     }
+
+    /**
+     * Назначает корректный селектор цвета текста E-Ink кнопкам (белый текст при нажатии на чёрный btn_eink).
+     */
+    @SuppressWarnings("deprecation")
+    public static void applyEinkButtonStyle(android.widget.TextView button, boolean primary) {
+        if (button == null) return;
+        button.setBackgroundResource(primary
+                ? com.onyx.yandexbooks.R.drawable.btn_eink_primary
+                : com.onyx.yandexbooks.R.drawable.btn_eink);
+        if (primary) {
+            button.setTextColor(android.graphics.Color.BLACK);
+            return;
+        }
+        try {
+            android.content.res.ColorStateList csl = button.getResources().getColorStateList(
+                    com.onyx.yandexbooks.R.color.btn_eink_text_color);
+            if (csl != null) {
+                button.setTextColor(csl);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        button.setTextColor(android.graphics.Color.BLACK);
+    }
 }

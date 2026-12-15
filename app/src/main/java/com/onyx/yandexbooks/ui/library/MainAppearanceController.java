@@ -301,9 +301,11 @@ public final class MainAppearanceController {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                host.removeActiveDialog(dialog);
                 EpdController.requestFullRefresh(activity, null);
             }
         });
+        host.registerActiveDialog(dialog);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, targetH);
@@ -419,8 +421,7 @@ public final class MainAppearanceController {
         btnClose.setText("Отмена");
         btnClose.setTextSize(12);
         btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setTextColor(Color.BLACK);
-        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        UiScaleHelper.applyEinkButtonStyle(btnClose, false);
         btnClose.setPadding(0, 0, 0, 0);
         btnClose.setSingleLine(true);
         LinearLayout.LayoutParams lpClose = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (34 * density));
@@ -503,8 +504,7 @@ public final class MainAppearanceController {
         b.setText(text);
         b.setTextSize(11.5f);
         b.setTypeface(null, Typeface.BOLD);
-        b.setTextColor(Color.BLACK);
-        b.setBackgroundResource(R.drawable.btn_eink);
+        UiScaleHelper.applyEinkButtonStyle(b, false);
         b.setSingleLine(true);
         b.setEllipsize(TextUtils.TruncateAt.END);
         b.setPadding((int) (4 * density), 0, (int) (4 * density), 0);

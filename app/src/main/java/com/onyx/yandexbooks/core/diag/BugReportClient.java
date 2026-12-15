@@ -55,19 +55,19 @@ public final class BugReportClient {
         if (context != null) {
             try {
                 String cached = new AppSettings(context).getReportUrl();
-                if (isValidHttpsEndpoint(cached)) {
+                if (isValidReportUrl(cached)) {
                     return cached.trim();
                 }
             } catch (Throwable ignored) {}
         }
-        return isValidHttpsEndpoint(DEFAULT_REPORT_URL) ? DEFAULT_REPORT_URL.trim() : "";
+        return isValidReportUrl(DEFAULT_REPORT_URL) ? DEFAULT_REPORT_URL.trim() : "";
     }
 
     public static String resolveSupportUrl(Context context) {
         if (context != null) {
             try {
                 String cached = new AppSettings(context).getSupportUrl();
-                if (isValidHttpsEndpoint(cached)) {
+                if (isValidSupportUrl(cached)) {
                     return cached.trim();
                 }
             } catch (Throwable ignored) {}
@@ -75,10 +75,34 @@ public final class BugReportClient {
         return DEFAULT_SUPPORT_URL;
     }
 
-    private static boolean isValidHttpsEndpoint(String url) {
+    public static boolean isValidReportUrl(@Nullable String url) {
+        return isTrustedHttpsHost(url, false);
+    }
+
+    public static boolean isValidSupportUrl(@Nullable String url) {
+        return isTrustedHttpsHost(url, true);
+    }
+
+    private static boolean isTrustedHttpsHost(@Nullable String url, boolean supportMode) {
         if (url == null) return false;
         String trimmed = url.trim();
-        return trimmed.startsWith("https://") && trimmed.length() > 12;
+        if (!trimmed.startsWith("https://") || trimmed.length() <= 12) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(trimmed);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty()) return false;
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String h = host.toLowerCase(java.util.Locale.US);
+            if (supportMode) {
+                return "cloudtips.ru".equals(h) || h.endsWith(".cloudtips.ru")
+                        || "github.com".equals(h) || h.endsWith(".github.com")
+                        || "yandexcloud.net".equals(h) || h.endsWith(".yandexcloud.net");
+            }
+            return "functions.yandexcloud.net".equals(h) || h.endsWith(".yandexcloud.net");
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static void sendReportAsync(final Context context, final BugReportPayload payload, final SendCallback callback) {
@@ -120,11 +144,11 @@ public final class BugReportClient {
                 if (context != null) {
                     AppSettings settings = new AppSettings(context);
                     String sup = json.optString("supportUrl", "").trim();
-                    if (isValidHttpsEndpoint(sup)) {
+                    if (isValidSupportUrl(sup)) {
                         settings.setSupportUrl(sup);
                     }
                     String rep = json.optString("reportUrl", "").trim();
-                    if (isValidHttpsEndpoint(rep)) {
+                    if (isValidReportUrl(rep)) {
                         settings.setReportUrl(rep);
                         return rep;
                     }
