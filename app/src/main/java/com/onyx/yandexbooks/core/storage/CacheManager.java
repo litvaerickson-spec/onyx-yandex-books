@@ -54,7 +54,14 @@ public class CacheManager {
     // Общие на процесс пулы и синхронизаторы подготовки книг: исключают гонки между MainActivity, ReaderActivity и recreate()
     private static final java.util.concurrent.ExecutorService bookPrepExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().epubPrep();
     private static final java.util.concurrent.ExecutorService backgroundMaintExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io();
-    private static final java.util.concurrent.ConcurrentHashMap<String, List<BookReadyCallback>> inFlightPrep = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final class InFlightPrepEntry {
+        final List<BookReadyCallback> waiters = new ArrayList<>();
+        boolean completed = false;
+        List<Chapter> resultChapters = null;
+        String errorMessage = null;
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, InFlightPrepEntry> inFlightPrep = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, List<PrepStageListener>> inFlightStageListeners = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> prepCancelFlags = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong> prepGenerations = new java.util.concurrent.ConcurrentHashMap<>();
@@ -171,25 +178,8 @@ public class CacheManager {
 
     private void writeTextFile(File file, String text) {
         if (file == null || text == null) return;
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs();
-        }
-        FileOutputStream fos = null;
-        OutputStreamWriter writer = null;
-        try {
-            fos = new FileOutputStream(file);
-            writer = new OutputStreamWriter(fos, "UTF-8");
-            writer.write(text);
-        } catch (Exception e) {
-            Log.e(TAG, "Error writing file " + file.getName(), e);
-        } finally {
-            if (writer != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(writer);
-            }
-            if (fos != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
-            }
+        if (!AtomicFileCompat.writeUtf8(file, text)) {
+            Log.e(TAG, "Error writing file " + file.getName());
         }
     }
 
@@ -254,7 +244,7 @@ public class CacheManager {
             if (epub != null && epub.exists() && epub.length() > 0) {
                 java.util.zip.ZipFile zip = null;
                 try {
-                    zip = new java.util.zip.ZipFile(epub);
+                    zip = EpubParser.openZipFileSafe(epub);
                     map = com.onyx.yandexbooks.core.epub.EpubFormatting.extractEpubFonts(zip, getEpubFontsDir(bookUuid));
                     saveBookEpubFonts(bookUuid, map);
                 } catch (Throwable ignored) {
@@ -330,11 +320,6 @@ public class CacheManager {
     public void saveFootnotes(String bookUuid, Map<String, String> footnotes) {
         if (bookUuid == null || footnotes == null) return;
         File fnFile = getFootnotesFile(bookUuid);
-        File parent = fnFile.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        File tmpFile = new File(fnFile.getAbsolutePath() + ".tmp");
-        FileOutputStream fos = null;
-        OutputStreamWriter writer = null;
         try {
             JSONObject obj = new JSONObject();
             for (Map.Entry<String, String> e : footnotes.entrySet()) {
@@ -342,25 +327,11 @@ public class CacheManager {
                     obj.put(e.getKey(), e.getValue());
                 }
             }
-            fos = new FileOutputStream(tmpFile);
-            writer = new OutputStreamWriter(fos, "UTF-8");
-            writer.write(obj.toString());
-            writer.flush();
+            if (!AtomicFileCompat.writeUtf8(fnFile, obj.toString())) {
+                Log.e(TAG, "Error saving footnotes atomically");
+            }
         } catch (Exception e) {
             Log.e(TAG, "Error saving footnotes", e);
-            if (tmpFile.exists()) tmpFile.delete();
-            return;
-        } finally {
-            if (writer != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(writer);
-            }
-            if (fos != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
-            }
-        }
-        if (tmpFile.exists()) {
-            if (fnFile.exists()) fnFile.delete();
-            tmpFile.renameTo(fnFile);
         }
     }
 
@@ -447,28 +418,16 @@ public class CacheManager {
 
     public void saveTocTree(String bookUuid, List<EpubParser.TocNode> tocTree) {
         if (tocTree == null) return;
-        FileOutputStream fos = null;
-        OutputStreamWriter writer = null;
         try {
             JSONArray arr = new JSONArray();
             for (EpubParser.TocNode node : tocTree) {
                 arr.put(tocNodeToJson(node));
             }
-            File file = getTocFile(bookUuid);
-            File parent = file.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            fos = new FileOutputStream(file);
-            writer = new OutputStreamWriter(fos, "UTF-8");
-            writer.write(arr.toString());
+            if (!AtomicFileCompat.writeUtf8(getTocFile(bookUuid), arr.toString())) {
+                Log.e(TAG, "Error saving TOC tree atomically");
+            }
         } catch (Exception e) {
             Log.e(TAG, "Error saving TOC tree", e);
-        } finally {
-            if (writer != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(writer);
-            }
-            if (fos != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
-            }
         }
     }
 
@@ -759,33 +718,13 @@ public class CacheManager {
     }
 
     public void saveChapter(String bookUuid, String chapterId, String content) {
-        java.io.BufferedOutputStream bos = null;
         try {
             File file = getChapterFile(bookUuid, chapterId);
-            File parent = file.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            File tmpFile = new File(file.getAbsolutePath() + ".tmp." + Thread.currentThread().getId());
-            bos = new java.io.BufferedOutputStream(new FileOutputStream(tmpFile), 16384);
-            if (content != null) {
-                bos.write(content.getBytes("UTF-8"));
-            }
-            bos.flush();
-            com.onyx.yandexbooks.core.util.IoQuietly.close(bos);
-            bos = null;
-            if (tmpFile.exists()) {
-                if (file.exists()) {
-                    file.delete();
-                }
-                if (!tmpFile.renameTo(file)) {
-                    com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
-                }
+            if (!AtomicFileCompat.writeUtf8(file, content != null ? content : "")) {
+                Log.e(TAG, "Error saving chapter atomically: " + chapterId);
             }
         } catch (Exception e) {
             Log.e(TAG, "Error saving chapter " + chapterId, e);
-        } finally {
-            if (bos != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(bos);
-            }
         }
     }
 
@@ -1048,6 +987,7 @@ public class CacheManager {
             if (cancelFlag != null && cancelFlag.get()) return null;
             if (expectedGen > 0L && getPrepGeneration(bookUuid) != expectedGen) return null;
             if (startEpoch >= 0L && getDeleteEpoch(bookUuid) != startEpoch) return null;
+            persistFb2Images(bookUuid, parsed);
             saveTocTree(bookUuid, parsed.tocTree);
             if (saveExtras) {
                 saveFootnotes(bookUuid, parsed.footnotes);
@@ -1238,6 +1178,8 @@ public class CacheManager {
                         }
                         List<Chapter> parsedChapters = null;
                         EpubParser.ParseResult parsedRef = null;
+                        final String[] parseErrorMsg = new String[]{null};
+                        final boolean[] parseDrmBlocked = new boolean[]{false};
                         long t0 = System.currentTimeMillis();
                         try {
                             // Фаза 1: быстрый разбор глав и оглавления без блокирующих сносок/шрифтов
@@ -1251,9 +1193,17 @@ public class CacheManager {
                                 });
                                 return;
                             }
-                            if (parsed == null || parsed.chapters.isEmpty()) {
+                            if (parsed == null || parsed.chapters.isEmpty() || parsed.drmProtected) {
                                 long fLen = downloadedFile.exists() ? downloadedFile.length() : 0L;
-                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Parsed 0 chapters from downloaded book (" + fLen + " B)");
+                                if (parsed != null && (parsed.drmProtected || parsed.errorDetail != null)) {
+                                    parseDrmBlocked[0] = parsed.drmProtected;
+                                    parseErrorMsg[0] = (parsed.errorDetail != null && !parsed.errorDetail.trim().isEmpty())
+                                            ? parsed.errorDetail.trim()
+                                            : "Книга защищена DRM и не может быть открыта.";
+                                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Book blocked/invalid: " + parseErrorMsg[0]);
+                                } else {
+                                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Parsed 0 chapters from downloaded book (" + fLen + " B)");
+                                }
                                 synchronized (getBookLock(bookUuid)) {
                                     if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) && downloadedFile.exists()) {
                                         com.onyx.yandexbooks.core.util.IoQuietly.delete(downloadedFile);
@@ -1294,7 +1244,9 @@ public class CacheManager {
                                     }
                                 } else {
                                     if (callback != null) {
-                                        callback.onError("Не удалось извлечь текст из книги");
+                                        callback.onError(parseErrorMsg[0] != null
+                                                ? parseErrorMsg[0]
+                                                : "Не удалось извлечь текст из книги");
                                     }
                                 }
                             }
@@ -1325,28 +1277,27 @@ public class CacheManager {
         });
     }
 
-    private static List<BookReadyCallback> snapshotWaiters(List<BookReadyCallback> waiters) {
-        synchronized (waiters) {
-            return new ArrayList<>(waiters);
-        }
-    }
-
     private void notifyInFlightReady(
             final String bookUuid,
-            final List<BookReadyCallback> expectedWaiters,
+            final InFlightPrepEntry expectedEntry,
             final List<Chapter> chapters) {
-        final List<BookReadyCallback> waiters;
-        if (expectedWaiters != null) {
-            if (!inFlightPrep.remove(bookUuid, expectedWaiters)) {
-                return;
-            }
-            waiters = expectedWaiters;
+        final InFlightPrepEntry entry;
+        if (expectedEntry != null) {
+            inFlightPrep.remove(bookUuid, expectedEntry);
+            entry = expectedEntry;
         } else {
-            waiters = inFlightPrep.remove(bookUuid);
+            entry = inFlightPrep.remove(bookUuid);
         }
         inFlightStageListeners.remove(bookUuid);
-        if (waiters == null) return;
-        final List<BookReadyCallback> copy = snapshotWaiters(waiters);
+        if (entry == null) return;
+        final List<BookReadyCallback> copy;
+        synchronized (entry) {
+            if (entry.completed) return;
+            entry.completed = true;
+            entry.resultChapters = chapters;
+            copy = new ArrayList<>(entry.waiters);
+            entry.waiters.clear();
+        }
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -1366,20 +1317,25 @@ public class CacheManager {
 
     private void notifyInFlightError(
             final String bookUuid,
-            final List<BookReadyCallback> expectedWaiters,
+            final InFlightPrepEntry expectedEntry,
             final String message) {
-        final List<BookReadyCallback> waiters;
-        if (expectedWaiters != null) {
-            if (!inFlightPrep.remove(bookUuid, expectedWaiters)) {
-                return;
-            }
-            waiters = expectedWaiters;
+        final InFlightPrepEntry entry;
+        if (expectedEntry != null) {
+            inFlightPrep.remove(bookUuid, expectedEntry);
+            entry = expectedEntry;
         } else {
-            waiters = inFlightPrep.remove(bookUuid);
+            entry = inFlightPrep.remove(bookUuid);
         }
         inFlightStageListeners.remove(bookUuid);
-        if (waiters == null) return;
-        final List<BookReadyCallback> copy = snapshotWaiters(waiters);
+        if (entry == null) return;
+        final List<BookReadyCallback> copy;
+        synchronized (entry) {
+            if (entry.completed) return;
+            entry.completed = true;
+            entry.errorMessage = message;
+            copy = new ArrayList<>(entry.waiters);
+            entry.waiters.clear();
+        }
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -1395,6 +1351,34 @@ public class CacheManager {
                 }
             }
         });
+    }
+
+    private void attachWaiterOrDeliverCompleted(final InFlightPrepEntry entry, final BookReadyCallback callback) {
+        if (entry == null || callback == null) return;
+        final boolean alreadyCompleted;
+        final List<Chapter> completedChapters;
+        final String completedError;
+        synchronized (entry) {
+            if (!entry.completed) {
+                entry.waiters.add(callback);
+                return;
+            }
+            alreadyCompleted = true;
+            completedChapters = entry.resultChapters;
+            completedError = entry.errorMessage;
+        }
+        if (alreadyCompleted) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (completedChapters != null) {
+                        callback.onReady(completedChapters);
+                    } else {
+                        callback.onError(completedError != null ? completedError : "Ошибка подготовки книги");
+                    }
+                }
+            });
+        }
     }
 
     /**
@@ -1419,9 +1403,9 @@ public class CacheManager {
         }
 
         // Дедупликация параллельных запусков для одного bookUuid (например, после «Отмена» и повторного нажатия)
-        final List<BookReadyCallback> newWaiters = new ArrayList<>();
-        if (callback != null) newWaiters.add(callback);
-        List<BookReadyCallback> existingWaiters = inFlightPrep.putIfAbsent(bookUuid, newWaiters);
+        final InFlightPrepEntry newEntry = new InFlightPrepEntry();
+        if (callback != null) newEntry.waiters.add(callback);
+        InFlightPrepEntry existingEntry = inFlightPrep.putIfAbsent(bookUuid, newEntry);
         if (stageListener != null) {
             List<PrepStageListener> newStageList = new ArrayList<>();
             newStageList.add(stageListener);
@@ -1432,24 +1416,20 @@ public class CacheManager {
                 }
             }
         }
-        if (existingWaiters != null) {
-            if (callback != null) {
-                synchronized (existingWaiters) {
-                    existingWaiters.add(callback);
-                }
-            }
+        if (existingEntry != null) {
+            attachWaiterOrDeliverCompleted(existingEntry, callback);
             return;
         }
 
         BookReadyCallback sharedCallback = new BookReadyCallback() {
             @Override
             public void onReady(List<Chapter> chs) {
-                notifyInFlightReady(bookUuid, newWaiters, chs);
+                notifyInFlightReady(bookUuid, newEntry, chs);
             }
 
             @Override
             public void onError(String message) {
-                notifyInFlightError(bookUuid, newWaiters, message);
+                notifyInFlightError(bookUuid, newEntry, message);
             }
         };
 
@@ -1478,15 +1458,15 @@ public class CacheManager {
             public void onComplete() {
                 List<Chapter> chs = dbHelper.getChapters(bookUuid);
                 if (chs != null && !chs.isEmpty()) {
-                    notifyInFlightReady(bookUuid, newWaiters, chs);
+                    notifyInFlightReady(bookUuid, newEntry, chs);
                 } else {
-                    notifyInFlightError(bookUuid, newWaiters, "Книга загружена, но главы не найдены");
+                    notifyInFlightError(bookUuid, newEntry, "Книга загружена, но главы не найдены");
                 }
             }
 
             @Override
             public void onError(String message) {
-                notifyInFlightError(bookUuid, newWaiters, message);
+                notifyInFlightError(bookUuid, newEntry, message);
             }
         });
     }
@@ -1496,26 +1476,22 @@ public class CacheManager {
      * Дедуплицируется через inFlightPrep, чтобы два экрана не парсили один и тот же файл одновременно.
      */
     public void reparseAndSaveBook(final String bookUuid, final String bookTitle, final BookReadyCallback callback) {
-        final List<BookReadyCallback> newWaiters = new ArrayList<>();
-        if (callback != null) newWaiters.add(callback);
-        List<BookReadyCallback> existingWaiters = inFlightPrep.putIfAbsent(bookUuid, newWaiters);
-        if (existingWaiters != null) {
-            if (callback != null) {
-                synchronized (existingWaiters) {
-                    existingWaiters.add(callback);
-                }
-            }
+        final InFlightPrepEntry newEntry = new InFlightPrepEntry();
+        if (callback != null) newEntry.waiters.add(callback);
+        InFlightPrepEntry existingEntry = inFlightPrep.putIfAbsent(bookUuid, newEntry);
+        if (existingEntry != null) {
+            attachWaiterOrDeliverCompleted(existingEntry, callback);
             return;
         }
         BookReadyCallback sharedCallback = new BookReadyCallback() {
             @Override
             public void onReady(List<Chapter> chs) {
-                notifyInFlightReady(bookUuid, newWaiters, chs);
+                notifyInFlightReady(bookUuid, newEntry, chs);
             }
 
             @Override
             public void onError(String message) {
-                notifyInFlightError(bookUuid, newWaiters, message);
+                notifyInFlightError(bookUuid, newEntry, message);
             }
         };
         reparseAndSaveBookInternal(bookUuid, bookTitle, sharedCallback);
@@ -1598,6 +1574,8 @@ public class CacheManager {
                     }
                     List<Chapter> parsedChapters = null;
                     EpubParser.ParseResult parsedRef = null;
+                    final String[] parseErrorMsg = new String[]{null};
+                    final boolean[] parseDrmBlocked = new boolean[]{false};
                     long t0 = System.currentTimeMillis();
                     try {
                         // Фаза 1: быстрый разбор глав и оглавления без блокирующих сносок/шрифтов
@@ -1611,8 +1589,16 @@ public class CacheManager {
                             });
                             return;
                         }
-                        if (parsed == null || parsed.chapters.isEmpty()) {
-                            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse produced 0 chapters (" + (epub.exists() ? epub.length() : 0L) + " B)");
+                        if (parsed == null || parsed.chapters.isEmpty() || parsed.drmProtected) {
+                            if (parsed != null && (parsed.drmProtected || parsed.errorDetail != null)) {
+                                parseDrmBlocked[0] = parsed.drmProtected;
+                                parseErrorMsg[0] = (parsed.errorDetail != null && !parsed.errorDetail.trim().isEmpty())
+                                        ? parsed.errorDetail.trim()
+                                        : "Книга защищена DRM и не может быть открыта.";
+                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse blocked/invalid: " + parseErrorMsg[0]);
+                            } else {
+                                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Reparse produced 0 chapters (" + (epub.exists() ? epub.length() : 0L) + " B)");
+                            }
                             synchronized (getBookLock(bookUuid)) {
                                 if (isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) && epub.exists()) {
                                     com.onyx.yandexbooks.core.util.IoQuietly.delete(epub);
@@ -1651,6 +1637,12 @@ public class CacheManager {
                                 if (callback != null) callback.onReady(res);
                                 if (finalParsedRef != null && finalParsedRef.chapters != null) {
                                     scheduleBackgroundExtrasExtraction(bookUuid, epub, finalParsedRef.chapters, startEpoch, myGen, cancelFlag);
+                                }
+                            } else if (parseDrmBlocked[0] || parseErrorMsg[0] != null) {
+                                if (callback != null) {
+                                    callback.onError(parseErrorMsg[0] != null
+                                            ? parseErrorMsg[0]
+                                            : "Книга защищена DRM и не может быть открыта.");
                                 }
                             } else {
                                 // Если повторный парсинг не удался, скачиваем заново
@@ -1994,11 +1986,30 @@ public class CacheManager {
      */
     public void warmupImageDimensionsFromEpub(String bookUuid) {
         if (bookUuid == null || bookUuid.trim().isEmpty()) return;
+        File fb2Dir = new File(resolveBookDir(bookUuid, false), "fb2_images");
+        if (fb2Dir.exists() && fb2Dir.isDirectory()) {
+            File[] fb2Files = fb2Dir.listFiles();
+            if (fb2Files != null) {
+                BitmapFactory.Options fb2Opts = new BitmapFactory.Options();
+                for (File f : fb2Files) {
+                    if (f == null || !f.isFile() || f.length() == 0) continue;
+                    fb2Opts.inJustDecodeBounds = true;
+                    fb2Opts.outWidth = 0;
+                    fb2Opts.outHeight = 0;
+                    BitmapFactory.decodeFile(f.getAbsolutePath(), fb2Opts);
+                    if (fb2Opts.outWidth > 0 && fb2Opts.outHeight > 0) {
+                        int[] dims = new int[]{fb2Opts.outWidth, fb2Opts.outHeight};
+                        imageDimCache.put(bookUuid + ":fb2_bin:" + f.getName(), dims);
+                        imageDimCache.put(bookUuid + ":__file__:" + f.getName().toLowerCase(java.util.Locale.US), dims);
+                    }
+                }
+            }
+        }
         File epubFile = getEpubFile(bookUuid);
         if (!epubFile.exists() || epubFile.length() == 0) return;
         ZipFile zip = null;
         try {
-            zip = new ZipFile(epubFile);
+            zip = EpubParser.openZipFileSafe(epubFile);
             com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.validateZipArchive(zip);
             Enumeration<? extends ZipEntry> en = zip.entries();
             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -2056,13 +2067,28 @@ public class CacheManager {
             return cached;
         }
 
+        File fb2Img = cleanPath.startsWith("fb2_bin:") ? resolveFb2BinaryFile(bookUuid, cleanPath) : null;
+        if (fb2Img != null) {
+            BitmapFactory.Options fb2Opts = new BitmapFactory.Options();
+            fb2Opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(fb2Img.getAbsolutePath(), fb2Opts);
+            if (fb2Opts.outWidth > 0 && fb2Opts.outHeight > 0) {
+                int[] dims = new int[]{fb2Opts.outWidth, fb2Opts.outHeight};
+                imageDimCache.put(key, dims);
+                imageDimCache.put(fileKey, dims);
+                return dims;
+            }
+            imageDimCache.put(key, new int[]{-1, -1});
+            return null;
+        }
+
         File epubFile = getEpubFile(bookUuid);
         if (!epubFile.exists() || epubFile.length() == 0) {
             return null;
         }
         ZipFile zip = null;
         try {
-            zip = new ZipFile(epubFile);
+            zip = EpubParser.openZipFileSafe(epubFile);
             ZipEntry entry = zip.getEntry(cleanPath);
             if (entry == null) {
                 String targetFileName = lower.contains("/") ? lower.substring(lower.lastIndexOf('/') + 1) : lower;
@@ -2116,6 +2142,35 @@ public class CacheManager {
             return cached;
         }
 
+        if (zipPath.trim().startsWith("fb2_bin:")) {
+            File fb2Img = resolveFb2BinaryFile(bookUuid, zipPath.trim());
+            if (fb2Img == null || !fb2Img.exists() || fb2Img.length() == 0) {
+                return null;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(fb2Img.getAbsolutePath(), opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                return null;
+            }
+            int safeReqW = Math.min(1024, Math.max(100, reqWidth));
+            int safeReqH = Math.min(1024, Math.max(100, reqHeight));
+            opts.inSampleSize = calculateInSampleSize(opts, safeReqW, safeReqH);
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp;
+            try {
+                bmp = BitmapFactory.decodeFile(fb2Img.getAbsolutePath(), opts);
+            } catch (OutOfMemoryError oom) {
+                opts.inSampleSize = Math.max(4, opts.inSampleSize * 2);
+                bmp = BitmapFactory.decodeFile(fb2Img.getAbsolutePath(), opts);
+            }
+            if (bmp != null && (bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+                imageCache.put(key, bmp);
+            }
+            return bmp;
+        }
+
         File epubFile = getEpubFile(bookUuid);
         if (!epubFile.exists() || epubFile.length() == 0) {
             return null;
@@ -2123,7 +2178,7 @@ public class CacheManager {
 
         ZipFile zip = null;
         try {
-            zip = new ZipFile(epubFile);
+            zip = EpubParser.openZipFileSafe(epubFile);
             com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.validateZipArchive(zip);
             ZipEntry entry = zip.getEntry(zipPath.trim());
             if (entry == null) {
@@ -2240,12 +2295,27 @@ public class CacheManager {
             } catch (Throwable ignored) {}
         }
 
+        // 1.5 Проверяем обложку FB2 из сохранённых <binary>
+        String fb2CoverRef = AtomicFileCompat.readUtf8(getBookFile(bookUuid, "fb2_cover.txt"), 1024);
+        if (fb2CoverRef != null && fb2CoverRef.trim().startsWith("fb2_bin:")) {
+            Bitmap bmp = loadImageFromEpub(bookUuid, fb2CoverRef.trim(), reqWidth, reqHeight);
+            if (bmp != null) {
+                if (new AppSettings(context).isDitherCoversEnabled()) {
+                    bmp = EinkDitherer.applyFloydSteinbergDither(bmp);
+                }
+                if ((bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+                    imageCache.put(key, bmp);
+                }
+                return bmp;
+            }
+        }
+
         // 2. Проверяем наличие обложки в самом EPUB файле
         File epubFile = getEpubFile(bookUuid);
         if (epubFile.exists() && epubFile.length() > 0) {
             ZipFile zip = null;
             try {
-                zip = new ZipFile(epubFile);
+                zip = EpubParser.openZipFileSafe(epubFile);
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry ze = en.nextElement();
@@ -2294,6 +2364,53 @@ public class CacheManager {
             inSampleSize *= 2;
         }
         return inSampleSize;
+    }
+
+    private void persistFb2Images(String bookUuid, EpubParser.ParseResult parsed) {
+        if (bookUuid == null || parsed == null) return;
+        File coverMeta = getBookFile(bookUuid, "fb2_cover.txt");
+        if (parsed.coverImagePath != null && parsed.coverImagePath.startsWith("fb2_bin:")) {
+            AtomicFileCompat.writeUtf8(coverMeta, parsed.coverImagePath);
+        } else if (coverMeta.exists()) {
+            AtomicFileCompat.deleteWithBackup(coverMeta);
+        }
+        if (parsed.fb2Binaries == null || parsed.fb2Binaries.isEmpty()) return;
+        File fb2Dir = new File(resolveBookDir(bookUuid, false), "fb2_images");
+        for (Map.Entry<String, byte[]> entry : parsed.fb2Binaries.entrySet()) {
+            String rawId = entry.getKey();
+            byte[] data = entry.getValue();
+            if (rawId == null || rawId.trim().isEmpty() || data == null || data.length == 0) continue;
+            File out = new File(fb2Dir, sanitizeFb2BinaryName(rawId.trim()));
+            AtomicFileCompat.writeBytes(out, data);
+        }
+    }
+
+    private File resolveFb2BinaryFile(String bookUuid, String fb2BinRef) {
+        if (bookUuid == null || fb2BinRef == null || !fb2BinRef.startsWith("fb2_bin:")) return null;
+        String id = fb2BinRef.substring("fb2_bin:".length()).trim();
+        if (id.isEmpty()) return null;
+        File fb2Dir = new File(resolveBookDir(bookUuid, false), "fb2_images");
+        if (!fb2Dir.exists() || !fb2Dir.isDirectory()) return null;
+        String safe = sanitizeFb2BinaryName(id);
+        File direct = new File(fb2Dir, safe);
+        if (direct.exists() && direct.length() > 0) return direct;
+        File[] files = fb2Dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f != null && f.isFile() && f.length() > 0 && f.getName().equalsIgnoreCase(safe)) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String sanitizeFb2BinaryName(String id) {
+        String safe = id.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (safe.isEmpty() || ".".equals(safe) || "..".equals(safe)) {
+            return "bin_" + Integer.toHexString(id.hashCode());
+        }
+        return safe;
     }
 
     private void copyFile(File src, File dst) throws Exception {

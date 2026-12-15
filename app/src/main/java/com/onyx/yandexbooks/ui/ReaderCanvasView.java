@@ -211,6 +211,8 @@ public final class ReaderCanvasView extends View {
     private final Paint brightnessHudBorderPaint = new Paint();
     private final Paint brightnessHudTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint footnoteUnderlinePaint = new Paint();
+    private final Rect drawSrcRect = new Rect();
+    private final RectF drawDstRectF = new RectF();
     private final Runnable hideBrightnessHudRunnable = new Runnable() {
         @Override
         public void run() {
@@ -654,10 +656,9 @@ public final class ReaderCanvasView extends View {
                 float destH = bh * scale;
                 float destX = config.getPaddingLeftPx() + (availW - destW) / 2f;
                 float destY = config.getPaddingTopPx() + config.getHeaderReservedHeightPx() + (availH - destH) / 2f;
-                Rect srcRect = new Rect(0, 0, (int) bw, (int) bh);
-                RectF dstRect = new RectF(destX, destY, destX + destW, destY + destH);
-                Paint imgPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-                canvas.drawBitmap(bmp, srcRect, dstRect, imgPaint);
+                drawSrcRect.set(0, 0, (int) bw, (int) bh);
+                drawDstRectF.set(destX, destY, destX + destW, destY + destH);
+                canvas.drawBitmap(bmp, drawSrcRect, drawDstRectF, inlineImagePaint);
             } else {
                 // Fallback: аккуратная плашка иллюстрации
                 String label = "Иллюстрация";
@@ -679,10 +680,9 @@ public final class ReaderCanvasView extends View {
                 float destH = bh * scale;
                 float destX = config.getPaddingLeftPx() + (availW - destW) / 2f;
                 float destY = config.getPaddingTopPx() + config.getHeaderReservedHeightPx() + (availH - destH) / 2f;
-                Rect srcRect = new Rect(0, 0, (int) bw, (int) bh);
-                RectF dstRect = new RectF(destX, destY, destX + destW, destY + destH);
-                Paint imgPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-                canvas.drawBitmap(coverBmp, srcRect, dstRect, imgPaint);
+                drawSrcRect.set(0, 0, (int) bw, (int) bh);
+                drawDstRectF.set(destX, destY, destX + destW, destY + destH);
+                canvas.drawBitmap(coverBmp, drawSrcRect, drawDstRectF, inlineImagePaint);
             } else if (chapterTitle != null && !chapterTitle.trim().isEmpty()) {
                 float textW = textPaint.measureText(chapterTitle.trim());
                 float textX = Math.max(config.getPaddingLeftPx(), (getWidth() - textW) / 2f);
@@ -727,9 +727,9 @@ public final class ReaderCanvasView extends View {
                             Math.max(12, Math.round(line.inlineImageH))) : null;
                     if (bmp != null && !bmp.isRecycled()) {
                         float destX = startX + Math.max(0f, (availImgW - line.inlineImageW) / 2f);
-                        Rect srcRect = new Rect(0, 0, bmp.getWidth(), bmp.getHeight());
-                        RectF dstRect = new RectF(destX, imgTopY, destX + line.inlineImageW, imgBottomY);
-                        canvas.drawBitmap(bmp, srcRect, dstRect, inlineImagePaint);
+                        drawSrcRect.set(0, 0, bmp.getWidth(), bmp.getHeight());
+                        drawDstRectF.set(destX, imgTopY, destX + line.inlineImageW, imgBottomY);
+                        canvas.drawBitmap(bmp, drawSrcRect, drawDstRectF, inlineImagePaint);
                     }
                     currentY += topGapImg + line.inlineImageH + line.extraBottomPx;
                     isFirstRenderedLine = false;
@@ -737,6 +737,10 @@ public final class ReaderCanvasView extends View {
                 }
 
                 float scaledLineHeight = lineHeight * line.fontScale;
+                if (isFirstRenderedLine && line.fontScale > 1.0f) {
+                    // Учитываем увеличенный ascent заголовков h1-h3 на первой строке, чтобы не залезать в верхний колонтитул на 300 DPI
+                    currentY += (-fm.top) * (line.fontScale - 1.0f);
+                }
                 if (!isFirstRenderedLine && line.extraTopPx > 0f) {
                     currentY += line.extraTopPx;
                 }
@@ -948,10 +952,16 @@ public final class ReaderCanvasView extends View {
             }
             if (bold && epubBoldTf != null) {
                 runPaint.setTypeface(epubBoldTf);
+                if (italic && !epubBoldTf.isItalic()) {
+                    runPaint.setTextSkewX(-0.22f);
+                }
                 return;
             }
             if (italic && epubItalicTf != null) {
                 runPaint.setTypeface(epubItalicTf);
+                if (bold && !epubItalicTf.isBold()) {
+                    runPaint.setFakeBoldText(true);
+                }
                 return;
             }
             if (epubRegularTf != null) {
@@ -976,10 +986,16 @@ public final class ReaderCanvasView extends View {
             }
             if (bold && customBoldTf != null) {
                 runPaint.setTypeface(customBoldTf);
+                if (italic && !customBoldTf.isItalic()) {
+                    runPaint.setTextSkewX(-0.22f);
+                }
                 return;
             }
             if (italic && customItalicTf != null) {
                 runPaint.setTypeface(customItalicTf);
+                if (bold && !customItalicTf.isBold()) {
+                    runPaint.setFakeBoldText(true);
+                }
                 return;
             }
         }
@@ -1027,6 +1043,13 @@ public final class ReaderCanvasView extends View {
         String text = footnotesMap.get(scopedKey);
         if (text != null && !text.isEmpty()) {
             return text;
+        }
+        String suffix = "|" + marker;
+        for (String k : footnotesMap.keySet()) {
+            if (k != null && k.startsWith("ch:") && k.endsWith(suffix)) {
+                // Маркер с таким номером закреплён за другой главой: избегаем ложного совпадения
+                return null;
+            }
         }
         return footnotesMap.get(marker);
     }
@@ -1340,11 +1363,24 @@ public final class ReaderCanvasView extends View {
         int selStart = Math.min(selectionAnchorOffset, selectionFocusOffset);
         int selEnd = Math.max(selectionAnchorOffset, selectionFocusOffset);
         StringBuilder sb = new StringBuilder();
+        RenderedWordBox prevBox = null;
         for (int i = 0; i < renderedWordBoxes.size(); i++) {
             RenderedWordBox b = renderedWordBoxes.get(i);
-            if (b.startOffset < selEnd && b.endOffset > selStart) {
-                if (sb.length() > 0) sb.append(' ');
+            if (b.startOffset < selEnd && b.endOffset > selStart && b.text != null) {
+                if (prevBox != null && prevBox.endOffset == b.startOffset && prevBox.text != null && !prevBox.text.isEmpty()) {
+                    String prevTxt = prevBox.text;
+                    int prevSpan = Math.max(0, prevBox.endOffset - prevBox.startOffset);
+                    if (prevTxt.endsWith("-") && prevSpan < prevTxt.length() && sb.length() > 0 && sb.charAt(sb.length() - 1) == '-') {
+                        // Перенос слова при вёрстке: убираем синтетический висячий дефис и склеиваем части слова
+                        sb.setLength(sb.length() - 1);
+                    } else if (!(prevTxt.endsWith("-") && prevSpan == prevTxt.length())) {
+                        sb.append(' ');
+                    }
+                } else if (sb.length() > 0) {
+                    sb.append(' ');
+                }
                 sb.append(b.text);
+                prevBox = b;
             }
         }
         String text = sb.toString().trim();

@@ -448,6 +448,10 @@ public class TextPaginator {
      * не дожидаясь пагинации остальных страниц главы и книги.
      */
     public Page paginateSinglePageFromOffset(String fullText, int anchorCharOffset, int screenWidth, int screenHeight, Paint paint, TypographyConfig config) {
+        return paginateSinglePageFromOffset(fullText, anchorCharOffset, screenWidth, screenHeight, paint, null, config);
+    }
+
+    public Page paginateSinglePageFromOffset(String fullText, int anchorCharOffset, int screenWidth, int screenHeight, Paint paint, StyleMeasurer sharedMeasurer, TypographyConfig config) {
         if (fullText == null || fullText.isEmpty()) {
             return new Page(0, new ArrayList<Line>(), 0, 0);
         }
@@ -494,7 +498,7 @@ public class TextPaginator {
             }
         }
 
-        List<Page> one = paginateInternal(slice, screenWidth, screenHeight, paint, null, config, paraStart, 1, null, 0L, false);
+        List<Page> one = paginateInternal(slice, screenWidth, screenHeight, paint, sharedMeasurer, config, paraStart, 1, null, 0L, false);
         if (one != null && !one.isEmpty()) {
             return one.get(0);
         }
@@ -759,31 +763,22 @@ public class TextPaginator {
                             // Принудительный посимвольный перенос сверхдлинного слова/URL без оставления одиноких букв
                             WordPiece firstPiece = token.pieces.get(0);
                             int uniformStyle = (token.pieces.size() == 1) ? firstPiece.style : (firstPiece.style & ~STYLE_BOLD);
+                            int measureStyle = firstPiece.style;
                             int origBoldRemaining = (token.pieces.size() > 1 && (firstPiece.style & STYLE_BOLD) != 0)
                                     ? firstPiece.text.length() : 0;
-                            measurer.prepare(uniformStyle, fontScale);
                             String remText = token.getPlainText();
                             int remRawCursor = token.rawStart >= 0 ? token.rawStart : globalCharOffset;
                             int tokRawEnd = token.rawEnd > remRawCursor ? token.rawEnd : (remRawCursor + remText.length());
                             while (!remText.isEmpty()) {
+                                measurer.prepare(origBoldRemaining > 0 ? measureStyle : uniformStyle, fontScale);
                                 float maxPartW = Math.max(12f, effectiveAvailableWidth - currentLineWidth);
-                                if (remText.length() <= 3 || measurer.measureWidth(remText) <= maxPartW) {
+                                int cut = computeSafeCharCut(remText, maxPartW, measurer);
+                                if (cut >= remText.length()) {
                                     WordToken tailTok = buildPreservedStyleChunk(remText, remRawCursor, tokRawEnd,
                                             uniformStyle, origBoldRemaining, firstPiece.linkTarget, firstPiece.linkLabel);
                                     lineWords.add(tailTok);
                                     currentLineWidth += measurer.measureWord(tailTok, fontScale);
                                     break;
-                                }
-                                int minCut = (measurer.measureWidth(remText.substring(0, 2)) <= maxPartW) ? 2 : 1;
-                                int cut = remText.length() - 2;
-                                while (cut > minCut && measurer.measureWidth(remText.substring(0, cut)) > maxPartW) {
-                                    cut--;
-                                }
-                                if (remText.length() - cut == 1 && cut > minCut) {
-                                    cut = remText.length() - 2;
-                                }
-                                if (cut <= 0) {
-                                    cut = 1;
                                 }
                                 WordToken chunkTok = buildPreservedStyleChunk(
                                         remText.substring(0, cut), remRawCursor, Math.min(tokRawEnd, remRawCursor + cut),
@@ -1338,5 +1333,69 @@ public class TextPaginator {
             if (target == null ? p.linkTarget != null : !target.equals(p.linkTarget)) return false;
         }
         return true;
+    }
+
+    private static int computeSafeCharCut(String remText, float maxPartW, StyleMeasurer measurer) {
+        int len = remText.length();
+        if (len <= 1 || measurer.measureWidth(remText) <= maxPartW) {
+            return len;
+        }
+        int totalLetters = countLettersInRange(remText, 0, len);
+        boolean wordLike = (totalLetters >= 4);
+        int minCut = 1;
+        int maxCut = len - 1;
+        if (wordLike) {
+            int firstTwo = findPrefixWithMinLetters(remText, 2);
+            int lastTwo = findSuffixStartWithMinLetters(remText, 2);
+            if (firstTwo > 0 && lastTwo >= firstTwo
+                    && measurer.measureWidth(remText.substring(0, firstTwo)) <= maxPartW) {
+                minCut = firstTwo;
+                maxCut = lastTwo;
+            }
+        }
+        int cut = maxCut;
+        while (cut > minCut && measurer.measureWidth(remText.substring(0, cut)) > maxPartW) {
+            cut--;
+        }
+        if (cut <= 0) {
+            cut = 1;
+        }
+        return cut;
+    }
+
+    private static int countLettersInRange(String s, int start, int end) {
+        int count = 0;
+        for (int i = start; i < end; i++) {
+            if (Character.isLetter(s.charAt(i))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int findPrefixWithMinLetters(String s, int minLetters) {
+        int letters = 0;
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isLetter(s.charAt(i))) {
+                letters++;
+                if (letters >= minLetters) {
+                    return i + 1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int findSuffixStartWithMinLetters(String s, int minLetters) {
+        int letters = 0;
+        for (int i = s.length() - 1; i >= 0; i--) {
+            if (Character.isLetter(s.charAt(i))) {
+                letters++;
+                if (letters >= minLetters) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 }

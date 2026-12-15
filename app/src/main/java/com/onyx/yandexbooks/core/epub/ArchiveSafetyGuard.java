@@ -8,8 +8,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -36,6 +41,14 @@ public final class ArchiveSafetyGuard {
             Pattern.compile("(?is)<!ENTITY\\b[^>]*>");
     private static final Pattern EXTRACT_ENTITY_NAME =
             Pattern.compile("(?i)<!ENTITY\\s+%?\\s*([A-Za-z_:][A-Za-z0-9._:-]*)\\b");
+    private static final Pattern HTML_XML_CHARSET_PATTERN =
+            Pattern.compile("(?i)(?:encoding|charset)\\s*=\\s*[\"']?([A-Za-z0-9._:-]+)");
+    private static final Set<String> STANDARD_ENTITIES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "amp", "lt", "gt", "quot", "apos", "nbsp", "shy",
+            "mdash", "ndash", "hellip", "laquo", "raquo", "ldquo", "rdquo", "lsquo", "rsquo",
+            "bdquo", "sbquo", "copy", "reg", "trade", "deg", "times", "divide", "plusmn",
+            "sect", "para", "bull", "middot", "ensp", "emsp", "thinsp", "euro", "mdash"
+    )));
 
     private ArchiveSafetyGuard() {}
 
@@ -142,7 +155,71 @@ public final class ArchiveSafetyGuard {
 
     public static String readStreamToStringBounded(InputStream is, int maxBytes) throws IOException {
         byte[] data = readStreamBounded(is, maxBytes);
-        return new String(data, "UTF-8");
+        return decodeTextBytes(data);
+    }
+
+    public static String decodeTextBytes(byte[] data) {
+        if (data == null || data.length == 0) return "";
+        int offset = 0;
+        String charset = "UTF-8";
+        if (data.length >= 2 && (data[0] & 0xFF) == 0xFE && (data[1] & 0xFF) == 0xFF) {
+            charset = "UTF-16BE";
+            offset = 2;
+        } else if (data.length >= 2 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xFE) {
+            charset = "UTF-16LE";
+            offset = 2;
+        } else if (data.length >= 3 && (data[0] & 0xFF) == 0xEF && (data[1] & 0xFF) == 0xBB && (data[2] & 0xFF) == 0xBF) {
+            charset = "UTF-8";
+            offset = 3;
+        } else {
+            String utf16NoBom = detectBomlessUtf16Charset(data);
+            if (utf16NoBom != null) {
+                charset = utf16NoBom;
+            } else {
+                int probeLen = Math.min(data.length, 1024);
+                String probe = new String(data, 0, probeLen, java.nio.charset.Charset.forName("ISO-8859-1"));
+                Matcher m = HTML_XML_CHARSET_PATTERN.matcher(probe);
+                while (m.find()) {
+                    String cand = m.group(1);
+                    if (cand != null) {
+                        String trimmed = cand.trim();
+                        try {
+                            if (java.nio.charset.Charset.isSupported(trimmed)) {
+                                charset = trimmed;
+                                break;
+                            }
+                        } catch (Throwable ignored) {
+                            // Ignore malformed charset token
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            String text = new String(data, offset, data.length - offset, charset);
+            return text.startsWith("\uFEFF") ? text.substring(1) : text;
+        } catch (Throwable ignored) {
+            return new String(data, offset, data.length - offset, java.nio.charset.Charset.forName("UTF-8"));
+        }
+    }
+
+    public static String detectBomlessUtf16Charset(byte[] data) {
+        if (data == null || data.length < 4) return null;
+        int sample = Math.min(data.length & ~1, 64);
+        int evenZeros = 0;
+        int oddZeros = 0;
+        for (int i = 0; i < sample; i += 2) {
+            if (data[i] == 0) evenZeros++;
+            if (data[i + 1] == 0) oddZeros++;
+        }
+        int pairs = sample / 2;
+        if (evenZeros >= Math.max(2, pairs / 3) && oddZeros <= pairs / 6) {
+            return "UTF-16BE";
+        }
+        if (oddZeros >= Math.max(2, pairs / 3) && evenZeros <= pairs / 6) {
+            return "UTF-16LE";
+        }
+        return null;
     }
 
     public static void copyEntryToFileBounded(ZipFile zip, ZipEntry entry, File baseDir, File outFile, long maxBytes)
@@ -209,7 +286,11 @@ public final class ArchiveSafetyGuard {
         sanitized = UNSAFE_DOCTYPE_SIMPLE.matcher(sanitized).replaceAll("");
         sanitized = UNSAFE_ENTITY_DECL.matcher(sanitized).replaceAll("");
         for (int i = 0; i < strippedEntities.size(); i++) {
-            String ref = "&" + strippedEntities.get(i) + ";";
+            String ename = strippedEntities.get(i);
+            if (STANDARD_ENTITIES.contains(ename.toLowerCase(Locale.US))) {
+                continue;
+            }
+            String ref = "&" + ename + ";";
             if (sanitized.contains(ref)) {
                 sanitized = sanitized.replace(ref, "");
             }

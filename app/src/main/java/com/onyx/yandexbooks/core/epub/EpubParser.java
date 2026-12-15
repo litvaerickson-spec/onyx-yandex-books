@@ -134,6 +134,9 @@ public class EpubParser {
         public String coverImagePath = null;
         public Map<String, String> footnotes = new HashMap<>();
         public Map<String, String> epubFonts = new HashMap<>();
+        public Map<String, byte[]> fb2Binaries = new HashMap<>();
+        public boolean drmProtected = false;
+        public String errorDetail = null;
     }
 
     public static List<ChapterData> parseEpub(File epubFile) {
@@ -193,8 +196,15 @@ public class EpubParser {
 
         ZipFile zip = null;
         try {
-            zip = new ZipFile(epubFile);
+            zip = openZipFileSafe(epubFile);
             ArchiveSafetyGuard.validateZipArchive(zip);
+
+            if (detectEncryptedNonFontContent(zip)) {
+                result.drmProtected = true;
+                result.errorDetail = "Книга защищена DRM и не может быть открыта.";
+                Log.w(TAG, "DRM-protected EPUB detected: " + epubFile.getName());
+                return result;
+            }
 
             // 1. Поиск пути к OPF манифесту в META-INF/container.xml
             String opfPath = findOpfPath(zip);
@@ -1346,42 +1356,77 @@ public class EpubParser {
             Stack<TocNode> stack = new Stack<>();
             int eventType = parser.getEventType();
             StringBuilder textBuffer = new StringBuilder();
+            StringBuilder liLabelBuffer = new StringBuilder();
             TocNode currentNode = null;
             boolean inNav = false;
             boolean currentNavIsToc = false;
             boolean inAnchor = false;
             int anchorNestedDepth = 0;
             int navDepth = 0;
+            int olDepth = 0;
+            int liDepth = 0;
             boolean capturedFallbackNav = false;
 
             while (eventType != XmlPullParser.END_DOCUMENT) {
                 String name = parser.getName();
                 if (eventType == XmlPullParser.START_TAG) {
                     if ("nav".equalsIgnoreCase(name)) {
-                        inNav = true;
-                        navDepth = 1;
-                        stack.clear();
-                        currentNode = null;
-                        inAnchor = false;
-                        anchorNestedDepth = 0;
-                        String epubType = parser.getAttributeValue(null, "epub:type");
-                        String typeAttr = parser.getAttributeValue(null, "type");
-                        String idAttr = parser.getAttributeValue(null, "id");
-                        String combined = ((epubType != null ? epubType : "") + " "
-                                + (typeAttr != null ? typeAttr : "") + " "
-                                + (idAttr != null ? idAttr : "")).toLowerCase(java.util.Locale.US);
-                        currentNavIsToc = combined.matches(".*\\btoc\\b.*");
-                    } else if (inNav) {
-                        if ("nav".equalsIgnoreCase(name)) {
+                        if (!inNav) {
+                            inNav = true;
+                            navDepth = 1;
+                            olDepth = 0;
+                            liDepth = 0;
+                            stack.clear();
+                            currentNode = null;
+                            inAnchor = false;
+                            anchorNestedDepth = 0;
+                            liLabelBuffer.setLength(0);
+                            String epubType = parser.getAttributeValue(null, "epub:type");
+                            String typeAttr = parser.getAttributeValue(null, "type");
+                            String idAttr = parser.getAttributeValue(null, "id");
+                            String combined = ((epubType != null ? epubType : "") + " "
+                                    + (typeAttr != null ? typeAttr : "") + " "
+                                    + (idAttr != null ? idAttr : "")).toLowerCase(java.util.Locale.US);
+                            currentNavIsToc = combined.matches(".*\\btoc\\b.*");
+                        } else {
                             navDepth++;
-                        } else if ("ol".equalsIgnoreCase(name)) {
+                        }
+                    } else if (inNav) {
+                        if ("ol".equalsIgnoreCase(name)) {
+                            olDepth++;
+                            if (currentNode == null && liDepth > 0 && liLabelBuffer.length() > 0) {
+                                String headerTitle = cleanHtmlText(liLabelBuffer.toString()).replaceAll("\\s+", " ").trim();
+                                liLabelBuffer.setLength(0);
+                                if (!headerTitle.isEmpty()) {
+                                    TocNode sectionNode = new TocNode();
+                                    sectionNode.title = TocNode.normalizeTitle(headerTitle);
+                                    sectionNode.level = stack.size();
+                                    sectionNode.isExpanded = (sectionNode.level == 0);
+                                    if (stack.isEmpty()) {
+                                        if (currentNavIsToc) {
+                                            tocNavRoots.add(sectionNode);
+                                        } else if (!capturedFallbackNav) {
+                                            fallbackNavRoots.add(sectionNode);
+                                        }
+                                    } else {
+                                        stack.peek().children.add(sectionNode);
+                                        stack.peek().hasChildren = true;
+                                    }
+                                    currentNode = sectionNode;
+                                }
+                            }
                             if (currentNode != null) {
                                 stack.push(currentNode);
                                 currentNode = null;
                             }
+                        } else if ("li".equalsIgnoreCase(name)) {
+                            liDepth++;
+                            currentNode = null;
+                            liLabelBuffer.setLength(0);
                         } else if ("a".equalsIgnoreCase(name)) {
                             inAnchor = true;
                             anchorNestedDepth = 1;
+                            liLabelBuffer.setLength(0);
                             String href = parser.getAttributeValue(null, "href");
                             int level = stack.size();
                             currentNode = new TocNode();
@@ -1392,7 +1437,7 @@ public class EpubParser {
                                 String rawFilePart = hash >= 0 ? href.substring(0, hash).trim() : href.trim();
                                 String anchorPart = hash >= 0 ? href.substring(hash + 1).trim() : null;
                                 if (anchorPart != null) {
-                                    try { anchorPart = URLDecoder.decode(anchorPart, "UTF-8"); } catch (Exception ignored) {}
+                                    try { anchorPart = URLDecoder.decode(anchorPart.replace("+", "%2B"), "UTF-8"); } catch (Exception ignored) {}
                                 }
                                 String resolvedFile = rawFilePart.isEmpty()
                                         ? resolveZipPath("", navPath)
@@ -1411,43 +1456,48 @@ public class EpubParser {
                 } else if (eventType == XmlPullParser.TEXT) {
                     if (inNav && inAnchor) {
                         textBuffer.append(parser.getText());
+                    } else if (inNav && liDepth > 0 && currentNode == null) {
+                        liLabelBuffer.append(parser.getText());
                     }
                 } else if (eventType == XmlPullParser.END_TAG) {
                     if (inNav) {
                         if (inAnchor) {
-                            if ("a".equalsIgnoreCase(name)) {
-                                anchorNestedDepth--;
-                                if (anchorNestedDepth <= 0) {
-                                    inAnchor = false;
-                                    anchorNestedDepth = 0;
-                                    if (currentNode != null) {
-                                        String clean = cleanHtmlText(textBuffer.toString()).replaceAll("\\s+", " ").trim();
-                                        currentNode.title = TocNode.normalizeTitle(clean);
-                                        if (currentNode.title.isEmpty()) currentNode.title = "Глава";
-                                        if (stack.isEmpty()) {
-                                            if (currentNavIsToc) {
-                                                tocNavRoots.add(currentNode);
-                                            } else if (!capturedFallbackNav) {
-                                                fallbackNavRoots.add(currentNode);
-                                            }
-                                        } else {
-                                            stack.peek().children.add(currentNode);
-                                            stack.peek().hasChildren = true;
+                            anchorNestedDepth--;
+                            if ("a".equalsIgnoreCase(name) || anchorNestedDepth <= 0) {
+                                inAnchor = false;
+                                anchorNestedDepth = 0;
+                                if (currentNode != null) {
+                                    String clean = cleanHtmlText(textBuffer.toString()).replaceAll("\\s+", " ").trim();
+                                    currentNode.title = TocNode.normalizeTitle(clean);
+                                    if (currentNode.title.isEmpty()) currentNode.title = "Глава";
+                                    if (stack.isEmpty()) {
+                                        if (currentNavIsToc) {
+                                            tocNavRoots.add(currentNode);
+                                        } else if (!capturedFallbackNav) {
+                                            fallbackNavRoots.add(currentNode);
                                         }
+                                    } else {
+                                        stack.peek().children.add(currentNode);
+                                        stack.peek().hasChildren = true;
                                     }
                                 }
                             }
                         } else if ("ol".equalsIgnoreCase(name)) {
+                            olDepth = Math.max(0, olDepth - 1);
                             if (!stack.isEmpty()) {
                                 stack.pop();
                             }
                             currentNode = null;
                         } else if ("li".equalsIgnoreCase(name)) {
+                            liDepth = Math.max(0, liDepth - 1);
+                            liLabelBuffer.setLength(0);
                             currentNode = null;
                         } else if ("nav".equalsIgnoreCase(name)) {
                             navDepth--;
                             if (navDepth <= 0) {
                                 inNav = false;
+                                olDepth = 0;
+                                liDepth = 0;
                                 if (!currentNavIsToc && !fallbackNavRoots.isEmpty()) {
                                     capturedFallbackNav = true;
                                 }
@@ -1544,7 +1594,7 @@ public class EpubParser {
      */
     public static String resolveZipPath(String baseDir, String relativePath) {
         if (relativePath == null || relativePath.trim().isEmpty()) return "";
-        String path = relativePath.trim();
+        String path = relativePath.trim().replace('\\', '/');
         if (path.contains("#")) {
             path = path.substring(0, path.indexOf('#')).trim();
         }
@@ -1552,13 +1602,14 @@ public class EpubParser {
             path = path.substring(0, path.indexOf('?')).trim();
         }
         try {
-            path = URLDecoder.decode(path, "UTF-8");
+            path = URLDecoder.decode(path.replace("+", "%2B"), "UTF-8").replace('\\', '/');
         } catch (Exception ignored) {}
 
+        String normBase = (baseDir != null) ? baseDir.replace('\\', '/') : "";
         if (path.startsWith("/")) {
             path = path.substring(1);
-        } else if (baseDir != null && !baseDir.isEmpty()) {
-            path = baseDir + path;
+        } else if (!normBase.isEmpty()) {
+            path = normBase + path;
         }
 
         String[] parts = path.split("/");
@@ -1601,8 +1652,9 @@ public class EpubParser {
                 baseDir = chapterFileHref.substring(0, chapterFileHref.lastIndexOf('/') + 1);
             }
 
-            // 1. Удаление <head>, <style>, <script>
-            String text = html.replaceAll("(?is)<(script|style|head).*?>.*?</\\1>", "");
+            // 1. Удаление HTML-комментариев и <head>, <style>, <script>
+            String text = html.replaceAll("(?s)<!--.*?-->", "");
+            text = text.replaceAll("(?is)<(script|style|head).*?>.*?</\\1>", "");
 
             // 1.1 Преобразование тегов изображений <img> и <image> (SVG) в маркеры
             Matcher mImg = P_IMG_TAG.matcher(text);
@@ -1643,9 +1695,10 @@ public class EpubParser {
             // 2.2 Нормализация ссылок-сносок (<a href="...#id">1</a>, <sup><a...>1</a></sup>, [<a...>1</a>]) в токены [1] / [*]
             text = normalizeInlineFootnoteLinks(text);
 
-            // 3. Замена тегов переноса строк и закрытия структурных блоков на единичный \n
+            // 3. Замена тегов переноса строк, ячеек таблиц и структурных блоков
             text = text.replaceAll("(?i)<br\\s*/?>", "\n");
-            text = text.replaceAll("(?i)</?(?:p|div|h[1-6]|li|blockquote|tr|section|article|header|footer|aside|dd)[^>]*>", "\n");
+            text = text.replaceAll("(?i)</(?:td|th)>", "  ");
+            text = text.replaceAll("(?i)</?(?:p|div|h[1-6]|li|blockquote|tr|caption|section|article|header|footer|aside|dd)[^>]*>", "\n");
 
             // 4. Безопасное удаление всех остальных HTML-тегов с сохранением внутреннего текста
             text = text.replaceAll("<[^>]+>", "");
@@ -1663,23 +1716,14 @@ public class EpubParser {
             text = text.replace("\u200D", ""); // Zero-width joiner
             text = text.replace("\u00AD", ""); // Soft hyphen
 
-            // 10. Декодирование типографических сущностей HTML
-            text = text.replace("&nbsp;", "\u00A0");
-            text = text.replace("&laquo;", "«");
-            text = text.replace("&raquo;", "»");
-            text = text.replace("&mdash;", "—");
-            text = text.replace("&ndash;", "–");
-            text = text.replace("&hellip;", "…");
-            text = text.replace("&amp;", "&");
-            text = text.replace("&lt;", "<");
-            text = text.replace("&gt;", ">");
-            text = text.replace("&quot;", "\"");
-            text = text.replace("&apos;", "'");
+            // 10. Декодирование типографических сущностей HTML (общий декодер без двойного раскрытия &amp;)
+            text = EpubFormatting.decodeCommonNamedEntities(text);
 
             // Числовые сущности &#...;
             if (text.contains("&#")) {
                 text = decodeNumericEntities(text);
             }
+            text = text.replace("&amp;", "&");
 
             // 11. Построчная сборка текста с аккуратными книжными межстрочными отступами
             String[] lines = text.split("\n");
@@ -1967,8 +2011,14 @@ public class EpubParser {
                     if ((attrLen == 2 && html.regionMatches(true, nameStart, "id", 0, 2))
                             || (attrLen == 4 && html.regionMatches(true, nameStart, "name", 0, 4))) {
                         String trimmed = val.trim();
-                        if (!trimmed.isEmpty() && !anchors.containsKey(trimmed)) {
-                            anchors.put(trimmed, lt);
+                        if (!trimmed.isEmpty()) {
+                            if (!anchors.containsKey(trimmed)) {
+                                anchors.put(trimmed, lt);
+                            }
+                            String lcKey = "__lc:" + trimmed.toLowerCase(java.util.Locale.US);
+                            if (!anchors.containsKey(lcKey)) {
+                                anchors.put(lcKey, lt);
+                            }
                         }
                     }
                 }
@@ -1992,7 +2042,7 @@ public class EpubParser {
         if (!hasZipSignature(epubFile)) return;
         ZipFile zip = null;
         try {
-            zip = new ZipFile(epubFile);
+            zip = openZipFileSafe(epubFile);
             ArchiveSafetyGuard.validateZipArchive(zip);
             if (outFootnotes != null && chapters != null && !chapters.isEmpty()) {
                 extractFootnotes(zip, chapters, null, null, outFootnotes, cancelFlag);
@@ -2048,6 +2098,7 @@ public class EpubParser {
 
             Map<String, Map<String, Integer>> fileAnchorIndexCache = new HashMap<>();
             Map<String, String> resolvedNoteCache = new HashMap<>();
+            java.util.Set<String> ambiguousMarkers = new java.util.HashSet<>();
             long deadlineMs = System.currentTimeMillis() + 8000L;
             int extractedUnique = 0;
 
@@ -2144,8 +2195,14 @@ public class EpubParser {
                     if (!outFootnotes.containsKey(scopedKey)) {
                         outFootnotes.put(scopedKey, noteText);
                     }
-                    if (!outFootnotes.containsKey(marker)) {
-                        outFootnotes.put(marker, noteText);
+                    if (!ambiguousMarkers.contains(marker)) {
+                        String existing = outFootnotes.get(marker);
+                        if (existing == null) {
+                            outFootnotes.put(marker, noteText);
+                        } else if (!existing.equals(noteText)) {
+                            outFootnotes.remove(marker);
+                            ambiguousMarkers.add(marker);
+                        }
                     }
                 }
             }
@@ -2184,10 +2241,13 @@ public class EpubParser {
             int tagStart = -1;
             if (precomputedAnchors != null) {
                 Integer cachedOffset = precomputedAnchors.get(targetId);
+                if (cachedOffset == null) {
+                    cachedOffset = precomputedAnchors.get("__lc:" + targetId.toLowerCase(java.util.Locale.US));
+                }
                 if (cachedOffset != null) {
                     tagStart = cachedOffset;
                 } else {
-                    return null;
+                    tagStart = findAnchorOffset(html, targetId);
                 }
             } else {
                 tagStart = findAnchorOffset(html, targetId);
@@ -2499,7 +2559,7 @@ public class EpubParser {
             }
             if (spineIndex < 0 && opfItemId.isEmpty()) return null;
 
-            zip = new ZipFile(epubFile);
+            zip = openZipFileSafe(epubFile);
             ArchiveSafetyGuard.validateZipArchive(zip);
             String opfPath = findOpfPath(zip);
             if (opfPath == null || opfPath.isEmpty()) return null;
@@ -2735,10 +2795,17 @@ public class EpubParser {
                         openStartStack[depth] = lt;
                         innerStartStack[depth] = cursor;
                         matchedStack[depth] = stepMatches;
-                        if (stepMatches && isDomLeafBlockTag(tagName)) {
-                            blockStart = lt;
-                            blockInnerStart = cursor;
-                            blockEnd = findMatchingCloseTagEnd(html, cursor, tagName, traversalEnd);
+                        if (stepMatches) {
+                            boolean leaf = isDomLeafBlockTag(tagName);
+                            if (!leaf && "div".equals(tagName)) {
+                                int tmpEnd = findMatchingCloseTagEnd(html, cursor, tagName, traversalEnd);
+                                leaf = !containsNestedBlockTags(html.substring(cursor, Math.min(traversalEnd, tmpEnd)));
+                            }
+                            if (leaf) {
+                                blockStart = lt;
+                                blockInnerStart = cursor;
+                                blockEnd = findMatchingCloseTagEnd(html, cursor, tagName, traversalEnd);
+                            }
                         }
                         depth++;
                         if (depth < 64) childCounters[depth] = 0;
@@ -2784,7 +2851,7 @@ public class EpubParser {
         if (epubFile == null || !epubFile.exists() || !hasZipSignature(epubFile)) return blocks;
         ZipFile zip = null;
         try {
-            zip = new ZipFile(epubFile);
+            zip = openZipFileSafe(epubFile);
             ArchiveSafetyGuard.validateZipArchive(zip);
             String opfPath = findOpfPath(zip);
             if (opfPath == null || opfPath.isEmpty()) return blocks;
@@ -2887,9 +2954,17 @@ public class EpubParser {
                 if (depth < 64) {
                     childCounters[depth]++;
                     if (!isSelfClose && !isHtmlVoidTag(tagName)) {
-                        if (isDomLeafBlockTag(tagName)) {
-                            int blockEnd = findMatchingCloseTagEnd(html, cursor, tagName, bodyEnd);
-                            String innerHtml = html.substring(cursor, Math.min(bodyEnd, blockEnd));
+                        int blockEndForDiv = -1;
+                        String innerForDiv = null;
+                        boolean isLeaf = isDomLeafBlockTag(tagName);
+                        if (!isLeaf && "div".equals(tagName)) {
+                            blockEndForDiv = findMatchingCloseTagEnd(html, cursor, tagName, bodyEnd);
+                            innerForDiv = html.substring(cursor, Math.min(bodyEnd, blockEndForDiv));
+                            isLeaf = !containsNestedBlockTags(innerForDiv);
+                        }
+                        if (isLeaf) {
+                            int blockEnd = (blockEndForDiv >= 0) ? blockEndForDiv : findMatchingCloseTagEnd(html, cursor, tagName, bodyEnd);
+                            String innerHtml = (innerForDiv != null) ? innerForDiv : html.substring(cursor, Math.min(bodyEnd, blockEnd));
                             String snip = normalizeSnippetText(innerHtml);
                             if (!snip.isEmpty()) {
                                 StringBuilder pathSb = new StringBuilder("/4");
@@ -2955,6 +3030,8 @@ public class EpubParser {
 
         int pos = 0;
         int len = rawText.length();
+        String prevRawLine = null;
+        int prevPos = 0;
         while (pos < len) {
             int nl = rawText.indexOf('\n', pos);
             int lineEnd = (nl >= 0) ? nl : len;
@@ -2979,6 +3056,16 @@ public class EpubParser {
                     int target = pos + Math.min(Math.max(0, rawLine.length() - 1), Math.max(0, inLineIdx));
                     return Math.min(lineEnd, Math.max(pos, target));
                 }
+                if (prevRawLine != null) {
+                    String joinedPlain = normalizeForCfiMatch(prevRawLine + " " + rawLine);
+                    if (joinedPlain.startsWith(probeHead)
+                            || (probeHead.length() >= 16 && joinedPlain.contains(probeHead))
+                            || (!inlineHead.isEmpty() && inlineHead.length() >= 12 && joinedPlain.contains(inlineHead))) {
+                        return prevPos;
+                    }
+                }
+                prevRawLine = rawLine;
+                prevPos = pos;
             }
             if (nl < 0) break;
             pos = nl + 1;
@@ -3039,6 +3126,135 @@ public class EpubParser {
      * Потоковый разбор пользовательских файлов FB2 / FB2.ZIP (включая UTF-8 и windows-1251)
      * с извлечением глав, оглавления и всплывающих сносок из <body name="notes">.
      */
+    public static ZipFile openZipFileSafe(File file) throws java.io.IOException {
+        try {
+            ZipFile zf = new ZipFile(file);
+            // Пробная итерация имён выявляет не-UTF8 ZIP (MALFORMED) сразу при открытии
+            Enumeration<? extends ZipEntry> en = zf.entries();
+            if (en.hasMoreElements()) {
+                en.nextElement().getName();
+            }
+            return zf;
+        } catch (IllegalArgumentException encodingErr) {
+            String[] fallbacks = new String[]{"CP866", "windows-1251", "IBM437", "ISO-8859-1"};
+            for (String csName : fallbacks) {
+                try {
+                    java.nio.charset.Charset cs = java.nio.charset.Charset.forName(csName);
+                    java.lang.reflect.Constructor<ZipFile> ctor =
+                            ZipFile.class.getConstructor(File.class, java.nio.charset.Charset.class);
+                    ZipFile alt = ctor.newInstance(file, cs);
+                    Enumeration<? extends ZipEntry> en = alt.entries();
+                    if (en.hasMoreElements()) {
+                        en.nextElement().getName();
+                    }
+                    return alt;
+                } catch (Throwable ignored) {
+                    // Try next fallback charset
+                }
+            }
+            throw new java.io.IOException("Unsupported ZIP filename encoding", encodingErr);
+        }
+    }
+
+    private static boolean detectEncryptedNonFontContent(ZipFile zip) {
+        if (zip == null) return false;
+        ZipEntry rightsEntry = findZipEntry(zip, "META-INF/rights.xml");
+        if (rightsEntry != null) {
+            return true;
+        }
+        ZipEntry encEntry = findZipEntry(zip, "META-INF/encryption.xml");
+        if (encEntry == null) {
+            return false;
+        }
+        InputStream is = null;
+        try {
+            if (!ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(encEntry, 1024 * 1024)) {
+                return false;
+            }
+            is = zip.getInputStream(encEntry);
+            String xml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
+            XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
+            XmlPullParser parser = factory.newPullParser();
+            ArchiveSafetyGuard.configureSafeXmlPullParser(factory, parser);
+            parser.setInput(new java.io.StringReader(xml));
+            int event = parser.getEventType();
+            String curAlgo = "";
+            String curUri = "";
+            boolean inEncryptedData = false;
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    String tag = parser.getName();
+                    String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";
+                    if (low.endsWith("encrypteddata")) {
+                        inEncryptedData = true;
+                        curAlgo = "";
+                        curUri = "";
+                    } else if (inEncryptedData && low.endsWith("encryptionmethod")) {
+                        String a = parser.getAttributeValue(null, "Algorithm");
+                        if (a != null) curAlgo = a.trim().toLowerCase(java.util.Locale.US);
+                    } else if (inEncryptedData && low.endsWith("cipherreference")) {
+                        String u = parser.getAttributeValue(null, "URI");
+                        if (u != null) curUri = u.trim().toLowerCase(java.util.Locale.US);
+                    }
+                } else if (event == XmlPullParser.END_TAG) {
+                    String tag = parser.getName();
+                    String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";
+                    if (low.endsWith("encrypteddata") && inEncryptedData) {
+                        inEncryptedData = false;
+                        boolean isFontAlgo = curAlgo.contains("idpf.org/2008/embedding")
+                                || curAlgo.contains("ns.adobe.com/pdf/enc#rc");
+                        boolean isFontUri = curUri.endsWith(".ttf") || curUri.endsWith(".otf")
+                                || curUri.endsWith(".woff") || curUri.endsWith(".woff2");
+                        if (!isFontAlgo && !isFontUri) {
+                            return true;
+                        }
+                    }
+                }
+                event = parser.next();
+            }
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            closeQuietly(is);
+        }
+        return false;
+    }
+
+    private static boolean containsNestedBlockTags(String innerHtml) {
+        if (innerHtml == null || innerHtml.isEmpty() || innerHtml.indexOf('<') < 0) return false;
+        String lower = innerHtml.toLowerCase(java.util.Locale.US);
+        return lower.contains("<p") || lower.contains("<div") || lower.contains("<blockquote")
+                || lower.contains("<ul") || lower.contains("<ol") || lower.contains("<table")
+                || lower.contains("<h1") || lower.contains("<h2") || lower.contains("<h3")
+                || lower.contains("<h4") || lower.contains("<h5") || lower.contains("<h6")
+                || lower.contains("<section") || lower.contains("<article");
+    }
+
+    static byte[] decodeBase64Safe(String raw) {
+        if (raw == null || raw.isEmpty()) return new byte[0];
+        ByteArrayOutputStream out = new ByteArrayOutputStream((raw.length() * 3) / 4);
+        int buf = 0;
+        int bits = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            int val;
+            if (c >= 'A' && c <= 'Z') val = c - 'A';
+            else if (c >= 'a' && c <= 'z') val = c - 'a' + 26;
+            else if (c >= '0' && c <= '9') val = c - '0' + 52;
+            else if (c == '+') val = 62;
+            else if (c == '/') val = 63;
+            else if (c == '=') break;
+            else continue;
+            buf = (buf << 6) | val;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.write((buf >> bits) & 0xFF);
+            }
+        }
+        return out.toByteArray();
+    }
+
     static ParseResult parseFb2Stream(InputStream rawStream) throws Exception {
         return parseFb2Stream(rawStream, null);
     }
@@ -3049,63 +3265,44 @@ public class EpubParser {
         byte[] bytes = ArchiveSafetyGuard.readStreamBounded(rawStream, ArchiveSafetyGuard.MAX_FB2_STREAM_BYTES);
         if (bytes.length < 32) return result;
 
-        String encoding = "UTF-8";
-        int bomOffset = 0;
-        if ((bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
-            encoding = "UTF-16BE";
-            bomOffset = 2;
-        } else if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
-            encoding = "UTF-16LE";
-            bomOffset = 2;
-        } else if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
-            bomOffset = 3;
-        } else {
-            int probeLen = Math.min(bytes.length, 300);
-            String prolog = new String(bytes, 0, probeLen, "ISO-8859-1");
-            Matcher encM = P_XML_ENCODING.matcher(prolog);
-            if (encM.find()) {
-                String enc = encM.group(1).trim();
-                if (!enc.isEmpty()) {
-                    encoding = enc;
-                }
-            }
-        }
+        String decodedRaw = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(ArchiveSafetyGuard.decodeTextBytes(bytes));
+        if (decodedRaw.startsWith("\uFEFF")) decodedRaw = decodedRaw.substring(1);
 
         XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
         XmlPullParser parser = factory.newPullParser();
         ArchiveSafetyGuard.configureSafeXmlPullParser(factory, parser);
-        try {
-            String decoded = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(
-                    new String(bytes, bomOffset, bytes.length - bomOffset, encoding));
-            if (decoded.startsWith("\uFEFF")) decoded = decoded.substring(1);
-            parser.setInput(new java.io.StringReader(decoded));
-        } catch (Throwable ignored) {
-            String decoded = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(
-                    new String(bytes, bomOffset, bytes.length - bomOffset, "UTF-8"));
-            if (decoded.startsWith("\uFEFF")) decoded = decoded.substring(1);
-            parser.setInput(new java.io.StringReader(decoded));
-        }
+        parser.setInput(new java.io.StringReader(decodedRaw));
 
         List<ChapterData> chapters = new ArrayList<>();
         Map<String, String> noteDefsById = new HashMap<>();
         List<String[]> pendingChapterNoteRefs = new ArrayList<>(); // [chIdx, bareMarker, noteId]
 
+        boolean inDescription = false;
+        boolean inCoverpage = false;
         boolean inBody = false;
         boolean inNotesBody = false;
         boolean inBinary = false;
         int bodyIndex = 0;
         int sectionDepth = 0;
         boolean inTitle = false;
+        boolean inEpigraphOrCite = false;
         boolean inParagraph = false;
         boolean inNoteLink = false;
+        int boldDepth = 0;
+        int italicDepth = 0;
+        int strikeDepth = 0;
         String currentNoteHrefId = null;
         String currentNoteSectionId = null;
+        String currentBinaryId = null;
+        String coverBinaryId = null;
+        long totalBinaryBytes = 0L;
 
         StringBuilder curChapterTitle = new StringBuilder();
         StringBuilder curChapterText = new StringBuilder();
         StringBuilder curParaText = new StringBuilder();
         StringBuilder curNoteLinkText = new StringBuilder();
         StringBuilder curNoteDefText = new StringBuilder();
+        StringBuilder curBinaryB64 = new StringBuilder();
 
         int event = parser.getEventType();
         int fb2Events = 0;
@@ -3116,8 +3313,14 @@ public class EpubParser {
             if (event == XmlPullParser.START_TAG) {
                 String tag = parser.getName();
                 String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";
-                if ("binary".equals(low)) {
+                if ("description".equals(low)) {
+                    inDescription = true;
+                } else if (inDescription && "coverpage".equals(low)) {
+                    inCoverpage = true;
+                } else if ("binary".equals(low)) {
                     inBinary = true;
+                    currentBinaryId = parser.getAttributeValue(null, "id");
+                    curBinaryB64.setLength(0);
                 } else if (!inBinary && "body".equals(low)) {
                     String bName = parser.getAttributeValue(null, "name");
                     inNotesBody = bName != null && (bName.toLowerCase(java.util.Locale.US).contains("note")
@@ -3134,11 +3337,51 @@ public class EpubParser {
                     sectionDepth++;
                 } else if (inBody && "title".equals(low)) {
                     inTitle = true;
+                } else if (inBody && ("epigraph".equals(low) || "cite".equals(low))) {
+                    inEpigraphOrCite = true;
                 } else if ((inBody || inNotesBody) && ("p".equals(low) || "v".equals(low) || "subtitle".equals(low) || "text-author".equals(low))) {
                     inParagraph = true;
+                    boldDepth = 0;
+                    italicDepth = 0;
+                    strikeDepth = 0;
                     curParaText.setLength(0);
                 } else if (inBody && "empty-line".equals(low)) {
                     if (curChapterText.length() > 0) curChapterText.append("\n\n");
+                } else if ("image".equals(low) && (inCoverpage || inBody)) {
+                    String hrefAttr = null;
+                    for (int a = 0; a < parser.getAttributeCount(); a++) {
+                        String an = parser.getAttributeName(a);
+                        if (an != null && an.toLowerCase(java.util.Locale.US).endsWith("href")) {
+                            hrefAttr = parser.getAttributeValue(a);
+                            break;
+                        }
+                    }
+                    if (hrefAttr != null) {
+                        String cleanRef = hrefAttr.trim();
+                        if (cleanRef.startsWith("#")) cleanRef = cleanRef.substring(1).trim();
+                        if (!cleanRef.isEmpty()) {
+                            if (inCoverpage && coverBinaryId == null) {
+                                coverBinaryId = cleanRef;
+                            } else if (inBody) {
+                                String imgTag = "[IMG:fb2_bin:" + cleanRef + "]";
+                                if (inParagraph) {
+                                    curParaText.append(imgTag);
+                                } else {
+                                    if (curChapterText.length() > 0) curChapterText.append('\n');
+                                    curChapterText.append(imgTag);
+                                }
+                            }
+                        }
+                    }
+                } else if (inBody && inParagraph && !inNoteLink && ("emphasis".equals(low) || "i".equals(low))) {
+                    if (italicDepth == 0) curParaText.append(EpubFormatting.ITALIC_ON);
+                    italicDepth++;
+                } else if (inBody && inParagraph && !inNoteLink && ("strong".equals(low) || "b".equals(low))) {
+                    if (boldDepth == 0) curParaText.append(EpubFormatting.BOLD_ON);
+                    boldDepth++;
+                } else if (inBody && inParagraph && !inNoteLink && "strikethrough".equals(low)) {
+                    if (strikeDepth == 0) curParaText.append(EpubFormatting.STRIKE_ON);
+                    strikeDepth++;
                 } else if (inBody && inParagraph && "a".equals(low)) {
                     String typeAttr = parser.getAttributeValue(null, "type");
                     String hrefAttr = null;
@@ -3157,7 +3400,12 @@ public class EpubParser {
                     }
                 }
             } else if (event == XmlPullParser.TEXT) {
-                if (!inBinary) {
+                if (inBinary) {
+                    String txt = parser.getText();
+                    if (txt != null && curBinaryB64.length() < 8 * 1024 * 1024) {
+                        curBinaryB64.append(txt);
+                    }
+                } else {
                     String txt = parser.getText();
                     if (txt != null && !txt.isEmpty()) {
                         if (inNotesBody && currentNoteSectionId != null && inParagraph) {
@@ -3174,8 +3422,39 @@ public class EpubParser {
             } else if (event == XmlPullParser.END_TAG) {
                 String tag = parser.getName();
                 String low = tag != null ? tag.toLowerCase(java.util.Locale.US) : "";
-                if ("binary".equals(low)) {
+                if ("description".equals(low)) {
+                    inDescription = false;
+                    inCoverpage = false;
+                } else if ("coverpage".equals(low)) {
+                    inCoverpage = false;
+                } else if ("binary".equals(low)) {
                     inBinary = false;
+                    if (currentBinaryId != null && !currentBinaryId.trim().isEmpty()
+                            && curBinaryB64.length() > 0 && totalBinaryBytes < 16L * 1024L * 1024L) {
+                        byte[] bin = decodeBase64Safe(curBinaryB64.toString());
+                        if (bin.length > 0 && bin.length <= ArchiveSafetyGuard.MAX_IMAGE_ENTRY_BYTES
+                                && (totalBinaryBytes + bin.length) <= 16L * 1024L * 1024L) {
+                            result.fb2Binaries.put(currentBinaryId.trim(), bin);
+                            totalBinaryBytes += bin.length;
+                        }
+                    }
+                    currentBinaryId = null;
+                    curBinaryB64.setLength(0);
+                } else if (inBody && inParagraph && !inNoteLink && ("emphasis".equals(low) || "i".equals(low))) {
+                    if (italicDepth > 0) {
+                        italicDepth--;
+                        if (italicDepth == 0) curParaText.append(EpubFormatting.ITALIC_OFF);
+                    }
+                } else if (inBody && inParagraph && !inNoteLink && ("strong".equals(low) || "b".equals(low))) {
+                    if (boldDepth > 0) {
+                        boldDepth--;
+                        if (boldDepth == 0) curParaText.append(EpubFormatting.BOLD_OFF);
+                    }
+                } else if (inBody && inParagraph && !inNoteLink && "strikethrough".equals(low)) {
+                    if (strikeDepth > 0) {
+                        strikeDepth--;
+                        if (strikeDepth == 0) curParaText.append(EpubFormatting.STRIKE_OFF);
+                    }
                 } else if (inBody && inNoteLink && "a".equals(low)) {
                     String rawLbl = curNoteLinkText.toString().trim();
                     String bare = normalizeFootnoteBareToken(rawLbl);
@@ -3203,19 +3482,29 @@ public class EpubParser {
                     currentNoteSectionId = null;
                     curNoteDefText.setLength(0);
                 } else if (inBody && ("p".equals(low) || "v".equals(low) || "subtitle".equals(low) || "text-author".equals(low))) {
+                    if (strikeDepth > 0) { curParaText.append(EpubFormatting.STRIKE_OFF); strikeDepth = 0; }
+                    if (boldDepth > 0) { curParaText.append(EpubFormatting.BOLD_OFF); boldDepth = 0; }
+                    if (italicDepth > 0) { curParaText.append(EpubFormatting.ITALIC_OFF); italicDepth = 0; }
                     String line = FOOTNOTE_WS_PATTERN.matcher(curParaText.toString()).replaceAll(" ").trim();
                     if (!line.isEmpty()) {
                         if (inTitle) {
+                            String plainTitle = EpubFormatting.stripFormattingTokens(line);
                             if (curChapterTitle.length() > 0) curChapterTitle.append(" ");
-                            curChapterTitle.append(line);
+                            curChapterTitle.append(plainTitle);
                             if (curChapterText.length() > 0) curChapterText.append('\n');
-                            curChapterText.append(EpubFormatting.BLK_START).append("C:H:TBb").append(EpubFormatting.BLK_END).append(line);
+                            curChapterText.append(EpubFormatting.BLK_START).append("C:H:TBb").append(EpubFormatting.BLK_END).append(plainTitle);
+                        } else if (inEpigraphOrCite || "text-author".equals(low)) {
+                            if (curChapterText.length() > 0) curChapterText.append('\n');
+                            String style = "text-author".equals(low) ? "R:E:I" : "D:Q:N";
+                            curChapterText.append(EpubFormatting.BLK_START).append(style).append(EpubFormatting.BLK_END).append(line);
                         } else {
                             if (curChapterText.length() > 0) curChapterText.append('\n');
                             curChapterText.append(line);
                         }
                     }
                     inParagraph = false;
+                } else if (inBody && ("epigraph".equals(low) || "cite".equals(low))) {
+                    inEpigraphOrCite = false;
                 } else if (inBody && "title".equals(low)) {
                     inTitle = false;
                 } else if (inBody && "section".equals(low)) {
@@ -3233,7 +3522,32 @@ public class EpubParser {
             }
             event = parser.next();
         }
+        if (curChapterText.length() > 0) {
+            appendFb2Chapter(chapters, curChapterTitle, curChapterText);
+        }
 
+        int coverOffset = 0;
+        if (coverBinaryId != null && result.fb2Binaries.containsKey(coverBinaryId)) {
+            result.coverImagePath = "fb2_bin:" + coverBinaryId;
+            boolean firstHasCover = !chapters.isEmpty() && chapters.get(0).textContent != null
+                    && chapters.get(0).textContent.contains(coverBinaryId);
+            if (!firstHasCover) {
+                ChapterData coverCh = new ChapterData();
+                coverCh.id = "ch_0_cover";
+                coverCh.title = "Обложка";
+                coverCh.textContent = "[IMG:" + result.coverImagePath + "]";
+                coverCh.fileHref = result.coverImagePath;
+                coverCh.spineIndex = 0;
+                coverCh.originalOpfSpineIndex = -1;
+                chapters.add(0, coverCh);
+                for (int i = 1; i < chapters.size(); i++) {
+                    chapters.get(i).spineIndex = i;
+                }
+                coverOffset = 1;
+            }
+        }
+
+        java.util.Set<String> fb2AmbiguousMarkers = new java.util.HashSet<>();
         for (int i = 0; i < pendingChapterNoteRefs.size(); i++) {
             String[] ref = pendingChapterNoteRefs.get(i);
             String noteVal = noteDefsById.get(ref[2]);
@@ -3241,12 +3555,20 @@ public class EpubParser {
                 String cleanVal = stripFootnoteNumberPrefix(noteVal, ref[1]);
                 if (cleanVal.isEmpty()) cleanVal = noteVal;
                 String marker = "[" + ref[1] + "]";
-                String scopedKey = "ch:" + ref[0] + "|" + marker;
+                int chNum = 0;
+                try { chNum = Integer.parseInt(ref[0]) + coverOffset; } catch (NumberFormatException ignored) {}
+                String scopedKey = "ch:" + chNum + "|" + marker;
                 if (!result.footnotes.containsKey(scopedKey)) {
                     result.footnotes.put(scopedKey, cleanVal);
                 }
-                if (!result.footnotes.containsKey(marker)) {
-                    result.footnotes.put(marker, cleanVal);
+                if (!fb2AmbiguousMarkers.contains(marker)) {
+                    String existing = result.footnotes.get(marker);
+                    if (existing == null) {
+                        result.footnotes.put(marker, cleanVal);
+                    } else if (!existing.equals(cleanVal)) {
+                        result.footnotes.remove(marker);
+                        fb2AmbiguousMarkers.add(marker);
+                    }
                 }
             }
         }

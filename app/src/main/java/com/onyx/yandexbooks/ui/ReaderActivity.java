@@ -205,12 +205,15 @@ public class ReaderActivity extends Activity {
     private final AtomicLong paginationTaskId = new AtomicLong(0);
     private final AtomicLong prepaginationTaskId = new AtomicLong(0);
 
-    private void submitExecutorTask(ExecutorService executor, Runnable task) {
-        if (executor == null || task == null || executor.isShutdown() || isFinishing()) return;
-        if (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed()) return;
+    private boolean submitExecutorTask(ExecutorService executor, Runnable task) {
+        if (executor == null || task == null || executor.isShutdown() || isFinishing()) return false;
+        if (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed()) return false;
         try {
             executor.execute(task);
-        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            return false;
+        }
     }
     private String currentPrepagConfigSig = "";
     private volatile boolean isPaginating = false;
@@ -3808,6 +3811,7 @@ public class ReaderActivity extends Activity {
         final List<Chapter> chaptersSnap = new ArrayList<>(chapters);
         final TypographyConfig cfgCopy = cloneTypographyConfig(typographyConfig);
         final Paint basePaint = readerCanvas.buildPaintForConfig(cfgCopy);
+        final TextPaginator.StyleMeasurer sharedMeasurer = readerCanvas.createStyleMeasurerForConfig(cfgCopy, basePaint);
         final String bookId = bookUuid;
 
         submitExecutorTask(prepaginationExecutor, new Runnable() {
@@ -3829,9 +3833,9 @@ public class ReaderActivity extends Activity {
                                     : null;
                         }
                     });
-                    final TextPaginator.StyleMeasurer sharedMeasurer = new TextPaginator.StyleMeasurer(basePaint);
                     for (int i = 0; i < n; i++) {
-                        while (isPaginating && myTaskId == prepaginationTaskId.get()) {
+                        while (isPaginating && myTaskId == prepaginationTaskId.get()
+                                && !isFinishing() && !isActivityDestroyedCompat()) {
                             try { Thread.sleep(40); } catch (InterruptedException ignored) { break; }
                         }
                         if (myTaskId != prepaginationTaskId.get()) {
@@ -4453,6 +4457,26 @@ public class ReaderActivity extends Activity {
                 if (rawText != null && !rawText.isEmpty()) {
                     int len = rawText.length();
                     int safeOff = Math.max(0, Math.min(chapterCharOffset, Math.max(0, len - 1)));
+                    double chapterFrac = Math.max(0.0, Math.min(1.0, (double) safeOff / (double) Math.max(1, len)));
+                    double effectiveFrac = chapterFrac;
+                    if (chapters != null && chapters.size() > 1) {
+                        int firstSame = chapterIndex;
+                        int lastSame = chapterIndex;
+                        while (firstSame > 0 && chapterIndexToSpineIndex(firstSame - 1) == spineIndex) firstSame--;
+                        while (lastSame + 1 < chapters.size() && chapterIndexToSpineIndex(lastSame + 1) == spineIndex) lastSame++;
+                        if (lastSame > firstSame && chapterLengths != null && chapterLengths.length == chapters.size()) {
+                            long groupBefore = 0L;
+                            long groupTotal = 0L;
+                            for (int gi = firstSame; gi <= lastSame; gi++) {
+                                if (gi < chapterIndex) groupBefore += chapterLengths[gi];
+                                groupTotal += chapterLengths[gi];
+                            }
+                            if (groupTotal > 0L) {
+                                effectiveFrac = Math.max(0.0, Math.min(1.0,
+                                        ((double) groupBefore + chapterFrac * (double) chapterLengths[chapterIndex]) / (double) groupTotal));
+                            }
+                        }
+                    }
                     int paraStart = rawText.lastIndexOf('\n', Math.max(0, safeOff - 1)) + 1;
                     int probeStart = paraStart;
                     // Пробуем до 3 ближайших непустых абзацев страницы для точного DOM-совпадения
@@ -4470,7 +4494,7 @@ public class ReaderActivity extends Activity {
                         String head = plainLine.length() > 42 ? plainLine.substring(0, 42).trim() : plainLine;
                         String headLow = head.toLowerCase(Locale.getDefault());
                         String domPath = null;
-                        int approxBlockIdx = (int) Math.round(((double) safeOff / (double) Math.max(1, len)) * (domBlocks.size() - 1));
+                        int approxBlockIdx = (int) Math.round(effectiveFrac * (domBlocks.size() - 1));
                         int bestDist = Integer.MAX_VALUE;
                         for (int bi = 0; bi < domBlocks.size(); bi++) {
                             EpubParser.DomBlockStep blk = domBlocks.get(bi);
@@ -4497,27 +4521,6 @@ public class ReaderActivity extends Activity {
 
                     // Если текстовое совпадение не сработало (картинка/короткая строка/таблица),
                     // интерполируем строго по РЕАЛЬНЫМ DOM-блокам файла — никогда не отправляем выдуманный /4/200!
-                    double chapterFrac = Math.max(0.0, Math.min(1.0, (double) safeOff / (double) Math.max(1, len)));
-                    double effectiveFrac = chapterFrac;
-                    // Учёт книг с единым HTML-файлом, разбитым по заголовкам на несколько глав с общим spineIndex
-                    if (chapters != null && chapters.size() > 1) {
-                        int firstSame = chapterIndex;
-                        int lastSame = chapterIndex;
-                        while (firstSame > 0 && chapterIndexToSpineIndex(firstSame - 1) == spineIndex) firstSame--;
-                        while (lastSame + 1 < chapters.size() && chapterIndexToSpineIndex(lastSame + 1) == spineIndex) lastSame++;
-                        if (lastSame > firstSame && chapterLengths != null && chapterLengths.length == chapters.size()) {
-                            long groupBefore = 0L;
-                            long groupTotal = 0L;
-                            for (int gi = firstSame; gi <= lastSame; gi++) {
-                                if (gi < chapterIndex) groupBefore += chapterLengths[gi];
-                                groupTotal += chapterLengths[gi];
-                            }
-                            if (groupTotal > 0L) {
-                                effectiveFrac = Math.max(0.0, Math.min(1.0,
-                                        ((double) groupBefore + chapterFrac * (double) chapterLengths[chapterIndex]) / (double) groupTotal));
-                            }
-                        }
-                    }
                     int interpIdx = Math.max(0, Math.min(domBlocks.size() - 1,
                             (int) Math.round(effectiveFrac * (domBlocks.size() - 1))));
                     String safeDomPath = domBlocks.get(interpIdx).cfiElemPath;
@@ -5713,7 +5716,7 @@ public class ReaderActivity extends Activity {
 
         final long taskId = paginationTaskId.incrementAndGet();
 
-        submitExecutorTask(paginationExecutor, new Runnable() {
+        boolean enqueued = submitExecutorTask(paginationExecutor, new Runnable() {
             @Override
             public void run() {
                 try {
@@ -5912,6 +5915,9 @@ public class ReaderActivity extends Activity {
                 }
             }
         });
+        if (!enqueued) {
+            isPaginating = false;
+        }
     }
 
     private void resolveTargetPagePosition(int targetPage, int targetCharOffset, double anchorFraction, String rawText) {
@@ -6088,21 +6094,25 @@ public class ReaderActivity extends Activity {
         final int screenHeight = h;
 
         final TypographyConfig configCopy = cloneTypographyConfig(typographyConfig);
+        final TextPaginator.StyleMeasurer styleMeasurer = readerCanvas.createStyleMeasurerForConfig(configCopy, paint);
 
         final long taskId = paginationTaskId.incrementAndGet();
 
-        submitExecutorTask(paginationExecutor, new Runnable() {
+        boolean enqueued = submitExecutorTask(paginationExecutor, new Runnable() {
             @Override
             public void run() {
-                final List<TextPaginator.Page> pages = paginator.paginate(
+                final List<TextPaginator.Page> pages = paginator.paginateCancellable(
                         rawText,
                         screenWidth,
                         screenHeight,
                         paint,
-                        configCopy
+                        styleMeasurer,
+                        configCopy,
+                        paginationTaskId,
+                        taskId
                 );
 
-                if (taskId != paginationTaskId.get()) {
+                if (pages == null || taskId != paginationTaskId.get()) {
                     return;
                 }
 
@@ -6188,6 +6198,9 @@ public class ReaderActivity extends Activity {
                 });
             }
         });
+        if (!enqueued) {
+            isPaginating = false;
+        }
     }
 
     /**
@@ -6202,8 +6215,9 @@ public class ReaderActivity extends Activity {
             int[] dims = resolveReaderCanvasDims();
             TypographyConfig cfgSnap = cloneTypographyConfig(typographyConfig);
             Paint previewPaint = readerCanvas.buildPaintForConfig(cfgSnap);
+            TextPaginator.StyleMeasurer previewMeasurer = readerCanvas.createStyleMeasurerForConfig(cfgSnap, previewPaint);
             TextPaginator.Page previewPage = paginator.paginateSinglePageFromOffset(
-                    cachedText, Math.max(0, anchorCharOffset), dims[0], dims[1], previewPaint, cfgSnap);
+                    cachedText, Math.max(0, anchorCharOffset), dims[0], dims[1], previewPaint, previewMeasurer, cfgSnap);
             if (previewPage != null) {
                 readerCanvas.setTypographyConfig(typographyConfig);
                 String title = getActiveChapterTitle();
@@ -6245,10 +6259,15 @@ public class ReaderActivity extends Activity {
         // 4. Откладываем полный пересчёт текущей главы и всей книги до паузы после нажатий пользователя
         if (pendingRepagRunnable != null) {
             autoSaveHandler.removeCallbacks(pendingRepagRunnable);
+            pendingRepagRunnable = null;
         }
         pendingRepagRunnable = new Runnable() {
             @Override
             public void run() {
+                pendingRepagRunnable = null;
+                if (isFinishing() || isActivityDestroyedCompat()) {
+                    return;
+                }
                 double anchorFrac = pendingRepagAnchorFraction;
                 int anchorChar = pendingRepagAnchorCharOffset;
                 pendingRepagAnchorFraction = -1.0;
@@ -6874,6 +6893,14 @@ public class ReaderActivity extends Activity {
                     return 0;
                 }
             }
+            int lastLinkStart = slice.lastIndexOf(EpubFormatting.LINK_START);
+            int lastLinkEnd = slice.lastIndexOf(EpubFormatting.LINK_END);
+            if (lastLinkStart > lastLinkEnd) {
+                int sep = slice.indexOf(EpubFormatting.LINK_SEP, lastLinkStart + 1);
+                slice = (sep > lastLinkStart)
+                        ? (slice.substring(0, lastLinkStart) + slice.substring(sep + 1))
+                        : slice.substring(0, lastLinkStart);
+            }
             return Math.max(0, EpubFormatting.stripFormattingTokens(slice).length());
         } catch (Throwable t) {
             return 0;
@@ -7306,8 +7333,14 @@ public class ReaderActivity extends Activity {
         }
         autoSaveHandler.removeCallbacks(periodicOutboxFlushRunnable);
         autoSaveHandler.removeCallbacks(autoSaveRunnable);
-        if (pendingRepagRunnable != null) autoSaveHandler.removeCallbacks(pendingRepagRunnable);
-        if (pendingPrepagRunnable != null) autoSaveHandler.removeCallbacks(pendingPrepagRunnable);
+        if (pendingRepagRunnable != null) {
+            autoSaveHandler.removeCallbacks(pendingRepagRunnable);
+            pendingRepagRunnable = null;
+        }
+        if (pendingPrepagRunnable != null) {
+            autoSaveHandler.removeCallbacks(pendingPrepagRunnable);
+            pendingPrepagRunnable = null;
+        }
         if (pendingConfigRepagRunnable != null && readerCanvas != null) {
             readerCanvas.removeCallbacks(pendingConfigRepagRunnable);
             pendingConfigRepagRunnable = null;

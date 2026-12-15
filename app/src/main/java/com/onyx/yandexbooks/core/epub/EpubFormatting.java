@@ -371,6 +371,12 @@ public class EpubFormatting {
                     if (isSignificantIndent(val)) {
                         p.quote = Boolean.TRUE;
                     }
+                } else if ("border-left".equals(prop) || "border-left-width".equals(prop)) {
+                    if ("none".equals(val) || "hidden".equals(val) || isZeroCssLength(val)) {
+                        p.quote = Boolean.FALSE;
+                    } else if (!val.isEmpty()) {
+                        p.quote = Boolean.TRUE;
+                    }
                 } else if ("margin-top".equals(prop) || "padding-top".equals(prop)) {
                     if (isPositiveCssLength(val)) {
                         p.spaceTop = Boolean.TRUE;
@@ -384,8 +390,12 @@ public class EpubFormatting {
                     if (parts.length >= 1 && isPositiveCssLength(parts[0])) p.spaceTop = Boolean.TRUE;
                     if (parts.length >= 3 && isPositiveCssLength(parts[2])) p.spaceBottom = Boolean.TRUE;
                     else if (parts.length == 1 && isPositiveCssLength(parts[0])) p.spaceBottom = Boolean.TRUE;
-                    if (parts.length >= 4 && isSignificantIndent(parts[3])) p.quote = Boolean.TRUE;
-                    else if (parts.length >= 2 && isSignificantIndent(parts[1])) p.quote = Boolean.TRUE;
+                    // Симметричные горизонтальные поля (margin: 0 2em / 0 2em 0 2em) не являются цитатой без border-left
+                    if (parts.length == 4 && isSignificantIndent(parts[3])
+                            && !parts[3].equalsIgnoreCase(parts[1])
+                            && !isSignificantIndent(parts[1])) {
+                        p.quote = Boolean.TRUE;
+                    }
                 } else if ("page-break-before".equals(prop) || "break-before".equals(prop)) {
                     if (val.contains("always") || val.contains("page") || val.contains("left") || val.contains("right")) {
                         p.pageBreakBefore = Boolean.TRUE;
@@ -656,9 +666,10 @@ public class EpubFormatting {
                 cssSheet = buildCssSheet(null, html, chapterFileHref, null);
             }
 
-            String work = extractBodyInnerFast(html);
+            String cleanHtml = stripHtmlCommentsFast(html);
+            String work = extractBodyInnerFast(cleanHtml);
             if (work == null) {
-                work = html;
+                work = cleanHtml;
                 if (containsIgnoreCaseAscii(work, "<head") || containsIgnoreCaseAscii(work, "<style")
                         || containsIgnoreCaseAscii(work, "<script")) {
                     work = STRIP_HEAD_PATTERN.matcher(work).replaceAll("");
@@ -1576,8 +1587,6 @@ public class EpubFormatting {
                 if (hiddenDepth <= 0) {
                     flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
                             activeLineStyleLocked, activeLinkTarget, linkTextBuffer);
-                    activeLinkTarget = null;
-                    linkTextBuffer = null;
                     activeLineStyle = stack.peek().blockStyle.copy();
                     activeLineStyleLocked = false;
                 }
@@ -1591,6 +1600,9 @@ public class EpubFormatting {
                     closePendingLink(curBody, activeLinkTarget, linkTextBuffer);
                     activeLinkTarget = null;
                     linkTextBuffer = null;
+                }
+                if (("td".equals(tagName) || "th".equals(tagName)) && hiddenDepth <= 0) {
+                    appendCellSeparatorIfNeeded(curBody, activeLinkTarget, linkTextBuffer);
                 }
                 // Откатываем стек до ближайшего совпадения тега
                 int matchIdx = -1;
@@ -1739,10 +1751,7 @@ public class EpubFormatting {
             }
 
             if (blockTag) {
-                boolean absorbFirstListChildBlock = ("p".equals(tagName) || "div".equals(tagName))
-                        && !stack.isEmpty()
-                        && "li".equals(stack.peek().tag)
-                        && "• ".equals(curBody.toString());
+                boolean absorbFirstListChildBlock = isInsideListBulletPrefix(tagName, stack, curBody);
                 if (!absorbFirstListChildBlock) {
                     flushRichLine(lines, curBody, activeLineStyle, stack.peek().blockStyle,
                             activeLineStyleLocked, activeLinkTarget, linkTextBuffer);
@@ -1824,7 +1833,8 @@ public class EpubFormatting {
             f.blockStyle = stack.peek().blockStyle;
             f.setAttrs(idAttr, classTokens);
 
-            boolean addBold = ("b".equals(tagName) || "strong".equals(tagName) || Boolean.TRUE.equals(css.bold));
+            boolean addBold = ("b".equals(tagName) || "strong".equals(tagName)
+                    || "th".equals(tagName) || Boolean.TRUE.equals(css.bold));
             boolean addItalic = ("i".equals(tagName) || "em".equals(tagName) || "cite".equals(tagName)
                     || "dfn".equals(tagName) || "var".equals(tagName) || Boolean.TRUE.equals(css.italic));
             boolean addUnderline = ("u".equals(tagName) || "ins".equals(tagName) || Boolean.TRUE.equals(css.underline));
@@ -2023,8 +2033,11 @@ public class EpubFormatting {
             style.role = 'Q';
             style.spaceTop = true;
             style.spaceBottom = true;
-        } else if ("li".equals(tagName) || "dd".equals(tagName) || "pre".equals(tagName)) {
+        } else if ("li".equals(tagName) || "dd".equals(tagName) || "pre".equals(tagName) || "caption".equals(tagName)) {
             style.role = 'N';
+            if ("caption".equals(tagName)) {
+                style.spaceTop = true;
+            }
         } else if (lowerCls.contains("epigraph") || lowerCls.contains("dedication")) {
             style.role = 'E';
             style.italic = true;
@@ -2054,7 +2067,7 @@ public class EpubFormatting {
                 style.italic = css.italic;
             }
             // Не переводим обычный абзац <p> с text-indent:0 в роль 'N' (сноска), чтобы сохранялись пользовательские отступ и выравнивание по ширине
-            if (Boolean.TRUE.equals(css.quote) && !isContainer) style.role = 'Q';
+            if (Boolean.TRUE.equals(css.quote) && !isContainer && style.align != 'C') style.role = 'Q';
             if (Boolean.TRUE.equals(css.spaceTop) && !isContainer) style.spaceTop = true;
             if (Boolean.TRUE.equals(css.spaceBottom) && !isContainer) style.spaceBottom = true;
             if (Boolean.TRUE.equals(css.pageBreakBefore)) style.pageBreakBefore = true;
@@ -2072,7 +2085,57 @@ public class EpubFormatting {
                 || "blockquote".equals(tagName) || "li".equals(tagName) || "dd".equals(tagName)
                 || "dt".equals(tagName) || "pre".equals(tagName) || "section".equals(tagName)
                 || "article".equals(tagName) || "header".equals(tagName) || "footer".equals(tagName)
-                || "aside".equals(tagName) || "center".equals(tagName) || "tr".equals(tagName);
+                || "aside".equals(tagName) || "center".equals(tagName) || "tr".equals(tagName)
+                || "caption".equals(tagName);
+    }
+
+    private static boolean isInsideListBulletPrefix(String openingTag, Stack<Frame> stack, StringBuilder curBody) {
+        if (!("p".equals(openingTag) || isContainerBlockTag(openingTag))) return false;
+        if (stack == null || stack.isEmpty() || !"• ".equals(curBody.toString())) return false;
+        for (int idx = stack.size() - 1; idx >= 1; idx--) {
+            String t = stack.get(idx).tag;
+            if ("li".equals(t)) return true;
+            if (!("p".equals(t) || isContainerBlockTag(t))) return false;
+        }
+        return false;
+    }
+
+    private static void appendCellSeparatorIfNeeded(StringBuilder curBody, String activeLinkTarget, StringBuilder linkTextBuffer) {
+        if (activeLinkTarget != null && linkTextBuffer != null && linkTextBuffer.length() > 0) {
+            char last = linkTextBuffer.charAt(linkTextBuffer.length() - 1);
+            if (last != ' ' && last != '\t' && last != '\u00A0') {
+                linkTextBuffer.append("  ");
+            }
+            return;
+        }
+        if (curBody.length() > 0) {
+            char last = curBody.charAt(curBody.length() - 1);
+            if (last != ' ' && last != '\t' && last != '\u00A0' && last != '\n') {
+                curBody.append("  ");
+            }
+        }
+    }
+
+    private static String stripHtmlCommentsFast(String html) {
+        if (html == null || html.isEmpty()) return "";
+        int first = html.indexOf("<!--");
+        if (first < 0) return html;
+        StringBuilder sb = new StringBuilder(html.length());
+        int cursor = 0;
+        int pos = first;
+        while (pos >= 0) {
+            sb.append(html, cursor, pos);
+            int end = html.indexOf("-->", pos + 4);
+            if (end < 0) {
+                return sb.toString();
+            }
+            cursor = end + 3;
+            pos = html.indexOf("<!--", cursor);
+        }
+        if (cursor < html.length()) {
+            sb.append(html, cursor, html.length());
+        }
+        return sb.toString();
     }
 
     private static String resolveLinkHref(String rawHref, String baseDir, String normChapterHref) {
@@ -2325,16 +2388,7 @@ public class EpubFormatting {
             return text;
         }
 
-        if (text.indexOf("&nbsp;") >= 0) text = text.replace("&nbsp;", "\u00A0");
-        if (text.indexOf("&laquo;") >= 0) text = text.replace("&laquo;", "«");
-        if (text.indexOf("&raquo;") >= 0) text = text.replace("&raquo;", "»");
-        if (text.indexOf("&mdash;") >= 0) text = text.replace("&mdash;", "—");
-        if (text.indexOf("&ndash;") >= 0) text = text.replace("&ndash;", "–");
-        if (text.indexOf("&hellip;") >= 0) text = text.replace("&hellip;", "…");
-        if (text.indexOf("&lt;") >= 0) text = text.replace("&lt;", "<");
-        if (text.indexOf("&gt;") >= 0) text = text.replace("&gt;", ">");
-        if (text.indexOf("&quot;") >= 0) text = text.replace("&quot;", "\"");
-        if (text.indexOf("&apos;") >= 0) text = text.replace("&apos;", "'");
+        text = decodeCommonNamedEntities(text);
 
         if (text.contains("&#")) {
             Matcher matcher = HTML_ENTITY_NUM_PATTERN.matcher(text);
@@ -2363,6 +2417,51 @@ public class EpubFormatting {
         if (text.indexOf("&amp;") >= 0) {
             text = text.replace("&amp;", "&");
         }
+        return text;
+    }
+
+    static String decodeCommonNamedEntities(String text) {
+        if (text == null || text.indexOf('&') < 0) return text;
+        if (text.indexOf("&nbsp;") >= 0) text = text.replace("&nbsp;", "\u00A0");
+        if (text.indexOf("&shy;") >= 0) text = text.replace("&shy;", "");
+        if (text.indexOf("&zwnj;") >= 0) text = text.replace("&zwnj;", "");
+        if (text.indexOf("&zwj;") >= 0) text = text.replace("&zwj;", "");
+        if (text.indexOf("&lrm;") >= 0) text = text.replace("&lrm;", "");
+        if (text.indexOf("&rlm;") >= 0) text = text.replace("&rlm;", "");
+        if (text.indexOf("&thinsp;") >= 0) text = text.replace("&thinsp;", "\u2009");
+        if (text.indexOf("&ensp;") >= 0) text = text.replace("&ensp;", "\u2002");
+        if (text.indexOf("&emsp;") >= 0) text = text.replace("&emsp;", "\u2003");
+        if (text.indexOf("&laquo;") >= 0) text = text.replace("&laquo;", "«");
+        if (text.indexOf("&raquo;") >= 0) text = text.replace("&raquo;", "»");
+        if (text.indexOf("&lsaquo;") >= 0) text = text.replace("&lsaquo;", "‹");
+        if (text.indexOf("&rsaquo;") >= 0) text = text.replace("&rsaquo;", "›");
+        if (text.indexOf("&lsquo;") >= 0) text = text.replace("&lsquo;", "‘");
+        if (text.indexOf("&rsquo;") >= 0) text = text.replace("&rsquo;", "’");
+        if (text.indexOf("&sbquo;") >= 0) text = text.replace("&sbquo;", "‚");
+        if (text.indexOf("&ldquo;") >= 0) text = text.replace("&ldquo;", "“");
+        if (text.indexOf("&rdquo;") >= 0) text = text.replace("&rdquo;", "”");
+        if (text.indexOf("&bdquo;") >= 0) text = text.replace("&bdquo;", "„");
+        if (text.indexOf("&mdash;") >= 0) text = text.replace("&mdash;", "—");
+        if (text.indexOf("&ndash;") >= 0) text = text.replace("&ndash;", "–");
+        if (text.indexOf("&hellip;") >= 0) text = text.replace("&hellip;", "…");
+        if (text.indexOf("&prime;") >= 0) text = text.replace("&prime;", "′");
+        if (text.indexOf("&Prime;") >= 0) text = text.replace("&Prime;", "″");
+        if (text.indexOf("&copy;") >= 0) text = text.replace("&copy;", "©");
+        if (text.indexOf("&reg;") >= 0) text = text.replace("&reg;", "®");
+        if (text.indexOf("&trade;") >= 0) text = text.replace("&trade;", "™");
+        if (text.indexOf("&sect;") >= 0) text = text.replace("&sect;", "§");
+        if (text.indexOf("&deg;") >= 0) text = text.replace("&deg;", "°");
+        if (text.indexOf("&bull;") >= 0) text = text.replace("&bull;", "•");
+        if (text.indexOf("&middot;") >= 0) text = text.replace("&middot;", "·");
+        if (text.indexOf("&minus;") >= 0) text = text.replace("&minus;", "−");
+        if (text.indexOf("&times;") >= 0) text = text.replace("&times;", "×");
+        if (text.indexOf("&divide;") >= 0) text = text.replace("&divide;", "÷");
+        if (text.indexOf("&plusmn;") >= 0) text = text.replace("&plusmn;", "±");
+        if (text.indexOf("&numero;") >= 0) text = text.replace("&numero;", "№");
+        if (text.indexOf("&lt;") >= 0) text = text.replace("&lt;", "<");
+        if (text.indexOf("&gt;") >= 0) text = text.replace("&gt;", ">");
+        if (text.indexOf("&quot;") >= 0) text = text.replace("&quot;", "\"");
+        if (text.indexOf("&apos;") >= 0) text = text.replace("&apos;", "'");
         return text;
     }
 
