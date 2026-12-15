@@ -26,6 +26,7 @@
     <application
         android:name=".YandexBooksApp"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:largeHeap="true"
         android:hardwareAccelerated="false"
         android:icon="@mipmap/ic_launcher"

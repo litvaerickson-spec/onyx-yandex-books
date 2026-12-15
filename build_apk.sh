@@ -128,7 +128,8 @@ echo "[3/6] Конвертация в Dalvik DEX (D8)..."
   --min-api 17 \
   --lib "$PLATFORM" \
   --output build/ \
-  $(find build/classes -name "*.class") libs/*.jar
+  $(find build/classes -name "*.class") \
+  libs/okhttp-3.12.13.jar libs/okio-1.15.0.jar libs/zxing-core-3.4.1.jar libs/conscrypt.jar
 
 echo "[4/6] Упаковка DEX и JNI-библиотек в APK..."
 cd build
