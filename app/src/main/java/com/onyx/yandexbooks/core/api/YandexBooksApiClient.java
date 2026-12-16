@@ -183,6 +183,7 @@ public class YandexBooksApiClient {
     private final TokenStorage tokenStorage;
     private final Handler mainHandler;
     private final EndpointConfig endpointOverrides;
+    private volatile String lastCountersSignature = "";
 
     public YandexBooksApiClient(TokenStorage tokenStorage) {
         this(tokenStorage, null, null);
@@ -6870,6 +6871,63 @@ public class YandexBooksApiClient {
         return applied;
     }
 
+    /** Возвращает последнюю полученную сигнатуру счётчиков /profile/counters (или пустую строку). */
+    public String getLastCountersSignature() {
+        return lastCountersSignature;
+    }
+
+    /**
+     * Загружает /profile/counters и возвращает компактную сигнатуру счётчиков для детекта удалений при равном changes_count.
+     */
+    public @org.jspecify.annotations.Nullable String fetchLibraryCountersSignatureSync() {
+        long epoch = currentAuthEpoch();
+        Response cntResp = null;
+        try {
+            cntResp = httpClient.newCall(createAuthRequestBuilder(BASE_URL + "/profile/counters").get().build()).execute();
+            int code = cntResp.code();
+            if (code == 401) {
+                checkAuthExpired(401, null, epoch);
+                return null;
+            }
+            if (cntResp.isSuccessful() && cntResp.body() != null) {
+                JSONObject cj = new JSONObject(cntResp.body().string());
+                JSONObject c = cj.optJSONObject("counters");
+                if (c == null) c = cj;
+                int total = c.optInt("total", -1);
+                int reading = c.optInt("reading", -1);
+                int later = c.optInt("read_later", -1);
+                int finished = c.optInt("finished", -1);
+                int added = c.optInt("added", -1);
+                int shelves = c.optInt("bookshelves", -1);
+                int folShelves = c.optInt("following_bookshelves", -1);
+                int folSeries = c.optInt("following_series", -1);
+                int uploaded = c.optInt("uploaded", -1);
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "counters total=" + total
+                        + " reading=" + reading
+                        + " later=" + later
+                        + " finished=" + finished
+                        + " added=" + added
+                        + " shelves=" + shelves
+                        + " folShelves=" + folShelves
+                        + " folSeries=" + folSeries
+                        + " uploaded=" + uploaded);
+                if (total >= 0 || added >= 0) {
+                    String sig = total + "|" + reading + "|" + later + "|" + finished + "|" + added
+                            + "|" + shelves + "|" + folShelves + "|" + folSeries + "|" + uploaded;
+                    lastCountersSignature = sig;
+                    return sig;
+                }
+                return "";
+            } else {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "counters http=" + code);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (cntResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(cntResp);
+        }
+        return null;
+    }
+
     /**
      * Дополнительная сверка библиотеки через GraphQL UserLibraryCards (TextBook + TextSerial) и REST /profile/library_cards.
      */
@@ -6886,29 +6944,7 @@ public class YandexBooksApiClient {
         boolean restCardsComplete = false;
         boolean gqlCardsComplete = false;
         // 0. Сверяем счётчики профиля /profile/counters (без ПДн — только числа)
-        Response cntResp = null;
-        try {
-            cntResp = httpClient.newCall(createAuthRequestBuilder(BASE_URL + "/profile/counters").get().build()).execute();
-            if (cntResp.isSuccessful() && cntResp.body() != null) {
-                JSONObject cj = new JSONObject(cntResp.body().string());
-                JSONObject c = cj.optJSONObject("counters");
-                if (c == null) c = cj;
-                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "counters total=" + c.optInt("total", -1)
-                        + " reading=" + c.optInt("reading", -1)
-                        + " later=" + c.optInt("read_later", -1)
-                        + " finished=" + c.optInt("finished", -1)
-                        + " added=" + c.optInt("added", -1)
-                        + " shelves=" + c.optInt("bookshelves", -1)
-                        + " folShelves=" + c.optInt("following_bookshelves", -1)
-                        + " folSeries=" + c.optInt("following_series", -1)
-                        + " uploaded=" + c.optInt("uploaded", -1));
-            } else {
-                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "counters http=" + cntResp.code());
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (cntResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(cntResp);
-        }
+        fetchLibraryCountersSignatureSync();
 
         // 1. REST GET /profile/library_cards?per_page=50&page=...
         java.util.Set<String> seenRestRaw = new java.util.HashSet<>();

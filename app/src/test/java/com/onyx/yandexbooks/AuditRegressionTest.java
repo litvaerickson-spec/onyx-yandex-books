@@ -12,6 +12,7 @@ import com.onyx.yandexbooks.core.storage.dao.DatabaseSchemaManager;
 import com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator;
 import com.onyx.yandexbooks.core.sync.ProgressOutboxController;
 import com.onyx.yandexbooks.core.sync.SyncEngineFSM;
+import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
 import com.onyx.yandexbooks.core.typography.TextPaginator;
 import com.onyx.yandexbooks.core.typography.TypographyConfig;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
@@ -367,5 +368,17 @@ class AuditRegressionTest {
         assertFalse(DatabaseHelper.shouldPreserveLocalExactPage(local, 2, 14, "reading"));
         assertFalse(DatabaseHelper.shouldPreserveLocalExactPage(local, 3, 10, "reading"));
         assertFalse(DatabaseHelper.shouldPreserveLocalExactPage(local, 2, 10, "done"));
+
+        // 3. Remote card deletion: cursor shrinkage OR /profile/counters mismatch upgrades to FULL_SYNC
+        assertTrue(SyncOrchestrator.shouldUpgradeActionToFullSync(
+                SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC, 19783L, 19770L, "", ""));
+        assertFalse(SyncOrchestrator.shouldUpgradeActionToFullSync(
+                SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC, 19770L, 19783L, "", ""));
+        assertTrue(SyncOrchestrator.shouldUpgradeActionToFullSync(
+                SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "25|9|12|4|21|1|0|0|0", "24|8|12|4|20|1|0|0|0"));
+        assertFalse(SyncOrchestrator.shouldUpgradeActionToFullSync(
+                SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "24|8|12|4|20|1|0|0|0", "24|8|12|4|20|1|0|0|0"));
+        assertFalse(SyncOrchestrator.shouldUpgradeActionToFullSync(
+                SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "24|8|12|4|20|1|0|0|0", null));
     }
 }

@@ -978,6 +978,27 @@ public class SyncOrchestrator {
         return true;
     }
 
+    /**
+     * Определяет, нужно ли повысить REST-дельту до FULL_SYNC:
+     * 1) при сжатии серверного курсора (serverChanges < localMax после удаления карточки на другом устройстве),
+     * 2) при NOOP по changes_count, если изменилась сигнатура /profile/counters.
+     */
+    public static boolean shouldUpgradeActionToFullSync(
+            SyncEngineFSM.DeltaAction action,
+            long localMaxChanges,
+            long serverChanges,
+            String prevCountersSig,
+            String curCountersSig) {
+        if (action == SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC) {
+            return serverChanges > 0L && serverChanges < localMaxChanges;
+        }
+        if (action == SyncEngineFSM.DeltaAction.NOOP) {
+            return curCountersSig != null && !curCountersSig.isEmpty()
+                    && !curCountersSig.equals(prevCountersSig != null ? prevCountersSig : "");
+        }
+        return false;
+    }
+
     private boolean runRestDeltaPull(
             YandexBooksApiClient api,
             DatabaseHelper db,
@@ -985,7 +1006,10 @@ public class SyncOrchestrator {
             List<String> removedCacheUuidsOut,
             boolean forceFull) {
         YandexBooksApiClient.SyncStateResult st = api.fetchSyncStateSync();
-        if (!st.success && !forceFull) return false;
+        if (!st.success && !forceFull) {
+            DiagLogger.w(TAG, "fetchSyncStateSync failed; skipping rest delta");
+            return false;
+        }
         long lastSyncSec = 0L;
         try {
             lastSyncSec = Long.parseLong(db.getSyncMeta("rest_last_sync_time", "0"));
@@ -997,25 +1021,41 @@ public class SyncOrchestrator {
         SyncEngineFSM.DeltaAction action = forceFull
                 ? SyncEngineFSM.DeltaAction.FULL_SYNC
                 : SyncEngineFSM.decideDeltaSync(lastSyncSec, st.fullSyncBefore, localMaxChanges, st.changesCount);
+        String prevSig = db.getSyncMeta("last_counters_sig", "");
+        if (action == SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC
+                && shouldUpgradeActionToFullSync(action, localMaxChanges, st.changesCount, prevSig, "")) {
+            DiagLogger.i(TAG, "REST cursor shrank (" + localMaxChanges + " -> " + st.changesCount + "); upgrading to FULL_SYNC");
+            action = SyncEngineFSM.DeltaAction.FULL_SYNC;
+        } else if (action == SyncEngineFSM.DeltaAction.NOOP) {
+            String curSig = api.fetchLibraryCountersSignatureSync();
+            if (shouldUpgradeActionToFullSync(action, localMaxChanges, st.changesCount, prevSig, curSig)) {
+                DiagLogger.i(TAG, "Counters signature changed (" + prevSig + " -> " + curSig + "); upgrading NOOP to FULL_SYNC");
+                action = SyncEngineFSM.DeltaAction.FULL_SYNC;
+            }
+        }
         boolean pulled = false;
         if (action == SyncEngineFSM.DeltaAction.FULL_SYNC) {
             if (api.fetchLibraryCardsDeltaSync(true, 0L, db, appliedOut, removedCacheUuidsOut)) {
                 pulled = true;
-                if (st.changesCount > 0L) db.updateMaxLibraryChangesCount(st.changesCount);
+                if (st.changesCount > 0L) db.setSyncMeta("rest_max_changes_count", String.valueOf(st.changesCount));
                 if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
+                String postSig = api.getLastCountersSignature();
+                if (postSig != null && !postSig.isEmpty()) db.setSyncMeta("last_counters_sig", postSig);
             }
         } else if (action == SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC) {
             if (api.fetchLibraryCardsDeltaSync(false, localMaxChanges, db, appliedOut, removedCacheUuidsOut)) {
                 pulled = true;
                 if (st.changesCount > localMaxChanges) db.updateMaxLibraryChangesCount(st.changesCount);
                 if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
+                String postSig = api.fetchLibraryCountersSignatureSync();
+                if (postSig != null && !postSig.isEmpty()) db.setSyncMeta("last_counters_sig", postSig);
             }
             int audioAdded = api.syncAudioCardsDeltaSync(db, null, null, false);
             if (appliedOut != null && audioAdded > 0) {
                 appliedOut.set(appliedOut.get() + audioAdded);
             }
         } else {
-            // NOOP: changes_count совпадает — пропускаем скачивание текстовой библиотеки,
+            // NOOP: changes_count и счётчики /profile/counters совпадают — пропускаем скачивание текстовой библиотеки,
             // но проверяем лёгкую дельту аудиокарточек (/audio_cards/incremental_sync)
             if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
             int audioAdded = api.syncAudioCardsDeltaSync(db, null, null, false);
