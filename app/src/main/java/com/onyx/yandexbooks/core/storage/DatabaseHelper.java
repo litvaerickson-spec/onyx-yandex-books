@@ -3523,10 +3523,35 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     public static boolean shouldSkipEmptyDbBackupOverwrite(int localBooksCount, java.io.File existingBackupDb) {
-        return localBooksCount <= 0
-                && existingBackupDb != null
-                && existingBackupDb.exists()
-                && existingBackupDb.length() > 16L;
+        if (localBooksCount > 0 || existingBackupDb == null || !existingBackupDb.exists() || existingBackupDb.length() <= 16L) {
+            return false;
+        }
+        java.io.File parent = existingBackupDb.getParentFile();
+        java.io.File metaFile = (parent != null) ? new java.io.File(parent, "backup_meta.json") : null;
+        if (metaFile != null && metaFile.exists() && metaFile.length() > 0L) {
+            java.io.FileInputStream fis = null;
+            try {
+                byte[] buf = new byte[(int) Math.min(metaFile.length(), 65536L)];
+                fis = new java.io.FileInputStream(metaFile);
+                int read = 0;
+                while (read < buf.length) {
+                    int r = fis.read(buf, read, buf.length - read);
+                    if (r <= 0) break;
+                    read += r;
+                }
+                if (read > 0) {
+                    org.json.JSONObject oldMeta = new org.json.JSONObject(new String(buf, 0, read, "UTF-8"));
+                    int oldBooks = oldMeta.optInt("books_count", 0);
+                    int oldQuotes = oldMeta.optInt("quotes_count", 0);
+                    return (oldBooks > 0 || oldQuotes > 0);
+                }
+            } catch (Throwable ignored) {
+                return true;
+            } finally {
+                if (fis != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
+            }
+        }
+        return true;
     }
 
     /**
@@ -3563,17 +3588,20 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 summary.bookmarksCount = countTableRows(wdb, "bookmarks");
                 summary.quotesCount = countTableRows(wdb, "quotes");
             } catch (Throwable t) {
+                android.util.Log.w("DatabaseHelper", "exportBackup checkpoint failed: " + t.getMessage());
                 com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup checkpoint failed: " + t.getMessage());
                 return summary;
             }
             if (!checkpointOk) {
+                android.util.Log.w("DatabaseHelper", "exportBackup aborted: WAL checkpoint busy");
                 com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup aborted: WAL checkpoint busy");
                 return summary;
             }
             java.io.File dbFile = context.getDatabasePath(DATABASE_NAME);
             java.io.File dstDb = new java.io.File(backupDir, DATABASE_NAME);
             java.io.File dstDbTmp = new java.io.File(backupDir, DATABASE_NAME + ".tmp");
-            if (shouldSkipEmptyDbBackupOverwrite(summary.booksCount, dstDb)) {
+            if (shouldSkipEmptyDbBackupOverwrite(summary.booksCount + summary.quotesCount, dstDb)) {
+                android.util.Log.w("DatabaseHelper", "exportBackup skipped: local DB is empty while non-empty backup exists");
                 com.onyx.yandexbooks.core.diag.DiagLogger.w("DatabaseHelper", "exportBackup skipped: local DB is empty while non-empty backup exists");
                 return summary;
             }

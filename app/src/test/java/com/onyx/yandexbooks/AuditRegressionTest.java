@@ -327,12 +327,26 @@ class AuditRegressionTest {
         assertTrue(DatabaseSchemaManager.COLUMN_MIGRATIONS.size() >= 30);
         assertTrue(DatabaseSchemaManager.CHAPTERS_COMPOSITE_DDL.contains("PRIMARY KEY (book_uuid, chapter_index)"));
 
-        // 5. Empty local DB must never overwrite existing non-empty public backup file
-        File existingBackup = tempDir.resolve("yandex_books.db").toFile();
+        // 5. Empty local DB must never overwrite existing non-empty public backup file,
+        // yet refreshing an already-empty backup (books_count=0) must remain allowed.
+        File backupDir = tempDir.resolve("bk_dir").toFile();
+        assertTrue(backupDir.mkdirs());
+        File existingBackup = new File(backupDir, "yandex_books.db");
         try (FileOutputStream bfos = new FileOutputStream(existingBackup)) {
             bfos.write(new byte[64]);
         }
         assertTrue(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(0, existingBackup));
         assertFalse(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(3, existingBackup));
+
+        File metaFile = new File(backupDir, "backup_meta.json");
+        try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
+            mfos.write("{\"books_count\":0,\"quotes_count\":0}".getBytes(StandardCharsets.UTF_8));
+        }
+        assertFalse(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(0, existingBackup));
+
+        try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
+            mfos.write("{\"books_count\":5,\"quotes_count\":0}".getBytes(StandardCharsets.UTF_8));
+        }
+        assertTrue(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(0, existingBackup));
     }
 }
