@@ -4175,13 +4175,19 @@ public class MainActivity extends Activity {
             });
         }
 
-        double pct = book.getPercent();
-        TextView progressView = new TextView(this);
-        String progStr = pct > 0 ? String.format("%.0f%%", pct) : "0%";
-        final ReadingProgress dbProg = dbHelper.getProgress(book.getUuid());
-        final boolean isSynced = (dbProg == null || dbProg.isSyncedWithServer());
-        String syncNotice = isSynced ? "" : " • Не синхр.";
-        progressView.setText("Прогресс: " + progStr + syncNotice + "  •  Статус: " + (isDownloaded ? "В памяти" : "В сети"));
+        final TextView progressView = new TextView(this);
+        final Runnable refreshProgressHeader = new Runnable() {
+            @Override
+            public void run() {
+                double pct = book.getPercent();
+                String progStr = pct > 0 ? String.format("%.0f%%", pct) : "0%";
+                ReadingProgress curProg = dbHelper.getProgress(book.getUuid());
+                boolean curSynced = (curProg == null || curProg.isSyncedWithServer());
+                String syncNotice = curSynced ? "" : " • Не синхр.";
+                progressView.setText("Прогресс: " + progStr + syncNotice + "  •  Статус: " + (isDownloaded ? "В памяти" : "В сети"));
+            }
+        };
+        refreshProgressHeader.run();
         progressView.setTextSize(12);
         progressView.setTypeface(null, Typeface.BOLD);
         progressView.setTextColor(Color.BLACK);
@@ -4360,6 +4366,7 @@ public class MainActivity extends Activity {
                         btnShelfReading.setEnabled(true);
                         curShelfRef[0] = "reading";
                         updateShelfButtonStyles(btnShelfReading, btnShelfToRead, btnShelfDone, "reading");
+                        refreshProgressHeader.run();
                         EinkNotice.show(MainActivity.this, "Полка", "«" + book.getTitle() + "» перенесена в раздел «Читаю».");
                         adapter.notifyDataSetChanged();
                     }
@@ -4381,6 +4388,7 @@ public class MainActivity extends Activity {
                         btnShelfToRead.setEnabled(true);
                         curShelfRef[0] = "to_read";
                         updateShelfButtonStyles(btnShelfReading, btnShelfToRead, btnShelfDone, "to_read");
+                        refreshProgressHeader.run();
                         EinkNotice.show(MainActivity.this, "Полка", "«" + book.getTitle() + "» перенесена в раздел «В планах».");
                         adapter.notifyDataSetChanged();
                     }
@@ -4414,6 +4422,7 @@ public class MainActivity extends Activity {
                         btnShelfDone.setEnabled(true);
                         curShelfRef[0] = "done";
                         updateShelfButtonStyles(btnShelfReading, btnShelfToRead, btnShelfDone, "done");
+                        refreshProgressHeader.run();
                         EinkNotice.show(MainActivity.this, "Полка", "«" + book.getTitle() + "» отмечена на 100% и перенесена в «Прочитано».");
                         adapter.notifyDataSetChanged();
                     }
@@ -4601,6 +4610,8 @@ public class MainActivity extends Activity {
         }
         buttonContainer.addView(actionRow1);
 
+        final ReadingProgress dbProg = dbHelper.getProgress(book.getUuid());
+        final boolean isSynced = (dbProg == null || dbProg.isSyncedWithServer());
         if (!isSynced && dbProg != null) {
             Button btnSyncDirect = new Button(this);
             btnSyncDirect.setText("Синхронизировать прогресс с облаком");
@@ -6105,6 +6116,8 @@ public class MainActivity extends Activity {
         subTv.setTextSize(12);
         subTv.setTypeface(null, Typeface.BOLD);
         subTv.setTextColor(Color.BLACK);
+        subTv.setMaxLines(2);
+        subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         subTv.setPadding(0, (int) (4 * density), 0, (int) (4 * density));
         root.addView(subTv);
 
@@ -6158,8 +6171,8 @@ public class MainActivity extends Activity {
                 for (Book part : sd.parts) {
                     if ("done".equals(part.getShelfType()) || part.getPercent() >= 99.5) doneInSeries++;
                 }
-                String aPart = (sd.authors != null && !sd.authors.isEmpty()) ? ("Автор: " + sd.authors + " • ") : "";
-                subTv.setText(aPart + "Прочитано: " + doneInSeries + " из " + sd.parts.size());
+                String aPart = (sd.authors != null && !sd.authors.isEmpty()) ? (" • Автор: " + sd.authors) : "";
+                subTv.setText("Прочитано: " + doneInSeries + " из " + sd.parts.size() + aPart);
 
                 partsLayout.removeAllViews();
                 if (sd.parts.isEmpty()) {

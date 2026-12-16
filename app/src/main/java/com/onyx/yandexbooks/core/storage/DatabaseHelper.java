@@ -2699,20 +2699,26 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         if (uc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(uc);
                     }
                 }
+                boolean shelfMismatch = hasRemoteShelfMismatchRequiringReconcile(
+                        local.getShelfType(), remoteBook.getShelfType());
                 if (hasUnsyncedLocal) {
                     saveOrUpdateBookInternal(db, remoteBook, null);
                     changed = true;
-                } else if (local.getChangesCount() != remoteBook.getChangesCount() || remoteBook.getChangesCount() == 0L) {
+                } else if (local.getChangesCount() != remoteBook.getChangesCount()
+                        || remoteBook.getChangesCount() == 0L
+                        || shelfMismatch) {
                     remoteBook.setLocalStatus("updated");
                     long[] resetState = getBookResetOverrideStateInternal(db, remoteBook.getUuid());
                     long resetTs = resetState[0];
                     boolean resetPending = resetTs > 0L
                             && (remoteBook.getUpdatedAtMs() <= resetTs + 60_000L
                             || (resetState[1] == 1L && ("done".equals(remoteBook.getShelfType()) || remoteBook.getPercent() >= 95.0)));
-                    if (!resetPending && remoteBook.getChangesCount() > 0L && remoteBook.getChangesCount() != local.getChangesCount()
+                    if (!resetPending && remoteBook.getChangesCount() > 0L
+                            && (remoteBook.getChangesCount() != local.getChangesCount() || shelfMismatch)
                             && remoteBook.getShelfType() != null && !remoteBook.getShelfType().isEmpty()) {
-                        // При updated-статусе на клиенте изменение server changes_count авторитетно (в т.ч. done -> reading / откат),
-                        // но прогресс не должен откатываться назад относительно более свежего GraphQL/локального progress/books_progress.
+                        // При updated-статусе на клиенте изменение server changes_count (или расхождение полки при совпавшем changes_count)
+                        // авторитетно (в т.ч. done -> reading / откат), но прогресс не должен откатываться назад
+                        // относительно более свежего GraphQL/локального progress/books_progress или терять суб-абзацную страницу.
                         long effTs = Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp());
                         long localBpTs = 0L;
                         Cursor lbc = null;
@@ -2734,6 +2740,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             parsedCh = pos.chapterIndex;
                             parsedPar = pos.paragraphIndex;
                         }
+                        boolean preserveExactPage = shouldPreserveLocalExactPage(
+                                locProg, parsedCh, parsedPar, remoteBook.getShelfType());
                         boolean corruptedPercent = (remoteBook.getPercent() >= 99.0
                                 && parsedCh == 0
                                 && !"done".equals(remoteBook.getShelfType()));
@@ -2742,12 +2750,15 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         if (!corruptedPercent) {
                             cv.put("shelf_type", remoteBook.getShelfType());
                             if (applyProgressFields) {
-                                cv.put("percent", remoteBook.getPercent());
+                                int saveCh = preserveExactPage ? locProg.getChapterIndex() : parsedCh;
+                                int savePar = preserveExactPage ? locProg.getParagraphIndex() : parsedPar;
+                                double savePct = preserveExactPage ? locProg.getPercent() : remoteBook.getPercent();
+                                cv.put("percent", savePct);
                                 if (remoteBook.getCfi() != null && !remoteBook.getCfi().isEmpty()) {
                                     cv.put("cfi", remoteBook.getCfi());
                                 }
-                                cv.put("current_chapter", parsedCh);
-                                cv.put("current_paragraph", parsedPar);
+                                cv.put("current_chapter", saveCh);
+                                cv.put("current_paragraph", savePar);
                                 if (effTs > 0) {
                                     cv.put("updated_at", effTs);
                                     cv.put("last_read_timestamp", effTs);
@@ -2778,12 +2789,16 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             long progTs = effTs > 0
                                     ? effTs
                                     : com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
+                            int saveCh = preserveExactPage ? locProg.getChapterIndex() : parsedCh;
+                            int savePar = preserveExactPage ? locProg.getParagraphIndex() : parsedPar;
+                            int savePg = preserveExactPage ? locProg.getPageIndex() : 0;
+                            double savePct = preserveExactPage ? locProg.getPercent() : remoteBook.getPercent();
                             ReadingProgress syncRp = new ReadingProgress(
                                     remoteBook.getUuid(),
-                                    remoteBook.getPercent(),
-                                    parsedCh,
-                                    parsedPar,
-                                    0,
+                                    savePct,
+                                    saveCh,
+                                    savePar,
+                                    savePg,
                                     progTs
                             );
                             syncRp.setCfi(remoteBook.getCfi());
@@ -4354,5 +4369,21 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         }
         return com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator.buildOverallSummary(
                 dailyTotals, doneCnt, readingCnt, allCnt, engDays, engUpd, resolvedTodayKey);
+    }
+
+    /** Проверяет, расходится ли локальная полка (кроме пользовательских книг) с серверной и требует выравнивания. */
+    public static boolean hasRemoteShelfMismatchRequiringReconcile(String localShelf, String remoteShelf) {
+        return remoteShelf != null && !remoteShelf.isEmpty()
+                && !"user_books".equals(localShelf)
+                && !remoteShelf.equals(localShelf);
+    }
+
+    /** Возвращает true, если серверный REST-снимок попал в тот же абзац (±1), что и точная локальная страница E-Ink. */
+    public static boolean shouldPreserveLocalExactPage(
+            ReadingProgress localProg, int parsedCh, int parsedPar, String remoteShelf) {
+        return localProg != null && localProg.getPageIndex() > 0
+                && "reading".equals(remoteShelf)
+                && parsedCh == localProg.getChapterIndex()
+                && Math.abs(parsedPar - localProg.getParagraphIndex()) <= 1;
     }
 }

@@ -1,6 +1,7 @@
 package com.onyx.yandexbooks;
 
 import com.onyx.yandexbooks.core.api.models.Book;
+import com.onyx.yandexbooks.core.api.models.ReadingProgress;
 import com.onyx.yandexbooks.core.diag.DiagSanitizer;
 import com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard;
 import com.onyx.yandexbooks.core.epub.EpubFormatting;
@@ -348,5 +349,23 @@ class AuditRegressionTest {
             mfos.write("{\"books_count\":5,\"quotes_count\":0}".getBytes(StandardCharsets.UTF_8));
         }
         assertTrue(DatabaseHelper.shouldSkipEmptyDbBackupOverwrite(0, existingBackup));
+    }
+
+    @Test
+    void livePairedReconcileAndExactPagePreservationRulesHold() {
+        // 1. Stale local shelf mismatch at equal changes_count (done locally vs reading on server) must reconcile
+        assertTrue(DatabaseHelper.hasRemoteShelfMismatchRequiringReconcile("done", "reading"));
+        assertTrue(DatabaseHelper.hasRemoteShelfMismatchRequiringReconcile("to_read", "reading"));
+        assertFalse(DatabaseHelper.hasRemoteShelfMismatchRequiringReconcile("reading", "reading"));
+        // Uploaded local user books are never reconciled to server shelf
+        assertFalse(DatabaseHelper.hasRemoteShelfMismatchRequiringReconcile("user_books", "reading"));
+
+        // 2. REST card sync touching the same paragraph (±1) must preserve sub-paragraph pageIndex instead of wiping to 0
+        ReadingProgress local = new ReadingProgress("b1", 15.27, 2, 10, 42, 10_000L);
+        assertTrue(DatabaseHelper.shouldPreserveLocalExactPage(local, 2, 10, "reading"));
+        assertTrue(DatabaseHelper.shouldPreserveLocalExactPage(local, 2, 11, "reading"));
+        assertFalse(DatabaseHelper.shouldPreserveLocalExactPage(local, 2, 14, "reading"));
+        assertFalse(DatabaseHelper.shouldPreserveLocalExactPage(local, 3, 10, "reading"));
+        assertFalse(DatabaseHelper.shouldPreserveLocalExactPage(local, 2, 10, "done"));
     }
 }
