@@ -1576,6 +1576,9 @@ public class AppUpdateManager {
      * полностью сохраняются.
      */
     public static void installApk(final Context context, final File apkFile) {
+        if (context == null) {
+            return;
+        }
         if (apkFile == null || !apkFile.exists()) {
             EinkNotice.show(context, "Установка обновления", "Файл APK обновления не найден.");
             return;
@@ -1589,17 +1592,17 @@ public class AppUpdateManager {
             return;
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= 26 && context != null) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
             try {
                 Object pm = context.getPackageManager();
-                java.lang.reflect.Method canInstallMethod = pm.getClass().getMethod("canRequestPackageInstalls");
-                boolean canInstall = Boolean.TRUE.equals(canInstallMethod.invoke(pm));
-                if (!canInstall) {
+                java.lang.reflect.Method canInstallMethod = (pm != null) ? pm.getClass().getMethod("canRequestPackageInstalls") : null;
+                boolean canInstall = canInstallMethod != null && Boolean.TRUE.equals(canInstallMethod.invoke(pm));
+                if (pm != null && !canInstall) {
                     markPendingDowngrade(context, apkFile.getName(), "");
                     final Intent settingsIntent = new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES");
                     settingsIntent.setData(Uri.parse("package:" + context.getPackageName()));
                     settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    if (pm != null && settingsIntent.resolveActivity((android.content.pm.PackageManager) pm) != null) {
+                    if (settingsIntent.resolveActivity((android.content.pm.PackageManager) pm) != null) {
                         EinkNotice.showConfirm(
                                 context,
                                 "Разрешение установки",

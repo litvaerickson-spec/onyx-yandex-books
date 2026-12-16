@@ -1543,7 +1543,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final int total = queue.size();
-                final java.util.concurrent.atomic.AtomicBoolean anyAddedToLibrary = new java.util.concurrent.atomic.AtomicBoolean(false);
+                boolean anyAddedToLibrary = false;
                 for (int i = 0; i < total; i++) {
                     if (isCancelled.get() || !isActivityAlive()) {
                         break;
@@ -1578,7 +1578,7 @@ public class MainActivity extends Activity {
                             }
                             book.setShelfType(bShelf);
                             dbHelper.upsertPendingBookToLibrary(book, bShelf);
-                            anyAddedToLibrary.set(true);
+                            anyAddedToLibrary = true;
                         }
                         completedCount.incrementAndGet();
                         runOnUiThread(new Runnable() {
@@ -1615,7 +1615,7 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                if (anyAddedToLibrary.get()) {
+                if (anyAddedToLibrary) {
                     com.onyx.yandexbooks.core.sync.SyncOrchestrator.getInstance(MainActivity.this)
                             .triggerDirtyPush("batch_download");
                 }
@@ -6485,17 +6485,18 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                int seriesCnt = details.seriesList != null ? details.seriesList.size() : 0;
                 List<Book> books = details.books;
                 if (books == null || books.isEmpty()) {
-                    statusTv.setText(details.seriesList.isEmpty()
+                    statusTv.setText(seriesCnt == 0
                             ? "Текстовые книги этого автора не найдены."
-                            : ("Серий: " + details.seriesList.size()));
+                            : ("Серий: " + seriesCnt));
                     com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
                     return;
                 }
                 enrichBooksWithLocalState(books);
                 statusTv.setText("Книг: " + books.size()
-                        + (details.seriesList.isEmpty() ? "" : (" • Серий: " + details.seriesList.size())));
+                        + (seriesCnt == 0 ? "" : (" • Серий: " + seriesCnt)));
                 for (final Book b : books) {
                     String ser = (b.getSeriesTitle() != null && !b.getSeriesTitle().isEmpty())
                             ? (" • " + b.getSeriesTitle() + (b.getSeriesOrder() > 0 ? " #" + b.getSeriesOrder() : "")) : "";

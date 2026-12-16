@@ -544,6 +544,9 @@ public class TextPaginator {
             fullText = fullText.replace("\uFFFC", "").replace("\uFFFD", "").replace("\uFEFF", "");
         }
 
+        if (config == null) {
+            config = new TypographyConfig();
+        }
         float availableWidth = Math.max(40f, screenWidth - config.getPaddingLeftPx() - config.getPaddingRightPx() - 2f);
         float rawAvailableHeight = Math.max(40f, screenHeight - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx());
 
@@ -569,7 +572,7 @@ public class TextPaginator {
         float availableHeight = Math.max(40f, rawAvailableHeight - overhangReserve);
         StyleMeasurer measurer = (sharedMeasurer != null) ? sharedMeasurer : new StyleMeasurer(paint);
         ImageDimensionProvider dimProvider = this.imageDimensionProvider;
-        float densityScale = (config != null && config.getDensityScale() > 0f) ? config.getDensityScale() : 1.0f;
+        float densityScale = (config.getDensityScale() > 0f) ? config.getDensityScale() : 1.0f;
 
         String[] paragraphs = fullText.split("\n", -1);
         List<Line> currentLines = new ArrayList<>();

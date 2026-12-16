@@ -353,6 +353,7 @@ public final class ReaderCanvasView extends View {
     }
 
     public void setTypographyConfig(TypographyConfig config) {
+        if (config == null) return;
         this.config = config;
         textPaint.setTextSize(spToPx(config.getFontSizeSp()));
         textPaint.setHinting(Paint.HINTING_ON);
@@ -391,7 +392,7 @@ public final class ReaderCanvasView extends View {
             textPaint.setStyle(Paint.Style.FILL);
         }
 
-        boolean isNight = config != null && config.isNightMode();
+        boolean isNight = config.isNightMode();
         int textColor = isNight ? Color.WHITE : Color.BLACK;
         textPaint.setColor(textColor);
         headerPaint.setColor(textColor);
@@ -581,7 +582,7 @@ public final class ReaderCanvasView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
-        boolean isNight = config != null && config.isNightMode();
+        boolean isNight = config.isNightMode();
         if (einkFlashActive) {
             // Универсальный инверсный кадр сброса остаточного изображения E-Ink (работает и днём, и ночью)
             canvas.drawColor(isNight ? Color.WHITE : Color.BLACK);

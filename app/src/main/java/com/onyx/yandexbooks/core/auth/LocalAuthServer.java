@@ -39,9 +39,9 @@ public class LocalAuthServer {
         void onTokenReceived(String token);
     }
 
-    private @Nullable ServerSocket serverSocket;
+    private volatile @Nullable ServerSocket serverSocket;
     private java.util.concurrent.@Nullable Future<?> workerFuture;
-    private @Nullable ExecutorService clientExecutor;
+    private volatile @Nullable ExecutorService clientExecutor;
     private volatile boolean isRunning = false;
     private final int port;
     private final ServerCallback callback;
@@ -87,11 +87,17 @@ public class LocalAuthServer {
             return true;
         } catch (Exception e) {
             Log.e(TAG, "Failed to start local auth server", e);
-            com.onyx.yandexbooks.core.util.IoQuietly.close(serverSocket);
-            serverSocket = null;
-            isRunning = false;
+            stop();
             return false;
         }
+    }
+
+    private synchronized @Nullable ServerSocket getActiveServerSocket() {
+        return serverSocket;
+    }
+
+    private synchronized @Nullable ExecutorService getActiveClientExecutor() {
+        return clientExecutor;
     }
 
     public synchronized void stop() {
@@ -111,10 +117,14 @@ public class LocalAuthServer {
     }
 
     private void listenLoop() {
-        while (isRunning && serverSocket != null && !serverSocket.isClosed()) {
+        while (isRunning) {
+            ServerSocket ss = getActiveServerSocket();
+            if (ss == null || ss.isClosed()) {
+                break;
+            }
             try {
-                final Socket clientSocket = serverSocket.accept();
-                ExecutorService exec = clientExecutor;
+                final Socket clientSocket = ss.accept();
+                ExecutorService exec = getActiveClientExecutor();
                 if (exec != null && !exec.isShutdown()) {
                     exec.execute(new Runnable() {
                         @Override

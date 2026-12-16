@@ -101,7 +101,7 @@ public class YandexBooksApp extends Application {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_RUNNING_MODERATE || level == TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE) {
             boolean aggressive = (level >= TRIM_MEMORY_RUNNING_LOW);
             com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MEM", "onTrimMemory level=" + level + " aggressive=" + aggressive);
             com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(aggressive);

@@ -1179,7 +1179,6 @@ public class CacheManager {
                         List<Chapter> parsedChapters = null;
                         EpubParser.ParseResult parsedRef = null;
                         final String[] parseErrorMsg = new String[]{null};
-                        final boolean[] parseDrmBlocked = new boolean[]{false};
                         long t0 = System.currentTimeMillis();
                         try {
                             // Фаза 1: быстрый разбор глав и оглавления без блокирующих сносок/шрифтов
@@ -1196,7 +1195,6 @@ public class CacheManager {
                             if (parsed == null || parsed.chapters.isEmpty() || parsed.drmProtected) {
                                 long fLen = downloadedFile.exists() ? downloadedFile.length() : 0L;
                                 if (parsed != null && (parsed.drmProtected || parsed.errorDetail != null)) {
-                                    parseDrmBlocked[0] = parsed.drmProtected;
                                     parseErrorMsg[0] = (parsed.errorDetail != null && !parsed.errorDetail.trim().isEmpty())
                                             ? parsed.errorDetail.trim()
                                             : "Книга защищена DRM и не может быть открыта.";

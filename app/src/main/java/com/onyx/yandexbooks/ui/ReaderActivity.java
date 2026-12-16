@@ -6011,6 +6011,7 @@ public class ReaderActivity extends Activity {
                             try {
                                 if (preloadTaskId != paginationTaskId.get() || isFinishing()) return;
                                 if (chapterPagesMemoryCache.containsKey(targetIdx)) return;
+                                if (cacheManager == null || bookUuid == null) return;
                                 String text = cacheManager.loadChapter(bookUuid, chId);
                                 if (text == null) text = cacheManager.loadChapter(bookUuid, String.valueOf(targetIdx));
                                 if (text == null || text.trim().isEmpty()) {
@@ -6022,7 +6023,7 @@ public class ReaderActivity extends Activity {
                                 if (pages != null && !pages.isEmpty() && preloadTaskId == paginationTaskId.get()) {
                                     chapterPagesMemoryCache.put(targetIdx, pages);
                                     chapterTextMemoryCache.put(targetIdx, text);
-                                    if (!chapterDomBlocksMemoryCache.containsKey(targetIdx) && cacheManager != null && bookUuid != null) {
+                                    if (!chapterDomBlocksMemoryCache.containsKey(targetIdx)) {
                                         try {
                                             File epubFile = cacheManager.getEpubFile(bookUuid);
                                             if (epubFile != null && epubFile.exists() && epubFile.length() > 0) {
@@ -6527,13 +6528,11 @@ public class ReaderActivity extends Activity {
                 return;
             }
             boolean alreadyDone = false;
-            String cardId = null;
             String docUuid = null;
             if (dbHelper != null && bookUuid != null) {
                 Book b = dbHelper.getBookByUuid(bookUuid);
                 if (b != null) {
                     alreadyDone = "done".equalsIgnoreCase(b.getShelfType()) && b.getPercent() >= 99.5;
-                    cardId = b.getLibraryCardId();
                     docUuid = b.getDocumentUuid();
                 }
             }
@@ -7221,7 +7220,7 @@ public class ReaderActivity extends Activity {
                             }
                             if (!flushedOnBg) {
                                 long leftoverMs = outbox.getAndResetTimespentMs();
-                                if (leftoverMs >= 5_000L && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
+                                if (leftoverMs > 0L && dbHelper != null && bookUuid != null && !bookUuid.isEmpty()) {
                                     long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                                     dbHelper.recordLocalReadingStatsSlice(
                                             bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, leftoverMs);
@@ -7279,14 +7278,14 @@ public class ReaderActivity extends Activity {
                     outbox.markPendingSaveWhileGated();
                 } else {
                     long tailMs = outbox.getAndResetTimespentMs();
-                    if (tailMs >= 5_000L) {
+                    if (tailMs > 0L) {
                         long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                         dbHelper.recordLocalReadingStatsSlice(
                                 bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, tailMs);
                     }
                 }
             } else if (!isLocalOnlyBook && curBook != null && "reading".equals(curBook.getShelfType())
-                    && outbox.getPendingTimespentMs() >= 5_000L) {
+                    && outbox.getPendingTimespentMs() >= 1_000L) {
                 long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                 double curPct = calculateCurrentGlobalPercent();
                 ReadingProgress snap = buildCurrentProgressSnapshot(curPct, nowCal, false);
@@ -7297,8 +7296,10 @@ public class ReaderActivity extends Activity {
                         dbHelper, bookUuid, snap.getDocumentUuid(), sCfi, eCfi,
                         curPct, snap.getChapterIndex(), snap.getParagraphIndex(), currentPageIndex);
             } else if (!outbox.isSavingGateLocked() || isFinishing()) {
-                long tailMs = outbox.getAndResetTimespentMs();
-                if (tailMs >= 5_000L) {
+                long tailMs = isFinishing()
+                        ? outbox.getAndResetTimespentMs()
+                        : outbox.consumeStatsAlignedTimespentMs();
+                if (tailMs > 0L) {
                     long nowCal = com.onyx.yandexbooks.core.network.ServerTimeClock.getInstance().calibratedNowMs();
                     dbHelper.recordLocalReadingStatsSlice(
                             bookUuid, initialBookTitle, initialBookAuthor, readingSessionId, nowCal, tailMs);
