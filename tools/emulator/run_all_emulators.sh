@@ -60,6 +60,19 @@ resolve_apk() {
     printf '%s\n' "${detected}"
 }
 
+cleanup_stale_emulator_containers() {
+    local stale_ids=""
+    stale_ids="$(docker ps -aq --filter "ancestor=${IMAGE_NAME}" 2>/dev/null || true)"
+    if [[ -n "${stale_ids}" ]]; then
+        log_info "Stopping/removing stale containers for image '${IMAGE_NAME}' only..."
+        # Explicitly scoped to ${IMAGE_NAME} so unrelated services (hindsight_memory, omniroute, etc.) stay untouched.
+        while IFS= read -r cid; do
+            [[ -z "${cid}" ]] && continue
+            docker rm -f "${cid}" >/dev/null 2>&1 || true
+        done <<< "${stale_ids}"
+    fi
+}
+
 main() {
     local fail_fast=1
     local list_only=0
@@ -125,6 +138,7 @@ main() {
     apk_path="$(resolve_apk "${apk_arg}")"
 
     log_info "Target APK: ${apk_path}"
+    cleanup_stale_emulator_containers
     log_info "Running strictly sequential E2E across ${#avds[@]} AVD profiles (one container at a time for RAM safety)..."
 
     local passed=0
