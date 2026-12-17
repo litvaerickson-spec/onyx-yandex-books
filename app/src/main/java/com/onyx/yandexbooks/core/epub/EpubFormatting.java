@@ -462,67 +462,98 @@ public class EpubFormatting {
             if (noRules && (alignAttr == null || alignAttr.isEmpty()) && (inlineStyle == null || inlineStyle.isEmpty())) {
                 return EMPTY_CSS_PROPS;
             }
-            CssRuleProps merged = new CssRuleProps();
-            String tag = tagName != null ? tagName.toLowerCase(Locale.US) : "";
+            CssRuleProps merged = null;
+            String tag = (tagName != null && !tagName.isEmpty()) ? toLowerAsciiFast(tagName) : "";
             if (!rules.isEmpty()) {
-                merged.mergeFrom(rules.get(tag));
+                CssRuleProps tagRule = rules.get(tag);
+                if (tagRule != null) {
+                    merged = new CssRuleProps();
+                    merged.mergeFrom(tagRule);
+                }
 
                 if (parsedClasses != null && parsedClasses.length > 0) {
                     for (int k = 0; k < parsedClasses.length; k++) {
                         String c = parsedClasses[k];
                         if (c == null || c.isEmpty()) continue;
-                        merged.mergeFrom(rules.get("." + c));
-                        merged.mergeFrom(rules.get(tag + "." + c));
+                        CssRuleProps r1 = rules.get("." + c);
+                        if (r1 != null) {
+                            if (merged == null) merged = new CssRuleProps();
+                            merged.mergeFrom(r1);
+                        }
+                        CssRuleProps r2 = rules.get(tag + "." + c);
+                        if (r2 != null) {
+                            if (merged == null) merged = new CssRuleProps();
+                            merged.mergeFrom(r2);
+                        }
                     }
                 }
 
-                String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? idAttr.trim().toLowerCase(Locale.US) : "";
+                String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? toLowerAsciiFast(idAttr.trim()) : "";
                 if (!normId.isEmpty()) {
-                    merged.mergeFrom(rules.get("#" + normId));
-                    merged.mergeFrom(rules.get(tag + "#" + normId));
+                    CssRuleProps rId = rules.get("#" + normId);
+                    if (rId != null) {
+                        if (merged == null) merged = new CssRuleProps();
+                        merged.mergeFrom(rId);
+                    }
+                    CssRuleProps rTagId = rules.get(tag + "#" + normId);
+                    if (rTagId != null) {
+                        if (merged == null) merged = new CssRuleProps();
+                        merged.mergeFrom(rTagId);
+                    }
                 }
             }
 
             if (!descendantRules.isEmpty() && ancestorStack != null && !ancestorStack.isEmpty()) {
-                applyDescendantRules(merged, tag, ancestorStack);
+                merged = applyDescendantRulesLazy(merged, tag, ancestorStack);
                 if (parsedClasses != null && parsedClasses.length > 0) {
                     for (int k = 0; k < parsedClasses.length; k++) {
                         String c = parsedClasses[k];
                         if (c == null || c.isEmpty()) continue;
-                        applyDescendantRules(merged, "." + c, ancestorStack);
-                        applyDescendantRules(merged, tag + "." + c, ancestorStack);
+                        merged = applyDescendantRulesLazy(merged, "." + c, ancestorStack);
+                        merged = applyDescendantRulesLazy(merged, tag + "." + c, ancestorStack);
                     }
                 }
-                String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? idAttr.trim().toLowerCase(Locale.US) : "";
+                String normId = (idAttr != null && !idAttr.trim().isEmpty()) ? toLowerAsciiFast(idAttr.trim()) : "";
                 if (!normId.isEmpty()) {
-                    applyDescendantRules(merged, "#" + normId, ancestorStack);
-                    applyDescendantRules(merged, tag + "#" + normId, ancestorStack);
+                    merged = applyDescendantRulesLazy(merged, "#" + normId, ancestorStack);
+                    merged = applyDescendantRulesLazy(merged, tag + "#" + normId, ancestorStack);
                 }
             }
 
             if (alignAttr != null && !alignAttr.trim().isEmpty()) {
-                String a = alignAttr.trim().toLowerCase(Locale.US);
-                if ("center".equals(a)) merged.align = 'C';
-                else if ("right".equals(a)) merged.align = 'R';
-                else if ("left".equals(a)) merged.align = 'L';
-                else if ("justify".equals(a)) merged.align = 'D';
+                String a = toLowerAsciiFast(alignAttr.trim());
+                char alignChar = '\0';
+                if ("center".equals(a)) alignChar = 'C';
+                else if ("right".equals(a)) alignChar = 'R';
+                else if ("left".equals(a)) alignChar = 'L';
+                else if ("justify".equals(a)) alignChar = 'D';
+                if (alignChar != '\0') {
+                    if (merged == null) merged = new CssRuleProps();
+                    merged.align = alignChar;
+                }
             }
 
             if (inlineStyle != null && !inlineStyle.trim().isEmpty()) {
-                merged.mergeFrom(parseDeclarations(inlineStyle));
+                CssRuleProps inlineProps = parseDeclarations(inlineStyle);
+                if (!isEmptyProps(inlineProps)) {
+                    if (merged == null) merged = new CssRuleProps();
+                    merged.mergeFrom(inlineProps);
+                }
             }
-            return merged;
+            return merged != null ? merged : EMPTY_CSS_PROPS;
         }
 
-        private void applyDescendantRules(CssRuleProps dst, String targetKey, List<Frame> ancestorStack) {
+        private CssRuleProps applyDescendantRulesLazy(CssRuleProps dst, String targetKey, List<Frame> ancestorStack) {
             List<DescendantRule> list = descendantRules.get(targetKey);
-            if (list == null) return;
+            if (list == null) return dst;
             for (int i = 0; i < list.size(); i++) {
                 DescendantRule dr = list.get(i);
                 if (matchesAncestorChain(dr.ancestors, ancestorStack)) {
+                    if (dst == null) dst = new CssRuleProps();
                     dst.mergeFrom(dr.props);
                 }
             }
+            return dst;
         }
 
         private static boolean matchesAncestorChain(String[] ancestors, List<Frame> stack) {
@@ -963,6 +994,38 @@ public class EpubFormatting {
         return sbSvg.toString();
     }
 
+    private static final class FrameStack extends ArrayList<Frame> {
+        private static final long serialVersionUID = 1L;
+
+        FrameStack(int initialCapacity) {
+            super(initialCapacity);
+        }
+
+        void push(Frame frame) {
+            add(frame);
+        }
+
+        Frame peek() {
+            return get(size() - 1);
+        }
+
+        Frame pop() {
+            return remove(size() - 1);
+        }
+    }
+
+    private static String toLowerAsciiFast(String s) {
+        if (s == null || s.isEmpty()) return "";
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                return s.toLowerCase(Locale.US);
+            }
+        }
+        return s;
+    }
+
     private static final class Frame {
         String tag;
         String idAttr = "";
@@ -982,7 +1045,7 @@ public class EpubFormatting {
         }
 
         void setAttrs(String id, String[] parsedClasses) {
-            this.idAttr = (id != null && !id.trim().isEmpty()) ? id.trim().toLowerCase(Locale.US) : "";
+            this.idAttr = (id != null && !id.trim().isEmpty()) ? toLowerAsciiFast(id.trim()) : "";
             this.classList = (parsedClasses != null && parsedClasses.length > 0) ? parsedClasses : null;
         }
 
@@ -1019,14 +1082,14 @@ public class EpubFormatting {
             }
         }
         if (firstSp < 0) {
-            return new String[]{raw.substring(i, end).toLowerCase(Locale.US)};
+            return new String[]{toLowerAsciiFast(raw.substring(i, end))};
         }
         List<String> list = new ArrayList<String>(4);
         int tokStart = i;
         for (int k = i; k <= end; k++) {
             if (k == end || raw.charAt(k) <= ' ') {
                 if (k > tokStart) {
-                    list.add(raw.substring(tokStart, k).toLowerCase(Locale.US));
+                    list.add(toLowerAsciiFast(raw.substring(tokStart, k)));
                 }
                 tokStart = k + 1;
             }
@@ -1148,7 +1211,7 @@ public class EpubFormatting {
     /**
      * Однопроходный индекс позиций всех id/name якорей в главе без регулярных выражений (O(N)).
      */
-    private static Map<String, Integer> buildAnchorOffsetMap(String html) {
+    public static Map<String, Integer> buildAnchorOffsetMap(String html) {
         Map<String, Integer> map = new HashMap<>();
         int len = html.length();
         int i = 0;
@@ -1494,7 +1557,7 @@ public class EpubFormatting {
             int[] hiddenFootnoteCounter,
             java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         List<String> lines = new ArrayList<>();
-        Stack<Frame> stack = new Stack<>();
+        FrameStack stack = new FrameStack(16);
 
         BlockStyle rootStyle = new BlockStyle();
         Frame root = new Frame();
@@ -1580,7 +1643,7 @@ public class EpubFormatting {
             }
 
             int spaceIdx = firstWhitespace(tagInner);
-            String tagName = (spaceIdx > 0 ? tagInner.substring(0, spaceIdx) : tagInner).toLowerCase(Locale.US);
+            String tagName = toLowerAsciiFast(spaceIdx > 0 ? tagInner.substring(0, spaceIdx) : tagInner);
             String attrsStr = (spaceIdx > 0 && !isClosing) ? tagInner.substring(spaceIdx + 1) : "";
 
             if ("br".equals(tagName)) {
@@ -1869,7 +1932,7 @@ public class EpubFormatting {
             List<String> lines,
             StringBuilder curBody,
             BlockStyle activeLineStyle,
-            Stack<Frame> stack,
+            FrameStack stack,
             boolean bold,
             boolean italic,
             boolean underline,
@@ -1905,9 +1968,29 @@ public class EpubFormatting {
     }
 
     private static String collapseSpacesPreserveSingle(String s) {
-        StringBuilder sb = new StringBuilder(s.length());
+        int len = s.length();
+        boolean needsNormalize = false;
+        boolean prevSp = false;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '\t' || c == '\r' || c == '\n') {
+                needsNormalize = true;
+                break;
+            } else if (c == ' ') {
+                if (prevSp) {
+                    needsNormalize = true;
+                    break;
+                }
+                prevSp = true;
+            } else {
+                prevSp = false;
+            }
+        }
+        if (!needsNormalize) return s;
+
+        StringBuilder sb = new StringBuilder(len);
         boolean prevSpace = false;
-        for (int i = 0; i < s.length(); i++) {
+        for (int i = 0; i < len; i++) {
             char c = s.charAt(i);
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
                 if (!prevSpace) {
@@ -2089,7 +2172,7 @@ public class EpubFormatting {
                 || "caption".equals(tagName);
     }
 
-    private static boolean isInsideListBulletPrefix(String openingTag, Stack<Frame> stack, StringBuilder curBody) {
+    private static boolean isInsideListBulletPrefix(String openingTag, FrameStack stack, StringBuilder curBody) {
         if (!("p".equals(openingTag) || isContainerBlockTag(openingTag))) return false;
         if (stack == null || stack.isEmpty() || !"• ".equals(curBody.toString())) return false;
         for (int idx = stack.size() - 1; idx >= 1; idx--) {
@@ -2558,7 +2641,7 @@ public class EpubFormatting {
         }
     }
 
-    private static String extractAttr(String attrsStr, String attrName) {
+    public static String extractAttr(String attrsStr, String attrName) {
         if (attrsStr == null || attrsStr.isEmpty() || attrName == null || attrName.isEmpty() || attrsStr.indexOf('=') < 0) {
             return null;
         }

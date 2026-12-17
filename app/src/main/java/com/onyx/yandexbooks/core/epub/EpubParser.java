@@ -57,6 +57,17 @@ public class EpubParser {
     private static final Pattern P_BODY_CLOSE = Pattern.compile("(?is)</body>");
     private static final Pattern P_CFI_STEP = Pattern.compile("/(\\d+)(?:\\[([^\\]]+)\\])?");
     private static final Pattern P_XML_ENCODING = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern P_CLEAN_COMMENTS = Pattern.compile("(?s)<!--.*?-->");
+    private static final Pattern P_CLEAN_HEAD_BLOCK = Pattern.compile("(?is)<(script|style|head).*?>.*?</\\1>");
+    private static final Pattern P_CLEAN_HR = Pattern.compile("(?i)<hr\\s*/?>");
+    private static final Pattern P_CLEAN_EMPTY_SEP_P = Pattern.compile("(?i)<p[^>]*>(\\s*|&nbsp;|<br\\s*/?>|\\*\\s*\\*\\s*\\*)</p>");
+    private static final Pattern P_CLEAN_BR = Pattern.compile("(?i)<br\\s*/?>");
+    private static final Pattern P_CLEAN_TD_TH = Pattern.compile("(?i)</(?:td|th)>");
+    private static final Pattern P_CLEAN_BLOCK_TAGS = Pattern.compile("(?i)</?(?:p|div|h[1-6]|li|blockquote|tr|caption|section|article|header|footer|aside|dd)[^>]*>");
+    private static final Pattern P_CLEAN_ANY_TAG = Pattern.compile("<[^>]+>");
+    private static final Pattern P_CLEAN_TRAIL_TAG = Pattern.compile("<[^>]*$");
+    private static final Pattern P_CLEAN_LEAD_TAG = Pattern.compile("^[^<]*>");
+    private static final Pattern P_WHITESPACE_RUN = Pattern.compile("\\s+");
 
     public static class ChapterData {
         public String id;
@@ -196,6 +207,7 @@ public class EpubParser {
 
         ZipFile zip = null;
         try {
+            long pt0 = System.currentTimeMillis();
             zip = openZipFileSafe(epubFile);
             ArchiveSafetyGuard.validateZipArchive(zip);
 
@@ -205,6 +217,7 @@ public class EpubParser {
                 Log.w(TAG, "DRM-protected EPUB detected: " + epubFile.getName());
                 return result;
             }
+            long ptVal = System.currentTimeMillis();
 
             // 1. Поиск пути к OPF манифесту в META-INF/container.xml
             String opfPath = findOpfPath(zip);
@@ -221,14 +234,18 @@ public class EpubParser {
             String navPathFromOpf = null;
 
             if (opfPath != null) {
-                spineItems = parseOpfSpineDetailed(zip, opfPath, opfBaseDir, manifestHrefMap);
-                for (SpineItem si : spineItems) {
-                    chapterHrefs.add(si.href);
+                String opfXml = readSanitizedOpfXml(zip, opfPath);
+                if (opfXml != null) {
+                    spineItems = parseOpfSpineDetailedFromXml(opfXml, opfBaseDir, manifestHrefMap);
+                    for (SpineItem si : spineItems) {
+                        chapterHrefs.add(si.href);
+                    }
+                    ncxPathFromOpf = findNcxPathFromOpfXml(opfXml, opfBaseDir);
+                    navPathFromOpf = findNavPathFromOpfXml(opfXml, opfBaseDir);
+                    result.coverImagePath = findCoverImageFromOpfXml(opfXml, opfBaseDir);
                 }
-                ncxPathFromOpf = findNcxPathFromOpf(zip, opfPath, opfBaseDir);
-                navPathFromOpf = findNavPathFromOpf(zip, opfPath, opfBaseDir);
-                result.coverImagePath = findCoverImageFromOpf(zip, opfPath, opfBaseDir);
             }
+            long ptOpf = System.currentTimeMillis();
 
             // Fallback: если spine не удалось прочесть, собираем все xhtml/html файлы
             if (chapterHrefs.isEmpty()) {
@@ -298,6 +315,7 @@ public class EpubParser {
             // Быстрый поиск названия по fileHref из TOC
             Map<String, String> tocFileTitleMap = new HashMap<>();
             populateTocTitles(tocTree, tocFileTitleMap);
+            long ptToc = System.currentTimeMillis();
 
             // 4. Загрузка глав непосредственно из spine с сохранением HTML/CSS разметки и ссылок
             Map<Integer, String> rawHtmlCache = new HashMap<>();
@@ -316,6 +334,10 @@ public class EpubParser {
                     chapters = byHeadings;
                 }
             }
+            long ptSplit = System.currentTimeMillis();
+            long cssAccumMs = 0L;
+            long htmlAccumMs = 0L;
+            long rawAccumMs = 0L;
 
             if (chapters.isEmpty()) {
                 int chIndex = 1;
@@ -324,12 +346,19 @@ public class EpubParser {
                         return null;
                     }
                     String href = chapterHrefs.get(s);
+                    long ct0 = System.currentTimeMillis();
                     String rawHtml = readEntryRawHtml(zip, href);
                     if (rawHtml == null) rawHtml = "";
                     rawHtmlCache.put(s, rawHtml);
+                    long ct1 = System.currentTimeMillis();
+                    rawAccumMs += (ct1 - ct0);
 
                     EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, cssFileCache, parsedCssSheetCache);
+                    long ct2 = System.currentTimeMillis();
+                    cssAccumMs += (ct2 - ct1);
                     String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag);
+                    long ct3 = System.currentTimeMillis();
+                    htmlAccumMs += (ct3 - ct2);
                     if (cancelFlag != null && cancelFlag.get()) {
                         return null;
                     }
@@ -400,6 +429,7 @@ public class EpubParser {
                 }
             }
 
+            long ptChapters = System.currentTimeMillis();
             // 6. Если оглавление TOC было пустым, генерируем базовое оглавление из глав
             if (tocTree.isEmpty()) {
                 for (int i = 0; i < chapters.size(); i++) {
@@ -416,6 +446,19 @@ public class EpubParser {
                     return null;
                 }
             }
+            long ptOff = System.currentTimeMillis();
+            com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG,
+                    "Parse breakdown: val=" + (ptVal - pt0)
+                            + ", opf=" + (ptOpf - ptVal)
+                            + ", toc=" + (ptToc - ptOpf)
+                            + ", split=" + (ptSplit - ptToc)
+                            + ", raw=" + rawAccumMs
+                            + ", css=" + cssAccumMs
+                            + ", html=" + htmlAccumMs
+                            + ", chLoop=" + (ptChapters - ptSplit)
+                            + ", off=" + (ptOff - ptChapters)
+                            + ", ch=" + chapters.size()
+                            + ", spine=" + chapterHrefs.size());
             rawHtmlCache.clear();
 
             result.chapters = chapters;
@@ -574,17 +617,55 @@ public class EpubParser {
         }
     }
 
+    private static final class AnchoredTocTarget {
+        final TocNode node;
+        final int anchorTagStart;
+        final String chapterText;
+        int visibleBefore;
+
+        AnchoredTocTarget(TocNode node, int anchorTagStart, String chapterText) {
+            this.node = node;
+            this.anchorTagStart = anchorTagStart;
+            this.chapterText = chapterText;
+        }
+    }
+
+    private static final class SliceAnchorBucket {
+        final String rawHtml;
+        final int sliceStart;
+        final int sliceEnd;
+        final List<AnchoredTocTarget> targets = new ArrayList<>();
+
+        SliceAnchorBucket(String rawHtml, int sliceStart, int sliceEnd) {
+            this.rawHtml = rawHtml;
+            this.sliceStart = sliceStart;
+            this.sliceEnd = sliceEnd;
+        }
+    }
+
     private static void resolveNodeOffsets(List<TocNode> nodes, List<ChapterData> chapters, List<String> spineHrefs, Map<Integer, String> rawHtmlCache,
                                            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (nodes == null || chapters == null || chapters.isEmpty()) return;
         if (cancelFlag != null && cancelFlag.get()) return;
         TocLookupIndex lookup = new TocLookupIndex(chapters, spineHrefs);
-        Map<String, Integer> sliceVisibleTotalCache = new HashMap<>();
-        resolveNodeOffsetsRecursive(nodes, chapters, lookup, rawHtmlCache, sliceVisibleTotalCache, cancelFlag);
+        Map<Integer, Map<String, Integer>> anchorMapsBySpineFile = new HashMap<>();
+        Map<String, SliceAnchorBucket> buckets = new HashMap<>();
+        resolveNodeOffsetsCollect(nodes, chapters, lookup, rawHtmlCache, anchorMapsBySpineFile, buckets, cancelFlag);
+        if (cancelFlag != null && cancelFlag.get()) return;
+        for (SliceAnchorBucket bucket : buckets.values()) {
+            if (cancelFlag != null && cancelFlag.get()) return;
+            resolveAnchoredSliceBucket(bucket);
+        }
     }
 
-    private static void resolveNodeOffsetsRecursive(List<TocNode> nodes, List<ChapterData> chapters, TocLookupIndex lookup, Map<Integer, String> rawHtmlCache,
-                                                    Map<String, Integer> sliceVisibleTotalCache, java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+    private static void resolveNodeOffsetsCollect(
+            List<TocNode> nodes,
+            List<ChapterData> chapters,
+            TocLookupIndex lookup,
+            Map<Integer, String> rawHtmlCache,
+            Map<Integer, Map<String, Integer>> anchorMapsBySpineFile,
+            Map<String, SliceAnchorBucket> buckets,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (nodes == null || chapters == null || chapters.isEmpty()) return;
 
         for (TocNode node : nodes) {
@@ -615,7 +696,17 @@ public class EpubParser {
                 int spineFileIndex = lookup.findSpineIdx(node.fileHref);
                 String rawHtml = (spineFileIndex >= 0) ? rawHtmlCache.get(spineFileIndex) : null;
                 if (rawHtml != null) {
-                    int anchorTagStart = findAnchorOffset(rawHtml, node.anchor);
+                    Map<String, Integer> anchorMap = anchorMapsBySpineFile.get(spineFileIndex);
+                    if (anchorMap == null) {
+                        anchorMap = EpubFormatting.buildAnchorOffsetMap(rawHtml);
+                        anchorMapsBySpineFile.put(spineFileIndex, anchorMap);
+                    }
+                    String cleanAnchor = node.anchor.trim();
+                    if (cleanAnchor.startsWith("#")) cleanAnchor = cleanAnchor.substring(1).trim();
+                    Integer mappedStart = !cleanAnchor.isEmpty()
+                            ? anchorMap.get(cleanAnchor.toLowerCase(java.util.Locale.US))
+                            : null;
+                    int anchorTagStart = (mappedStart != null) ? mappedStart : findAnchorOffset(rawHtml, node.anchor);
                     if (anchorTagStart >= 0 && anchorTagStart < rawHtml.length()) {
                         // Если один HTML-файл разбит по заголовкам h1/h2 на несколько глав — находим точный фрагмент!
                         if (candidates != null && candidates.size() > 1) {
@@ -637,9 +728,13 @@ public class EpubParser {
                         int localAnchorStart = anchorTagStart - sliceStart;
                         if (localAnchorStart > 0 && sliceStart < sliceEnd) {
                             String chText = cdMatched != null ? cdMatched.textContent : null;
-                            String totalCacheKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
-                            node.charOffset = estimateAnchorCharOffsetFast(
-                                    rawHtml, sliceStart, sliceEnd, anchorTagStart, chText, sliceVisibleTotalCache, totalCacheKey);
+                            String bucketKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
+                            SliceAnchorBucket bucket = buckets.get(bucketKey);
+                            if (bucket == null) {
+                                bucket = new SliceAnchorBucket(rawHtml, sliceStart, sliceEnd);
+                                buckets.put(bucketKey, bucket);
+                            }
+                            bucket.targets.add(new AnchoredTocTarget(node, anchorTagStart, chText));
                         }
                     }
                 }
@@ -647,9 +742,143 @@ public class EpubParser {
 
             node.hasChildren = (node.children != null && !node.children.isEmpty());
             if (node.children != null && !node.children.isEmpty()) {
-                resolveNodeOffsetsRecursive(node.children, chapters, lookup, rawHtmlCache, sliceVisibleTotalCache, cancelFlag);
+                resolveNodeOffsetsCollect(node.children, chapters, lookup, rawHtmlCache, anchorMapsBySpineFile, buckets, cancelFlag);
             }
         }
+    }
+
+    private static void resolveAnchoredSliceBucket(SliceAnchorBucket bucket) {
+        if (bucket == null || bucket.targets.isEmpty() || bucket.rawHtml == null) return;
+        String rawHtml = bucket.rawHtml;
+        int len = Math.min(bucket.sliceEnd, rawHtml.length());
+        int start = Math.max(0, bucket.sliceStart);
+        if (start == 0) {
+            int bodyStart = rawHtml.indexOf("<body");
+            if (bodyStart < 0) bodyStart = rawHtml.indexOf("<BODY");
+            if (bodyStart >= 0 && bodyStart < len) {
+                int gt = rawHtml.indexOf('>', bodyStart);
+                if (gt > bodyStart && gt < len) start = gt + 1;
+            }
+        }
+
+        List<AnchoredTocTarget> targets = bucket.targets;
+        if (targets.size() > 1) {
+            Collections.sort(targets, new java.util.Comparator<AnchoredTocTarget>() {
+                @Override
+                public int compare(AnchoredTocTarget a, AnchoredTocTarget b) {
+                    return Integer.compare(a.anchorTagStart, b.anchorTagStart);
+                }
+            });
+        }
+
+        int cursorIdx = 0;
+        int nTargets = targets.size();
+        while (cursorIdx < nTargets && targets.get(cursorIdx).anchorTagStart <= start) {
+            targets.get(cursorIdx).node.charOffset = 0;
+            cursorIdx++;
+        }
+        if (cursorIdx >= nTargets) return;
+
+        int visibleTotal = 0;
+        boolean inTag = false;
+        boolean prevSpace = true;
+        int i = start;
+        while (i < len) {
+            while (cursorIdx < nTargets && i >= targets.get(cursorIdx).anchorTagStart) {
+                targets.get(cursorIdx).visibleBefore = visibleTotal;
+                cursorIdx++;
+            }
+            if (!inTag && rawHtml.startsWith("<!--", i)) {
+                int endCom = rawHtml.indexOf("-->", i + 4);
+                i = (endCom >= 0 && endCom + 3 <= len) ? endCom + 3 : len;
+                continue;
+            }
+            char c = rawHtml.charAt(i);
+            if (c == '<') {
+                inTag = true;
+                if (i + 6 < len && (rawHtml.regionMatches(true, i, "<style", 0, 6) || rawHtml.regionMatches(true, i, "<script", 0, 7))) {
+                    String closeTag = rawHtml.regionMatches(true, i, "<style", 0, 6) ? "</style>" : "</script>";
+                    int endBlk = -1;
+                    for (int k = i + 6; k + closeTag.length() <= len; k++) {
+                        if (rawHtml.regionMatches(true, k, closeTag, 0, closeTag.length())) {
+                            endBlk = k + closeTag.length();
+                            break;
+                        }
+                    }
+                    if (endBlk > i) {
+                        i = endBlk;
+                        inTag = false;
+                        continue;
+                    }
+                }
+            } else if (c == '>') {
+                inTag = false;
+            } else if (!inTag) {
+                if (c <= ' ') {
+                    if (!prevSpace) {
+                        visibleTotal++;
+                        prevSpace = true;
+                    }
+                } else {
+                    visibleTotal++;
+                    prevSpace = false;
+                }
+            }
+            i++;
+        }
+        while (cursorIdx < nTargets) {
+            targets.get(cursorIdx).visibleBefore = visibleTotal;
+            cursorIdx++;
+        }
+
+        for (int t = 0; t < nTargets; t++) {
+            AnchoredTocTarget tgt = targets.get(t);
+            if (tgt.anchorTagStart <= start) continue;
+            tgt.node.charOffset = computeAnchorCharOffsetFromVisible(
+                    rawHtml, len, tgt.anchorTagStart, tgt.visibleBefore, visibleTotal, tgt.chapterText);
+        }
+    }
+
+    private static int computeAnchorCharOffsetFromVisible(
+            String rawHtml, int len, int anchorTagStart, int visibleBefore, int visibleTotal, String chapterText) {
+        if (visibleBefore < 40) return 0;
+        if (chapterText == null || chapterText.isEmpty()) {
+            return visibleBefore;
+        }
+        int chLen = chapterText.length();
+        int approx = (visibleTotal > 0)
+                ? (int) Math.round(((double) visibleBefore / (double) visibleTotal) * chLen)
+                : Math.min(visibleBefore, chLen - 1);
+        approx = Math.max(0, Math.min(approx, Math.max(0, chLen - 1)));
+
+        StringBuilder snippet = new StringBuilder(20);
+        boolean snInTag = false;
+        int snLimit = Math.min(len, anchorTagStart + 500);
+        for (int k = anchorTagStart; k < snLimit && snippet.length() < 16; k++) {
+            char ch = rawHtml.charAt(k);
+            if (ch == '<') {
+                snInTag = true;
+            } else if (ch == '>') {
+                snInTag = false;
+            } else if (!snInTag && ch > ' ' && ch != '&' && ch != ';') {
+                if (snippet.length() > 0 || Character.isLetterOrDigit(ch)) {
+                    snippet.append(ch);
+                }
+            } else if (!snInTag && ch <= ' ' && snippet.length() > 0 && snippet.charAt(snippet.length() - 1) != ' ') {
+                snippet.append(' ');
+            }
+        }
+        String probe = snippet.toString().trim();
+        if (probe.length() >= 4) {
+            int winStart = Math.max(0, approx - 1500);
+            int winEnd = Math.min(chLen, approx + 1500);
+            int hit = chapterText.indexOf(probe, winStart);
+            if (hit >= winStart && hit < winEnd) {
+                int lineStart = chapterText.lastIndexOf('\n', hit);
+                return (lineStart >= 0) ? (lineStart + 1) : 0;
+            }
+        }
+        return approx;
     }
 
     private static boolean hrefsExactOrSuffixMatch(String a, String b) {
@@ -708,7 +937,7 @@ public class EpubParser {
         List<HeadingPos> headings = new ArrayList<>();
         while (m.find()) {
             if (cancelFlag != null && cancelFlag.get()) return list;
-            String titleText = cleanHtmlText(m.group(2)).replaceAll("\\s+", " ").trim();
+            String titleText = P_WHITESPACE_RUN.matcher(cleanHtmlText(m.group(2))).replaceAll(" ").trim();
             if (!titleText.isEmpty() && titleText.length() < 120) {
                 headings.add(new HeadingPos(m.start(), titleText));
             }
@@ -757,133 +986,6 @@ public class EpubParser {
             }
         }
         return list;
-    }
-
-    /**
-     * Быстрый расчёт точного символьного смещения якоря внутри уже распарсенного текста главы
-     * без повторного вызова EpubFormatting.extractRichHtmlText (пропорция видимого текста + привязка к абзацу).
-     */
-    private static int estimateAnchorCharOffsetFast(String rawHtml, int sliceStart, int sliceEnd, int anchorTagStart, String chapterText) {
-        return estimateAnchorCharOffsetFast(rawHtml, sliceStart, sliceEnd, anchorTagStart, chapterText, null, null);
-    }
-
-    private static int estimateAnchorCharOffsetFast(
-            String rawHtml,
-            int sliceStart,
-            int sliceEnd,
-            int anchorTagStart,
-            String chapterText,
-            Map<String, Integer> sliceVisibleTotalCache,
-            String totalCacheKey) {
-        if (rawHtml == null || anchorTagStart <= sliceStart) return 0;
-        int len = Math.min(sliceEnd, rawHtml.length());
-        int start = Math.max(0, sliceStart);
-        if (start == 0) {
-            int bodyStart = rawHtml.indexOf("<body");
-            if (bodyStart < 0) bodyStart = rawHtml.indexOf("<BODY");
-            if (bodyStart >= 0 && bodyStart < len) {
-                int gt = rawHtml.indexOf('>', bodyStart);
-                if (gt > bodyStart && gt < len) start = gt + 1;
-            }
-        }
-        if (anchorTagStart <= start) return 0;
-
-        Integer cachedTotalObj = (sliceVisibleTotalCache != null && totalCacheKey != null)
-                ? sliceVisibleTotalCache.get(totalCacheKey) : null;
-        int scanEnd = (cachedTotalObj != null) ? Math.min(len, anchorTagStart) : len;
-
-        int visibleBefore = 0;
-        int visibleTotal = 0;
-        boolean inTag = false;
-        boolean prevSpace = true;
-        int i = start;
-        while (i < scanEnd) {
-            if (!inTag && rawHtml.startsWith("<!--", i)) {
-                int endCom = rawHtml.indexOf("-->", i + 4);
-                i = (endCom >= 0 && endCom + 3 <= scanEnd) ? endCom + 3 : scanEnd;
-                continue;
-            }
-            char c = rawHtml.charAt(i);
-            if (c == '<') {
-                inTag = true;
-                if (i + 6 < scanEnd && (rawHtml.regionMatches(true, i, "<style", 0, 6) || rawHtml.regionMatches(true, i, "<script", 0, 7))) {
-                    String closeTag = rawHtml.regionMatches(true, i, "<style", 0, 6) ? "</style>" : "</script>";
-                    int endBlk = -1;
-                    for (int k = i + 6; k + closeTag.length() <= scanEnd; k++) {
-                        if (rawHtml.regionMatches(true, k, closeTag, 0, closeTag.length())) {
-                            endBlk = k + closeTag.length();
-                            break;
-                        }
-                    }
-                    if (endBlk > i) {
-                        i = endBlk;
-                        inTag = false;
-                        continue;
-                    }
-                }
-            } else if (c == '>') {
-                inTag = false;
-            } else if (!inTag) {
-                if (c <= ' ') {
-                    if (!prevSpace) {
-                        visibleTotal++;
-                        if (i < anchorTagStart) visibleBefore++;
-                        prevSpace = true;
-                    }
-                } else {
-                    visibleTotal++;
-                    if (i < anchorTagStart) visibleBefore++;
-                    prevSpace = false;
-                }
-            }
-            i++;
-        }
-
-        if (cachedTotalObj != null) {
-            visibleTotal = cachedTotalObj;
-        } else if (sliceVisibleTotalCache != null && totalCacheKey != null) {
-            sliceVisibleTotalCache.put(totalCacheKey, visibleTotal);
-        }
-
-        if (visibleBefore < 40) return 0;
-        if (chapterText == null || chapterText.isEmpty()) {
-            return visibleBefore;
-        }
-        int chLen = chapterText.length();
-        int approx = (visibleTotal > 0)
-                ? (int) Math.round(((double) visibleBefore / (double) visibleTotal) * chLen)
-                : Math.min(visibleBefore, chLen - 1);
-        approx = Math.max(0, Math.min(approx, Math.max(0, chLen - 1)));
-
-        // Точная привязка к началу строки по текстовому сниппету сразу после якоря
-        StringBuilder snippet = new StringBuilder(20);
-        boolean snInTag = false;
-        int snLimit = Math.min(len, anchorTagStart + 500);
-        for (int k = anchorTagStart; k < snLimit && snippet.length() < 16; k++) {
-            char ch = rawHtml.charAt(k);
-            if (ch == '<') {
-                snInTag = true;
-            } else if (ch == '>') {
-                snInTag = false;
-            } else if (!snInTag && ch > ' ' && ch != '&' && ch != ';') {
-                if (snippet.length() > 0 || Character.isLetterOrDigit(ch)) {
-                    snippet.append(ch);
-                }
-            } else if (!snInTag && ch <= ' ' && snippet.length() > 0 && snippet.charAt(snippet.length() - 1) != ' ') {
-                snippet.append(' ');
-            }
-        }
-        String probe = snippet.toString().trim();
-        if (probe.length() >= 4) {
-            int winStart = Math.max(0, approx - 1500);
-            int winEnd = Math.min(chLen, approx + 1500);
-            int hit = chapterText.indexOf(probe, winStart);
-            if (hit >= winStart && hit < winEnd) {
-                int lineStart = chapterText.lastIndexOf('\n', hit);
-                return (lineStart >= 0) ? (lineStart + 1) : 0;
-            }
-        }
-        return approx;
     }
 
     /**
@@ -981,7 +1083,9 @@ public class EpubParser {
                 return null;
             }
             is = zip.getInputStream(entry);
-            return readStreamToString(is);
+            long sz = entry.getSize();
+            int hint = (sz > 0 && sz <= ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES) ? (int) sz : -1;
+            return ArchiveSafetyGuard.readStreamToStringBounded(is, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES, hint);
         } catch (Exception e) {
             return null;
         } finally {
@@ -1065,25 +1169,41 @@ public class EpubParser {
     }
 
     private static String extractXmlTagAttr(String attrs, String attrName) {
-        if (attrs == null || attrs.isEmpty() || attrName == null) return null;
-        Pattern p = Pattern.compile("(?:^|\\s)" + Pattern.quote(attrName) + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-        Matcher m = p.matcher(attrs);
-        if (m.find()) {
-            return m.group(1) != null ? m.group(1) : m.group(2);
+        return EpubFormatting.extractAttr(attrs, attrName);
+    }
+
+    private static String readSanitizedOpfXml(ZipFile zip, String opfPath) {
+        ZipEntry opfEntry = findZipEntry(zip, opfPath);
+        if (opfEntry == null) return null;
+        InputStream is = null;
+        try {
+            if (!ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(opfEntry, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES)) {
+                return null;
+            }
+            is = zip.getInputStream(opfEntry);
+            long sz = opfEntry.getSize();
+            int hint = (sz > 0 && sz <= ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES) ? (int) sz : -1;
+            return ArchiveSafetyGuard.sanitizeXmlAgainstXxe(
+                    ArchiveSafetyGuard.readStreamToStringBounded(is, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES, hint));
+        } catch (Exception e) {
+            Log.w(TAG, "Error reading OPF", e);
+            return null;
+        } finally {
+            if (is != null) {
+                closeQuietly(is);
+            }
         }
-        return null;
     }
 
     private static List<SpineItem> parseOpfSpineDetailed(ZipFile zip, String opfPath, String baseDir, Map<String, String> outManifestMap) {
+        String opfXml = readSanitizedOpfXml(zip, opfPath);
+        if (opfXml == null) return new ArrayList<>();
+        return parseOpfSpineDetailedFromXml(opfXml, baseDir, outManifestMap);
+    }
+
+    private static List<SpineItem> parseOpfSpineDetailedFromXml(String opfXml, String baseDir, Map<String, String> outManifestMap) {
         List<SpineItem> result = new ArrayList<>();
-        ZipEntry opfEntry = findZipEntry(zip, opfPath);
-        if (opfEntry == null) return result;
-
-        InputStream is = null;
         try {
-            is = zip.getInputStream(opfEntry);
-            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
-
             // Сопоставление id -> href из <manifest> независимо от порядка атрибутов
             Matcher m = P_OPF_ITEM.matcher(opfXml);
             while (m.find()) {
@@ -1120,21 +1240,13 @@ public class EpubParser {
             }
         } catch (Exception e) {
             Log.w(TAG, "Error reading OPF spine", e);
-        } finally {
-            if (is != null) {
-                closeQuietly(is);
-            }
         }
         return result;
     }
 
-    private static String findNcxPathFromOpf(ZipFile zip, String opfPath, String baseDir) {
-        ZipEntry opfEntry = findZipEntry(zip, opfPath);
-        if (opfEntry == null) return null;
-        InputStream is = null;
+    private static String findNcxPathFromOpfXml(String opfXml, String baseDir) {
+        if (opfXml == null) return null;
         try {
-            is = zip.getInputStream(opfEntry);
-            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
             Matcher m = P_OPF_ITEM.matcher(opfXml);
             String fallbackNcxHref = null;
             while (m.find()) {
@@ -1153,26 +1265,33 @@ public class EpubParser {
                 return resolveZipPath(baseDir, fallbackNcxHref);
             }
         } catch (Exception ignored) {
-        } finally {
-            if (is != null) {
-                closeQuietly(is);
-            }
         }
         return null;
     }
 
-    private static String findNavPathFromOpf(ZipFile zip, String opfPath, String baseDir) {
-        ZipEntry opfEntry = findZipEntry(zip, opfPath);
-        if (opfEntry == null) return null;
-        InputStream is = null;
+    private static boolean hasSpaceTokenIgnoreCase(String s, String token) {
+        if (s == null || s.isEmpty()) return false;
+        int len = s.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && s.charAt(i) <= ' ') i++;
+            int st = i;
+            while (i < len && s.charAt(i) > ' ') i++;
+            if (i - st == token.length() && s.regionMatches(true, st, token, 0, token.length())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String findNavPathFromOpfXml(String opfXml, String baseDir) {
+        if (opfXml == null) return null;
         try {
-            is = zip.getInputStream(opfEntry);
-            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
             Matcher m = P_OPF_ITEM.matcher(opfXml);
             while (m.find()) {
                 String attrs = m.group(1);
                 String props = extractXmlTagAttr(attrs, "properties");
-                if (props != null && props.matches("(?is).*\\bnav\\b.*")) {
+                if (hasSpaceTokenIgnoreCase(props, "nav")) {
                     String href = extractXmlTagAttr(attrs, "href");
                     if (href != null && !href.isEmpty()) {
                         return resolveZipPath(baseDir, href);
@@ -1180,21 +1299,18 @@ public class EpubParser {
                 }
             }
         } catch (Exception ignored) {
-        } finally {
-            if (is != null) {
-                closeQuietly(is);
-            }
         }
         return null;
     }
 
     public static String findCoverImageFromOpf(ZipFile zip, String opfPath, String baseDir) {
-        ZipEntry opfEntry = findZipEntry(zip, opfPath);
-        if (opfEntry == null) return null;
-        InputStream is = null;
+        String opfXml = readSanitizedOpfXml(zip, opfPath);
+        return findCoverImageFromOpfXml(opfXml, baseDir);
+    }
+
+    private static String findCoverImageFromOpfXml(String opfXml, String baseDir) {
+        if (opfXml == null) return null;
         try {
-            is = zip.getInputStream(opfEntry);
-            String opfXml = ArchiveSafetyGuard.sanitizeXmlAgainstXxe(readStreamToString(is));
             Map<String, String> idToHref = new HashMap<>();
             String coverPropHref = null;
             String coverIdHref = null;
@@ -1240,10 +1356,6 @@ public class EpubParser {
                 return resolveZipPath(baseDir, coverIdHref);
             }
         } catch (Exception ignored) {
-        } finally {
-            if (is != null) {
-                closeQuietly(is);
-            }
         }
         return null;
     }
@@ -1676,78 +1788,88 @@ public class EpubParser {
                 baseDir = chapterFileHref.substring(0, chapterFileHref.lastIndexOf('/') + 1);
             }
 
-            // 1. Удаление HTML-комментариев и <head>, <style>, <script>
-            String text = html.replaceAll("(?s)<!--.*?-->", "");
-            text = text.replaceAll("(?is)<(script|style|head).*?>.*?</\\1>", "");
+            String text = html;
+            boolean hasHtmlSyntax = html.indexOf('<') >= 0 || html.indexOf('>') >= 0;
+            if (hasHtmlSyntax) {
+                // 1. Удаление HTML-комментариев и <head>, <style>, <script>
+                text = P_CLEAN_COMMENTS.matcher(text).replaceAll("");
+                text = P_CLEAN_HEAD_BLOCK.matcher(text).replaceAll("");
 
-            // 1.1 Преобразование тегов изображений <img> и <image> (SVG) в маркеры
-            Matcher mImg = P_IMG_TAG.matcher(text);
-            StringBuffer sbImg = new StringBuffer();
-            while (mImg.find()) {
-                String rawSrc = mImg.group(1);
-                String resolved = resolveZipPath(baseDir, rawSrc);
-                if (!resolved.isEmpty()) {
-                    mImg.appendReplacement(sbImg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
-                } else {
-                    mImg.appendReplacement(sbImg, "");
+                // 1.1 Преобразование тегов изображений <img> и <image> (SVG) в маркеры
+                if (text.indexOf("<img") >= 0 || text.indexOf("<IMG") >= 0) {
+                    Matcher mImg = P_IMG_TAG.matcher(text);
+                    StringBuffer sbImg = new StringBuffer();
+                    while (mImg.find()) {
+                        String rawSrc = mImg.group(1);
+                        String resolved = resolveZipPath(baseDir, rawSrc);
+                        if (!resolved.isEmpty()) {
+                            mImg.appendReplacement(sbImg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
+                        } else {
+                            mImg.appendReplacement(sbImg, "");
+                        }
+                    }
+                    mImg.appendTail(sbImg);
+                    text = sbImg.toString();
                 }
-            }
-            mImg.appendTail(sbImg);
-            text = sbImg.toString();
 
-            Matcher mSvg = P_SVG_IMAGE_TAG.matcher(text);
-            StringBuffer sbSvg = new StringBuffer();
-            while (mSvg.find()) {
-                String rawSrc = mSvg.group(1);
-                String resolved = resolveZipPath(baseDir, rawSrc);
-                if (!resolved.isEmpty()) {
-                    mSvg.appendReplacement(sbSvg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
-                } else {
-                    mSvg.appendReplacement(sbSvg, "");
+                if (text.indexOf("<image") >= 0 || text.indexOf("<IMAGE") >= 0) {
+                    Matcher mSvg = P_SVG_IMAGE_TAG.matcher(text);
+                    StringBuffer sbSvg = new StringBuffer();
+                    while (mSvg.find()) {
+                        String rawSrc = mSvg.group(1);
+                        String resolved = resolveZipPath(baseDir, rawSrc);
+                        if (!resolved.isEmpty()) {
+                            mSvg.appendReplacement(sbSvg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
+                        } else {
+                            mSvg.appendReplacement(sbSvg, "");
+                        }
+                    }
+                    mSvg.appendTail(sbSvg);
+                    text = sbSvg.toString();
                 }
+
+                // 2. Маркировка явных смысловых разделителей секций
+                text = P_CLEAN_HR.matcher(text).replaceAll("\n___SECTION_BREAK___\n");
+                text = P_CLEAN_EMPTY_SEP_P.matcher(text).replaceAll("\n___SECTION_BREAK___\n");
+
+                // 2.1 Удаляем дублирующиеся ссылки-заглушки (1, 2, 3...) в служебных блоках <div class="toc">
+                text = EpubFormatting.stripBrokenTocFootnoteStubs(text);
+
+                // 2.2 Нормализация ссылок-сносок (<a href="...#id">1</a>, <sup><a...>1</a></sup>, [<a...>1</a>]) в токены [1] / [*]
+                text = normalizeInlineFootnoteLinks(text);
+
+                // 3. Замена тегов переноса строк, ячеек таблиц и структурных блоков
+                text = P_CLEAN_BR.matcher(text).replaceAll("\n");
+                text = P_CLEAN_TD_TH.matcher(text).replaceAll("  ");
+                text = P_CLEAN_BLOCK_TAGS.matcher(text).replaceAll("\n");
+
+                // 4. Безопасное удаление всех остальных HTML-тегов с сохранением внутреннего текста
+                text = P_CLEAN_ANY_TAG.matcher(text).replaceAll("");
+
+                // 5. Очистка случайных изолированных осколков неполных тегов на границах
+                text = P_CLEAN_TRAIL_TAG.matcher(text).replaceAll("");
+                text = P_CLEAN_LEAD_TAG.matcher(text).replaceAll("");
             }
-            mSvg.appendTail(sbSvg);
-            text = sbSvg.toString();
-
-            // 2. Маркировка явных смысловых разделителей секций
-            text = text.replaceAll("(?i)<hr\\s*/?>", "\n___SECTION_BREAK___\n");
-            text = text.replaceAll("(?i)<p[^>]*>(\\s*|&nbsp;|<br\\s*/?>|\\*\\s*\\*\\s*\\*)</p>", "\n___SECTION_BREAK___\n");
-
-            // 2.1 Удаляем дублирующиеся ссылки-заглушки (1, 2, 3...) в служебных блоках <div class="toc">
-            text = EpubFormatting.stripBrokenTocFootnoteStubs(text);
-
-            // 2.2 Нормализация ссылок-сносок (<a href="...#id">1</a>, <sup><a...>1</a></sup>, [<a...>1</a>]) в токены [1] / [*]
-            text = normalizeInlineFootnoteLinks(text);
-
-            // 3. Замена тегов переноса строк, ячеек таблиц и структурных блоков
-            text = text.replaceAll("(?i)<br\\s*/?>", "\n");
-            text = text.replaceAll("(?i)</(?:td|th)>", "  ");
-            text = text.replaceAll("(?i)</?(?:p|div|h[1-6]|li|blockquote|tr|caption|section|article|header|footer|aside|dd)[^>]*>", "\n");
-
-            // 4. Безопасное удаление всех остальных HTML-тегов с сохранением внутреннего текста
-            text = text.replaceAll("<[^>]+>", "");
-
-            // 5. Очистка случайных изолированных осколков неполных тегов на границах
-            text = text.replaceAll("<[^>]*$", "");
-            text = text.replaceAll("^[^<]*>", "");
 
             // 9. Тотальное удаление некорректных символов [OBJ], BOM, мягких переносов и непечатных кодов
-            text = text.replace("\uFFFC", ""); // Object Replacement Character ([OBJ])
-            text = text.replace("\uFFFD", ""); // Unicode Replacement Character
-            text = text.replace("\uFEFF", ""); // Byte Order Mark
-            text = text.replace("\u200B", ""); // Zero-width space
-            text = text.replace("\u200C", ""); // Zero-width non-joiner
-            text = text.replace("\u200D", ""); // Zero-width joiner
-            text = text.replace("\u00AD", ""); // Soft hyphen
+            if (text.indexOf('\uFFFC') >= 0) text = text.replace("\uFFFC", "");
+            if (text.indexOf('\uFFFD') >= 0) text = text.replace("\uFFFD", "");
+            if (text.indexOf('\uFEFF') >= 0) text = text.replace("\uFEFF", "");
+            if (text.indexOf('\u200B') >= 0) text = text.replace("\u200B", "");
+            if (text.indexOf('\u200C') >= 0) text = text.replace("\u200C", "");
+            if (text.indexOf('\u200D') >= 0) text = text.replace("\u200D", "");
+            if (text.indexOf('\u00AD') >= 0) text = text.replace("\u00AD", "");
 
             // 10. Декодирование типографических сущностей HTML (общий декодер без двойного раскрытия &amp;)
-            text = EpubFormatting.decodeCommonNamedEntities(text);
+            if (text.indexOf('&') >= 0) {
+                text = EpubFormatting.decodeCommonNamedEntities(text);
 
-            // Числовые сущности &#...;
-            if (text.contains("&#")) {
-                text = decodeNumericEntities(text);
+                // Числовые сущности &#...;
+                if (text.contains("&#")) {
+                    text = decodeNumericEntities(text);
+                }
+                text = text.replace("&amp;", "&");
             }
-            text = text.replace("&amp;", "&");
 
             // 11. Построчная сборка текста с аккуратными книжными межстрочными отступами
             String[] lines = text.split("\n");

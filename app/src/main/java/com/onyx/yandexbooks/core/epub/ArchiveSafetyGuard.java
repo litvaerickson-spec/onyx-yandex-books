@@ -32,6 +32,8 @@ public final class ArchiveSafetyGuard {
     public static final long MAX_FONT_ENTRY_BYTES = 6L * 1024L * 1024L;
     public static final long MAX_IMAGE_ENTRY_BYTES = 20L * 1024L * 1024L;
     public static final long MAX_COMPRESSION_RATIO = 120L;
+    private static final java.nio.charset.Charset UTF_8 = java.nio.charset.Charset.forName("UTF-8");
+    private static final java.nio.charset.Charset ISO_8859_1 = java.nio.charset.Charset.forName("ISO-8859-1");
 
     private static final Pattern UNSAFE_DOCTYPE_BLOCK =
             Pattern.compile("(?is)<!DOCTYPE\\b[^\\[>]*\\[.*?\\]\\s*>");
@@ -136,10 +138,15 @@ public final class ArchiveSafetyGuard {
     }
 
     public static byte[] readStreamBounded(InputStream is, int maxBytes) throws IOException {
+        return readStreamBounded(is, maxBytes, -1);
+    }
+
+    public static byte[] readStreamBounded(InputStream is, int maxBytes, int sizeHint) throws IOException {
         if (is == null || maxBytes <= 0) {
             return new byte[0];
         }
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(32768, maxBytes));
+        int initCap = (sizeHint > 0 && sizeHint <= maxBytes) ? sizeHint : Math.min(32768, maxBytes);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(initCap);
         byte[] buf = new byte[16384];
         int total = 0;
         int n;
@@ -154,8 +161,36 @@ public final class ArchiveSafetyGuard {
     }
 
     public static String readStreamToStringBounded(InputStream is, int maxBytes) throws IOException {
-        byte[] data = readStreamBounded(is, maxBytes);
+        return readStreamToStringBounded(is, maxBytes, -1);
+    }
+
+    public static String readStreamToStringBounded(InputStream is, int maxBytes, int sizeHint) throws IOException {
+        byte[] data = readStreamBounded(is, maxBytes, sizeHint);
         return decodeTextBytes(data);
+    }
+
+    private static boolean containsAsciiIgnoreCase(byte[] data, int len, String needleLower) {
+        int nLen = needleLower.length();
+        if (nLen == 0 || len < nLen) return false;
+        char first = needleLower.charAt(0);
+        int limit = len - nLen;
+        for (int i = 0; i <= limit; i++) {
+            int b = data[i] & 0xFF;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (b == first) {
+                boolean ok = true;
+                for (int k = 1; k < nLen; k++) {
+                    int bk = data[i + k] & 0xFF;
+                    if (bk >= 'A' && bk <= 'Z') bk += 32;
+                    if (bk != needleLower.charAt(k)) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) return true;
+            }
+        }
+        return false;
     }
 
     public static String decodeTextBytes(byte[] data) {
@@ -177,29 +212,34 @@ public final class ArchiveSafetyGuard {
                 charset = utf16NoBom;
             } else {
                 int probeLen = Math.min(data.length, 1024);
-                String probe = new String(data, 0, probeLen, java.nio.charset.Charset.forName("ISO-8859-1"));
-                Matcher m = HTML_XML_CHARSET_PATTERN.matcher(probe);
-                while (m.find()) {
-                    String cand = m.group(1);
-                    if (cand != null) {
-                        String trimmed = cand.trim();
-                        try {
-                            if (java.nio.charset.Charset.isSupported(trimmed)) {
-                                charset = trimmed;
-                                break;
+                if (containsAsciiIgnoreCase(data, probeLen, "charset")
+                        || containsAsciiIgnoreCase(data, probeLen, "encoding")) {
+                    String probe = new String(data, 0, probeLen, ISO_8859_1);
+                    Matcher m = HTML_XML_CHARSET_PATTERN.matcher(probe);
+                    while (m.find()) {
+                        String cand = m.group(1);
+                        if (cand != null) {
+                            String trimmed = cand.trim();
+                            try {
+                                if (java.nio.charset.Charset.isSupported(trimmed)) {
+                                    charset = trimmed;
+                                    break;
+                                }
+                            } catch (Throwable ignored) {
+                                // Ignore malformed charset token
                             }
-                        } catch (Throwable ignored) {
-                            // Ignore malformed charset token
                         }
                     }
                 }
             }
         }
         try {
-            String text = new String(data, offset, data.length - offset, charset);
+            String text = "UTF-8".equals(charset)
+                    ? new String(data, offset, data.length - offset, UTF_8)
+                    : new String(data, offset, data.length - offset, charset);
             return text.startsWith("\uFEFF") ? text.substring(1) : text;
         } catch (Throwable ignored) {
-            return new String(data, offset, data.length - offset, java.nio.charset.Charset.forName("UTF-8"));
+            return new String(data, offset, data.length - offset, UTF_8);
         }
     }
 

@@ -4078,7 +4078,7 @@ def test_v202_beta_catalog_popups_perf():
     # 5. Ускорение открытия книг: EpubParser, CacheManager, ReaderActivity
     ep = rd(jb + "core/epub/EpubParser.java")
     cm = rd(jb + "core/storage/CacheManager.java")
-    assert "estimateAnchorCharOffsetFast" in ep
+    assert ("resolveAnchoredSliceBucket" in ep or "estimateAnchorCharOffsetFast" in ep)
     assert "new String(buf, 0, offset" in cm and "fis.read(buf" in cm
     assert "isChapterCacheValid" in cm
     assert "1200" in ra
