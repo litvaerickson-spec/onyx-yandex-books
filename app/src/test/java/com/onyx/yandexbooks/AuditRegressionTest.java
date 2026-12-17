@@ -13,6 +13,7 @@ import com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator;
 import com.onyx.yandexbooks.core.sync.ProgressOutboxController;
 import com.onyx.yandexbooks.core.sync.SyncEngineFSM;
 import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
+import com.onyx.yandexbooks.core.ui.CoverLoader;
 import com.onyx.yandexbooks.core.typography.TextPaginator;
 import com.onyx.yandexbooks.core.typography.TypographyConfig;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
@@ -380,5 +381,26 @@ class AuditRegressionTest {
                 SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "24|8|12|4|20|1|0|0|0", "24|8|12|4|20|1|0|0|0"));
         assertFalse(SyncOrchestrator.shouldUpgradeActionToFullSync(
                 SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "24|8|12|4|20|1|0|0|0", null));
+    }
+
+    @Test
+    void persistentCoverCopyAtomicWritesAndReplacesWithoutCorruption(@TempDir Path tempDir) throws Exception {
+        File src = tempDir.resolve("src.jpg").toFile();
+        File dst = tempDir.resolve("nested/cached_books/b_1/cover.jpg").toFile();
+        byte[] payload1 = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x01, 0x02};
+        try (FileOutputStream fos = new FileOutputStream(src)) {
+            fos.write(payload1);
+        }
+        assertTrue(CoverLoader.copyFileAtomic(src, dst));
+        assertTrue(dst.exists());
+        assertEquals(payload1.length, dst.length());
+
+        byte[] payload2 = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x09, 0x08, 0x07};
+        try (FileOutputStream fos = new FileOutputStream(src)) {
+            fos.write(payload2);
+        }
+        assertTrue(CoverLoader.copyFileAtomic(src, dst));
+        assertEquals(payload2.length, dst.length());
+        assertFalse(CoverLoader.copyFileAtomic(tempDir.resolve("missing.jpg").toFile(), dst));
     }
 }

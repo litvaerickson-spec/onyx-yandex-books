@@ -1250,13 +1250,18 @@ public class CacheManager {
                             }
                         });
 
-                        // Фаза 2 (фоновая): сноски, встроенные шрифты и экспорт в /sdcard/Books/YandexBooks/
+                        // Фаза 2 (фоновая): сноски, встроенные шрифты, сохранение обложки для офлайна и экспорт в /sdcard/Books/YandexBooks/
                         if (finalChapters != null && !finalChapters.isEmpty() && isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
                             scheduleBackgroundExtrasExtraction(bookUuid, downloadedFile, parsedRef.chapters, startEpoch, myGen, cancelFlag);
                             backgroundMaintExecutor.execute(new Runnable() {
                                 @Override
                                 public void run() {
                                     if (getDeleteEpoch(bookUuid) == startEpoch && downloadedFile.exists()) {
+                                        Book meta = dbHelper.getBookByUuid(bookUuid);
+                                        com.onyx.yandexbooks.core.ui.CoverLoader.getInstance(context)
+                                                .ensurePersistentCoverForDownloadedBook(
+                                                        bookUuid,
+                                                        meta != null ? meta.getCoverUrl() : null);
                                         exportToPublicBooksDir(downloadedFile, bookUuid, bookTitle);
                                     }
                                 }
@@ -2254,6 +2259,133 @@ public class CacheManager {
         }
     }
 
+    /** Возвращает постоянную папку книги в filesDir/cached_books/<safeUuid>. */
+    public static File resolveBookStorageDir(Context context, String bookUuid) {
+        String safe = (bookUuid != null) ? bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") : "unknown";
+        return new File(new File(context.getFilesDir(), "cached_books"), safe);
+    }
+
+    /** Возвращает путь постоянной обложки для скачанной книги (filesDir/cached_books/<uuid>/cover.jpg). */
+    public static File resolvePersistentCoverFile(Context context, String bookUuid) {
+        return new File(resolveBookStorageDir(context, bookUuid), "cover.jpg");
+    }
+
+    /**
+     * Извлекает встроенную обложку из скачанного FB2/EPUB в файл destFile (без использования общего imageCache).
+     */
+    public static boolean extractEmbeddedCoverToFile(Context context, String bookUuid, File destFile) {
+        if (context == null || bookUuid == null || bookUuid.isEmpty() || destFile == null) {
+            return false;
+        }
+        File bookDir = resolveBookStorageDir(context, bookUuid);
+        if (!bookDir.exists() || !bookDir.isDirectory()) {
+            return false;
+        }
+        String fb2CoverRef = AtomicFileCompat.readUtf8(new File(bookDir, "fb2_cover.txt"), 1024);
+        if (fb2CoverRef != null && fb2CoverRef.trim().startsWith("fb2_bin:")) {
+            File fb2Img = resolveFb2BinaryFileInDir(bookDir, fb2CoverRef.trim());
+            if (fb2Img != null && fb2Img.exists() && fb2Img.length() > 0 && isValidImageFile(fb2Img)) {
+                return com.onyx.yandexbooks.core.ui.CoverLoader.copyFileAtomic(fb2Img, destFile);
+            }
+        }
+        File epubFile = new File(bookDir, "book.epub");
+        if (!epubFile.exists() || epubFile.length() == 0) {
+            return false;
+        }
+        String epubCoverHint = AtomicFileCompat.readUtf8(new File(bookDir, "epub_cover.txt"), 1024);
+        ZipFile zip = null;
+        try {
+            zip = EpubParser.openZipFileSafe(epubFile);
+            com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.validateZipArchive(zip);
+            ZipEntry entry = null;
+            if (epubCoverHint != null && !epubCoverHint.trim().isEmpty()) {
+                entry = findZipEntryCaseInsensitive(zip, epubCoverHint.trim());
+            }
+            if (entry == null) {
+                Enumeration<? extends ZipEntry> en = zip.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry ze = en.nextElement();
+                    String name = ze.getName().toLowerCase(java.util.Locale.US);
+                    if ((name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png"))
+                            && name.contains("cover")) {
+                        entry = ze;
+                        break;
+                    }
+                }
+            }
+            if (entry == null || !com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.isEntrySafeForSizeAndRatio(
+                    entry, com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.MAX_IMAGE_ENTRY_BYTES)) {
+                return false;
+            }
+            File parent = destFile.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                return false;
+            }
+            File tmp = new File(parent, destFile.getName() + ".tmp." + Thread.currentThread().getId());
+            InputStream zin = null;
+            FileOutputStream zout = null;
+            try {
+                zin = zip.getInputStream(entry);
+                zout = new FileOutputStream(tmp);
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = zin.read(buf)) > 0) {
+                    zout.write(buf, 0, n);
+                }
+                zout.flush();
+                zout.close();
+                zout = null;
+                if (isValidImageFile(tmp)) {
+                    if (destFile.exists() && !destFile.delete()) {
+                        com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+                        return false;
+                    }
+                    if (tmp.renameTo(destFile)) {
+                        return true;
+                    }
+                }
+            } finally {
+                if (zout != null) com.onyx.yandexbooks.core.util.IoQuietly.close(zout);
+                if (zin != null) com.onyx.yandexbooks.core.util.IoQuietly.close(zin);
+                if (tmp.exists()) com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (zip != null) {
+                com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
+            }
+        }
+        return false;
+    }
+
+    private static ZipEntry findZipEntryCaseInsensitive(ZipFile zip, String zipPath) {
+        ZipEntry direct = zip.getEntry(zipPath);
+        if (direct != null) return direct;
+        String cleanTarget = zipPath.toLowerCase(java.util.Locale.US);
+        String targetFileName = cleanTarget.contains("/") ? cleanTarget.substring(cleanTarget.lastIndexOf('/') + 1) : cleanTarget;
+        Enumeration<? extends ZipEntry> en = zip.entries();
+        while (en.hasMoreElements()) {
+            ZipEntry ze = en.nextElement();
+            String name = ze.getName().toLowerCase(java.util.Locale.US);
+            if (name.equals(cleanTarget) || name.endsWith("/" + cleanTarget) || name.endsWith("/" + targetFileName)) {
+                return ze;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isValidImageFile(File imgFile) {
+        if (imgFile == null || !imgFile.exists() || imgFile.length() == 0) return false;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(imgFile.getAbsolutePath(), opts);
+            return opts.outWidth > 0 && opts.outHeight > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public Bitmap getCoverBitmap(String bookUuid, int reqWidth, int reqHeight) {
         if (bookUuid == null) return null;
         String key = bookUuid + ":__cover__";
@@ -2262,9 +2394,12 @@ public class CacheManager {
             return cached;
         }
 
-        // 1. Проверяем локальный кэш обложек на диске (book_covers/ — единая папка с CoverLoader)
+        // 1. Проверяем постоянную обложку в папке книги (filesDir) и временный кэш (book_covers/ в cacheDir)
         String safeUuid = bookUuid.replaceAll("[^A-Za-z0-9._-]", "_");
-        File diskCover = new File(context.getCacheDir(), "book_covers/" + safeUuid + ".jpg");
+        File diskCover = resolvePersistentCoverFile(context, bookUuid);
+        if (!diskCover.exists() || diskCover.length() == 0) {
+            diskCover = new File(context.getCacheDir(), "book_covers/" + safeUuid + ".jpg");
+        }
         if (!diskCover.exists()) {
             diskCover = new File(context.getCacheDir(), "covers/" + safeUuid + ".jpg");
         }
@@ -2367,10 +2502,17 @@ public class CacheManager {
     private void persistFb2Images(String bookUuid, EpubParser.ParseResult parsed) {
         if (bookUuid == null || parsed == null) return;
         File coverMeta = getBookFile(bookUuid, "fb2_cover.txt");
+        File epubCoverMeta = getBookFile(bookUuid, "epub_cover.txt");
         if (parsed.coverImagePath != null && parsed.coverImagePath.startsWith("fb2_bin:")) {
             AtomicFileCompat.writeUtf8(coverMeta, parsed.coverImagePath);
-        } else if (coverMeta.exists()) {
-            AtomicFileCompat.deleteWithBackup(coverMeta);
+            if (epubCoverMeta.exists()) AtomicFileCompat.deleteWithBackup(epubCoverMeta);
+        } else {
+            if (coverMeta.exists()) AtomicFileCompat.deleteWithBackup(coverMeta);
+            if (parsed.coverImagePath != null && !parsed.coverImagePath.trim().isEmpty()) {
+                AtomicFileCompat.writeUtf8(epubCoverMeta, parsed.coverImagePath.trim());
+            } else if (epubCoverMeta.exists()) {
+                AtomicFileCompat.deleteWithBackup(epubCoverMeta);
+            }
         }
         if (parsed.fb2Binaries == null || parsed.fb2Binaries.isEmpty()) return;
         File fb2Dir = new File(resolveBookDir(bookUuid, false), "fb2_images");
@@ -2384,10 +2526,15 @@ public class CacheManager {
     }
 
     private File resolveFb2BinaryFile(String bookUuid, String fb2BinRef) {
-        if (bookUuid == null || fb2BinRef == null || !fb2BinRef.startsWith("fb2_bin:")) return null;
+        if (bookUuid == null) return null;
+        return resolveFb2BinaryFileInDir(resolveBookDir(bookUuid, false), fb2BinRef);
+    }
+
+    private static File resolveFb2BinaryFileInDir(File bookDir, String fb2BinRef) {
+        if (bookDir == null || fb2BinRef == null || !fb2BinRef.startsWith("fb2_bin:")) return null;
         String id = fb2BinRef.substring("fb2_bin:".length()).trim();
         if (id.isEmpty()) return null;
-        File fb2Dir = new File(resolveBookDir(bookUuid, false), "fb2_images");
+        File fb2Dir = new File(bookDir, "fb2_images");
         if (!fb2Dir.exists() || !fb2Dir.isDirectory()) return null;
         String safe = sanitizeFb2BinaryName(id);
         File direct = new File(fb2Dir, safe);

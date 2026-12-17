@@ -156,6 +156,73 @@ public class CoverLoader {
         return bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") + ".jpg";
     }
 
+    /**
+     * Атомарно копирует файл обложки src -> dst (через временный файл в целевой папке).
+     */
+    public static boolean copyFileAtomic(File src, File dst) {
+        if (src == null || dst == null || !src.exists() || src.length() == 0) return false;
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
+        File tmp = new File(parent, dst.getName() + ".tmp." + Thread.currentThread().getId());
+        java.io.FileInputStream in = null;
+        FileOutputStream out = null;
+        try {
+            in = new java.io.FileInputStream(src);
+            out = new FileOutputStream(tmp);
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) > 0) {
+                out.write(buf, 0, len);
+            }
+            out.flush();
+            out.close();
+            out = null;
+            if (dst.exists() && !dst.delete()) {
+                return false;
+            }
+            return tmp.renameTo(dst);
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (out != null) com.onyx.yandexbooks.core.util.IoQuietly.close(out);
+            if (in != null) com.onyx.yandexbooks.core.util.IoQuietly.close(in);
+            if (tmp.exists()) com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+        }
+    }
+
+    /**
+     * Сохраняет постоянную копию обложки в папке скачанной книги (filesDir/cached_books/<uuid>/cover.jpg),
+     * чтобы очистка системного cacheDir и офлайн-режим не оставляли книгу без обложки.
+     */
+    public void ensurePersistentCoverForDownloadedBook(String bookUuid, String coverUrl) {
+        if (bookUuid == null || bookUuid.isEmpty()) return;
+        synchronized (getBookLock(bookUuid)) {
+            File persistentFile = com.onyx.yandexbooks.core.storage.CacheManager
+                    .resolvePersistentCoverFile(appContext, bookUuid);
+            File bookDir = persistentFile.getParentFile();
+            if (bookDir == null || !bookDir.exists() || !bookDir.isDirectory()) {
+                return;
+            }
+            if (persistentFile.exists() && persistentFile.length() > 0) {
+                return;
+            }
+            File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
+            if (diskFile.exists() && diskFile.length() > 0 && copyFileAtomic(diskFile, persistentFile)) {
+                return;
+            }
+            boolean hasUrl = coverUrl != null && !coverUrl.trim().isEmpty() && !"null".equalsIgnoreCase(coverUrl.trim());
+            if (hasUrl && com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) {
+                Bitmap downloaded = downloadBitmap(coverUrl, diskFile);
+                if (downloaded != null && !downloaded.isRecycled()) {
+                    copyFileAtomic(diskFile, persistentFile);
+                    return;
+                }
+            }
+            com.onyx.yandexbooks.core.storage.CacheManager.extractEmbeddedCoverToFile(
+                    appContext, bookUuid, persistentFile);
+        }
+    }
+
     public void loadCover(final ImageView imageView, final String bookUuid, final String coverUrl, final String title) {
         if (imageView == null || bookUuid == null || bookUuid.isEmpty()) return;
 
@@ -203,18 +270,50 @@ public class CoverLoader {
                             bitmap = memAgain;
                             isRealCover = true;
                         } else {
-                            // Проверка на диске
-                            File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
-                            if (diskFile.exists() && diskFile.length() > 0) {
-                                bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
+                            // 1. Постоянная обложка скачанной книги (filesDir/cached_books/<uuid>/cover.jpg)
+                            File persistentFile = com.onyx.yandexbooks.core.storage.CacheManager
+                                    .resolvePersistentCoverFile(appContext, bookUuid);
+                            File bookDir = persistentFile.getParentFile();
+                            boolean bookCachedLocally = bookDir != null && bookDir.exists() && bookDir.isDirectory();
+                            if (persistentFile.exists() && persistentFile.length() > 0) {
+                                bitmap = decodeSampledBitmap(persistentFile.getAbsolutePath(), 140, 200);
                                 if (bitmap == null) {
-                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
+                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(persistentFile);
                                 }
                             }
 
-                            // Загрузка из сети
-                            if (bitmap == null && hasNetworkCoverUrl) {
+                            // 2. Общий кэш обложек на диске (cacheDir/book_covers/)
+                            File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
+                            if (bitmap == null && diskFile.exists() && diskFile.length() > 0) {
+                                bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
+                                if (bitmap == null) {
+                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
+                                } else if (bookCachedLocally && (!persistentFile.exists() || persistentFile.length() == 0)) {
+                                    copyFileAtomic(diskFile, persistentFile);
+                                }
+                            }
+
+                            // 3. Офлайн-извлечение из уже скачанного EPUB / FB2 (без ожидания сети)
+                            boolean online = com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext);
+                            if (bitmap == null && bookCachedLocally && !online) {
+                                if (com.onyx.yandexbooks.core.storage.CacheManager.extractEmbeddedCoverToFile(
+                                        appContext, bookUuid, persistentFile)) {
+                                    bitmap = decodeSampledBitmap(persistentFile.getAbsolutePath(), 140, 200);
+                                }
+                            }
+
+                            // 4. Загрузка из сети (если есть сеть), при сбое — повторный фолбэк на локальный EPUB / FB2
+                            if (bitmap == null && hasNetworkCoverUrl && online) {
                                 bitmap = downloadBitmap(coverUrl, diskFile);
+                                if (bitmap != null && !bitmap.isRecycled() && bookCachedLocally) {
+                                    copyFileAtomic(diskFile, persistentFile);
+                                }
+                            }
+                            if (bitmap == null && bookCachedLocally) {
+                                if (com.onyx.yandexbooks.core.storage.CacheManager.extractEmbeddedCoverToFile(
+                                        appContext, bookUuid, persistentFile)) {
+                                    bitmap = decodeSampledBitmap(persistentFile.getAbsolutePath(), 140, 200);
+                                }
                             }
 
                             if (bitmap != null && !bitmap.isRecycled() && appSettings.isDitherCoversEnabled()) {
@@ -231,8 +330,9 @@ public class CoverLoader {
                             }
 
                             if (bitmap != null && !bitmap.isRecycled()) {
-                                // Не кэшируем текстовую заглушку в памяти при наличии URL, чтобы после включения Wi-Fi скачалась реальная обложка
-                                if (isRealCover || !hasNetworkCoverUrl) {
+                                // Не кэшируем текстовую заглушку в памяти при наличии URL или локального файла,
+                                // чтобы после включения Wi-Fi или докачки книги отобразилась реальная обложка
+                                if (isRealCover || (!hasNetworkCoverUrl && !bookCachedLocally)) {
                                     memoryCache.put(bookUuid, bitmap);
                                 }
                             }
