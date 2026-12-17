@@ -58,8 +58,8 @@ public final class BugReportPayload {
     }
 
     public static String generateReportId() {
-        int val = RANDOM.nextInt(0x10000);
-        return String.format(Locale.US, "#RPT-%04X", val);
+        int val = RANDOM.nextInt(0x1000000);
+        return String.format(Locale.US, "#RPT-%06X", val);
     }
 
     public static BugReportPayload collect(Context context, String category, String rawComment) {

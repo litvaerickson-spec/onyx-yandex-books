@@ -524,7 +524,7 @@ public class DeviceRuntimeHarness {
         DiagLogger.clear();
 
         String rid = BugReportPayload.generateReportId();
-        check(rid.matches("^#RPT-[0-9A-F]{4}$"), "Invalid reportId format: " + rid);
+        check(rid.matches("^#RPT-[0-9A-F]{4,12}$"), "Invalid reportId format: " + rid);
 
         String resolvedReport = BugReportClient.resolveReportUrl(null);
         String resolvedSupport = BugReportClient.resolveSupportUrl(null);

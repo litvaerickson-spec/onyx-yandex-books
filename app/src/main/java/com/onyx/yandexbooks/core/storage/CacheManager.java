@@ -178,7 +178,7 @@ public class CacheManager {
 
     private void writeTextFile(File file, String text) {
         if (file == null || text == null) return;
-        if (!AtomicFileCompat.writeUtf8(file, text)) {
+        if (!AtomicFileCompat.writeUtf8(file, text, false)) {
             Log.e(TAG, "Error writing file " + file.getName());
         }
     }
@@ -327,7 +327,7 @@ public class CacheManager {
                     obj.put(e.getKey(), e.getValue());
                 }
             }
-            if (!AtomicFileCompat.writeUtf8(fnFile, obj.toString())) {
+            if (!AtomicFileCompat.writeUtf8(fnFile, obj.toString(), false)) {
                 Log.e(TAG, "Error saving footnotes atomically");
             }
         } catch (Exception e) {
@@ -423,7 +423,7 @@ public class CacheManager {
             for (EpubParser.TocNode node : tocTree) {
                 arr.put(tocNodeToJson(node));
             }
-            if (!AtomicFileCompat.writeUtf8(getTocFile(bookUuid), arr.toString())) {
+            if (!AtomicFileCompat.writeUtf8(getTocFile(bookUuid), arr.toString(), false)) {
                 Log.e(TAG, "Error saving TOC tree atomically");
             }
         } catch (Exception e) {
@@ -720,7 +720,7 @@ public class CacheManager {
     public void saveChapter(String bookUuid, String chapterId, String content) {
         try {
             File file = getChapterFile(bookUuid, chapterId);
-            if (!AtomicFileCompat.writeUtf8(file, content != null ? content : "")) {
+            if (!AtomicFileCompat.writeUtf8(file, content != null ? content : "", false)) {
                 Log.e(TAG, "Error saving chapter atomically: " + chapterId);
             }
         } catch (Exception e) {
@@ -1209,11 +1209,16 @@ public class CacheManager {
                                     }
                                 }
                             } else {
+                                long tSave0 = System.currentTimeMillis();
                                 parsedChapters = saveParsedBookChapters(bookUuid, parsed, cancelFlag, myGen, startEpoch, false);
                                 parsedRef = parsed;
                                 if (parsedChapters != null && !parsedChapters.isEmpty()) {
+                                    long nowMs = System.currentTimeMillis();
+                                    long saveMs = nowMs - tSave0;
+                                    long totalMs = nowMs - t0;
+                                    long parseMs = Math.max(0L, totalMs - saveMs);
                                     com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Book parsed OK: chapters=" + parsedChapters.size()
-                                            + ", ms=" + (System.currentTimeMillis() - t0));
+                                            + ", parseMs=" + parseMs + ", saveMs=" + saveMs + ", ms=" + totalMs);
                                 }
                             }
                         } catch (Throwable e) {
@@ -1609,11 +1614,16 @@ public class CacheManager {
                                 }
                             }
                         } else {
+                            long tSave0 = System.currentTimeMillis();
                             parsedChapters = saveParsedBookChapters(bookUuid, parsed, cancelFlag, myGen, startEpoch, false);
                             parsedRef = parsed;
                             if (parsedChapters != null && !parsedChapters.isEmpty()) {
+                                long nowMs = System.currentTimeMillis();
+                                long saveMs = nowMs - tSave0;
+                                long totalMs = nowMs - t0;
+                                long parseMs = Math.max(0L, totalMs - saveMs);
                                 com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "Reparse OK: chapters=" + parsedChapters.size()
-                                        + ", ms=" + (System.currentTimeMillis() - t0));
+                                        + ", parseMs=" + parseMs + ", saveMs=" + saveMs + ", ms=" + totalMs);
                             }
                         }
                     } catch (Throwable e) {
@@ -2504,12 +2514,12 @@ public class CacheManager {
         File coverMeta = getBookFile(bookUuid, "fb2_cover.txt");
         File epubCoverMeta = getBookFile(bookUuid, "epub_cover.txt");
         if (parsed.coverImagePath != null && parsed.coverImagePath.startsWith("fb2_bin:")) {
-            AtomicFileCompat.writeUtf8(coverMeta, parsed.coverImagePath);
+            AtomicFileCompat.writeUtf8(coverMeta, parsed.coverImagePath, false);
             if (epubCoverMeta.exists()) AtomicFileCompat.deleteWithBackup(epubCoverMeta);
         } else {
             if (coverMeta.exists()) AtomicFileCompat.deleteWithBackup(coverMeta);
             if (parsed.coverImagePath != null && !parsed.coverImagePath.trim().isEmpty()) {
-                AtomicFileCompat.writeUtf8(epubCoverMeta, parsed.coverImagePath.trim());
+                AtomicFileCompat.writeUtf8(epubCoverMeta, parsed.coverImagePath.trim(), false);
             } else if (epubCoverMeta.exists()) {
                 AtomicFileCompat.deleteWithBackup(epubCoverMeta);
             }
@@ -2521,7 +2531,7 @@ public class CacheManager {
             byte[] data = entry.getValue();
             if (rawId == null || rawId.trim().isEmpty() || data == null || data.length == 0) continue;
             File out = new File(fb2Dir, sanitizeFb2BinaryName(rawId.trim()));
-            AtomicFileCompat.writeBytes(out, data);
+            AtomicFileCompat.writeBytes(out, data, false);
         }
     }
 

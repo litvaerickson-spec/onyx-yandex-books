@@ -579,11 +579,12 @@ public class EpubParser {
         if (nodes == null || chapters == null || chapters.isEmpty()) return;
         if (cancelFlag != null && cancelFlag.get()) return;
         TocLookupIndex lookup = new TocLookupIndex(chapters, spineHrefs);
-        resolveNodeOffsetsRecursive(nodes, chapters, lookup, rawHtmlCache, cancelFlag);
+        Map<String, Integer> sliceVisibleTotalCache = new HashMap<>();
+        resolveNodeOffsetsRecursive(nodes, chapters, lookup, rawHtmlCache, sliceVisibleTotalCache, cancelFlag);
     }
 
     private static void resolveNodeOffsetsRecursive(List<TocNode> nodes, List<ChapterData> chapters, TocLookupIndex lookup, Map<Integer, String> rawHtmlCache,
-                                                    java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+                                                    Map<String, Integer> sliceVisibleTotalCache, java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         if (nodes == null || chapters == null || chapters.isEmpty()) return;
 
         for (TocNode node : nodes) {
@@ -636,7 +637,9 @@ public class EpubParser {
                         int localAnchorStart = anchorTagStart - sliceStart;
                         if (localAnchorStart > 0 && sliceStart < sliceEnd) {
                             String chText = cdMatched != null ? cdMatched.textContent : null;
-                            node.charOffset = estimateAnchorCharOffsetFast(rawHtml, sliceStart, sliceEnd, anchorTagStart, chText);
+                            String totalCacheKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
+                            node.charOffset = estimateAnchorCharOffsetFast(
+                                    rawHtml, sliceStart, sliceEnd, anchorTagStart, chText, sliceVisibleTotalCache, totalCacheKey);
                         }
                     }
                 }
@@ -644,7 +647,7 @@ public class EpubParser {
 
             node.hasChildren = (node.children != null && !node.children.isEmpty());
             if (node.children != null && !node.children.isEmpty()) {
-                resolveNodeOffsetsRecursive(node.children, chapters, lookup, rawHtmlCache, cancelFlag);
+                resolveNodeOffsetsRecursive(node.children, chapters, lookup, rawHtmlCache, sliceVisibleTotalCache, cancelFlag);
             }
         }
     }
@@ -761,6 +764,17 @@ public class EpubParser {
      * без повторного вызова EpubFormatting.extractRichHtmlText (пропорция видимого текста + привязка к абзацу).
      */
     private static int estimateAnchorCharOffsetFast(String rawHtml, int sliceStart, int sliceEnd, int anchorTagStart, String chapterText) {
+        return estimateAnchorCharOffsetFast(rawHtml, sliceStart, sliceEnd, anchorTagStart, chapterText, null, null);
+    }
+
+    private static int estimateAnchorCharOffsetFast(
+            String rawHtml,
+            int sliceStart,
+            int sliceEnd,
+            int anchorTagStart,
+            String chapterText,
+            Map<String, Integer> sliceVisibleTotalCache,
+            String totalCacheKey) {
         if (rawHtml == null || anchorTagStart <= sliceStart) return 0;
         int len = Math.min(sliceEnd, rawHtml.length());
         int start = Math.max(0, sliceStart);
@@ -774,24 +788,28 @@ public class EpubParser {
         }
         if (anchorTagStart <= start) return 0;
 
+        Integer cachedTotalObj = (sliceVisibleTotalCache != null && totalCacheKey != null)
+                ? sliceVisibleTotalCache.get(totalCacheKey) : null;
+        int scanEnd = (cachedTotalObj != null) ? Math.min(len, anchorTagStart) : len;
+
         int visibleBefore = 0;
         int visibleTotal = 0;
         boolean inTag = false;
         boolean prevSpace = true;
         int i = start;
-        while (i < len) {
+        while (i < scanEnd) {
             if (!inTag && rawHtml.startsWith("<!--", i)) {
                 int endCom = rawHtml.indexOf("-->", i + 4);
-                i = (endCom >= 0 && endCom + 3 <= len) ? endCom + 3 : len;
+                i = (endCom >= 0 && endCom + 3 <= scanEnd) ? endCom + 3 : scanEnd;
                 continue;
             }
             char c = rawHtml.charAt(i);
             if (c == '<') {
                 inTag = true;
-                if (i + 6 < len && (rawHtml.regionMatches(true, i, "<style", 0, 6) || rawHtml.regionMatches(true, i, "<script", 0, 7))) {
+                if (i + 6 < scanEnd && (rawHtml.regionMatches(true, i, "<style", 0, 6) || rawHtml.regionMatches(true, i, "<script", 0, 7))) {
                     String closeTag = rawHtml.regionMatches(true, i, "<style", 0, 6) ? "</style>" : "</script>";
                     int endBlk = -1;
-                    for (int k = i + 6; k + closeTag.length() <= len; k++) {
+                    for (int k = i + 6; k + closeTag.length() <= scanEnd; k++) {
                         if (rawHtml.regionMatches(true, k, closeTag, 0, closeTag.length())) {
                             endBlk = k + closeTag.length();
                             break;
@@ -819,6 +837,12 @@ public class EpubParser {
                 }
             }
             i++;
+        }
+
+        if (cachedTotalObj != null) {
+            visibleTotal = cachedTotalObj;
+        } else if (sliceVisibleTotalCache != null && totalCacheKey != null) {
+            sliceVisibleTotalCache.put(totalCacheKey, visibleTotal);
         }
 
         if (visibleBefore < 40) return 0;

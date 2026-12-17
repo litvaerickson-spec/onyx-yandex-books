@@ -403,4 +403,26 @@ class AuditRegressionTest {
         assertEquals(payload2.length, dst.length());
         assertFalse(CoverLoader.copyFileAtomic(tempDir.resolve("missing.jpg").toFile(), dst));
     }
+
+    @Test
+    void fastAtomicCacheWritesWithoutFsyncAndSixHexReportIds(@TempDir Path tempDir) throws Exception {
+        File cacheTarget = tempDir.resolve("ch_0.txt").toFile();
+        assertTrue(com.onyx.yandexbooks.core.storage.AtomicFileCompat.writeUtf8(cacheTarget, "Глава 1", false));
+        assertEquals("Глава 1", com.onyx.yandexbooks.core.storage.AtomicFileCompat.readUtf8(cacheTarget, 1024));
+        assertTrue(com.onyx.yandexbooks.core.storage.AtomicFileCompat.writeUtf8(cacheTarget, "Глава 1 обновлена", false));
+        assertEquals("Глава 1 обновлена", com.onyx.yandexbooks.core.storage.AtomicFileCompat.readUtf8(cacheTarget, 1024));
+        assertFalse(tempDir.resolve("ch_0.txt.bak").toFile().exists());
+
+        String id1 = com.onyx.yandexbooks.core.diag.BugReportPayload.generateReportId();
+        String id2 = com.onyx.yandexbooks.core.diag.BugReportPayload.generateReportId();
+        assertTrue(id1.matches("^#RPT-[0-9A-F]{6}$"), "Expected 6-hex report ID, got: " + id1);
+        assertTrue(id2.matches("^#RPT-[0-9A-F]{6}$"), "Expected 6-hex report ID, got: " + id2);
+        java.util.Set<String> generated = new java.util.HashSet<>();
+        for (int i = 0; i < 16; i++) {
+            String next = com.onyx.yandexbooks.core.diag.BugReportPayload.generateReportId();
+            assertTrue(next.matches("^#RPT-[0-9A-F]{6}$"));
+            generated.add(next);
+        }
+        assertTrue(generated.size() >= 15, "Generated IDs must not collide trivially");
+    }
 }

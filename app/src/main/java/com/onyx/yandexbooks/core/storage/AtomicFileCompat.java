@@ -22,19 +22,27 @@ public final class AtomicFileCompat {
     private AtomicFileCompat() {}
 
     public static boolean writeUtf8(File target, String text) {
+        return writeUtf8(target, text, true);
+    }
+
+    public static boolean writeUtf8(File target, String text, boolean syncToDisk) {
         if (target == null) return false;
         byte[] bytes = (text != null ? text : "").getBytes(UTF_8);
-        return writeBytes(target, bytes);
+        return writeBytes(target, bytes, syncToDisk);
     }
 
     public static boolean writeBytes(File target, byte[] data) {
+        return writeBytes(target, data, true);
+    }
+
+    public static boolean writeBytes(File target, byte[] data, boolean syncToDisk) {
         if (target == null || data == null) return false;
         File parent = target.getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             return false;
         }
         String baseName = target.getName();
-        File tmp = new File(parent, baseName + ".new." + android.os.Process.myTid());
+        File tmp = new File(parent, baseName + ".new." + Thread.currentThread().getId());
         File bak = new File(parent, baseName + ".bak");
 
         FileOutputStream fos = null;
@@ -42,10 +50,12 @@ public final class AtomicFileCompat {
             fos = new FileOutputStream(tmp, false);
             fos.write(data);
             fos.flush();
-            try {
-                fos.getFD().sync();
-            } catch (Throwable syncErr) {
-                DiagLogger.w("AtomicFileCompat", "FD sync skipped: " + syncErr.getClass().getSimpleName());
+            if (syncToDisk) {
+                try {
+                    fos.getFD().sync();
+                } catch (Throwable syncErr) {
+                    DiagLogger.w("AtomicFileCompat", "FD sync skipped: " + syncErr.getClass().getSimpleName());
+                }
             }
             fos.close();
             fos = null;
@@ -68,10 +78,12 @@ public final class AtomicFileCompat {
                 direct = new FileOutputStream(target, false);
                 direct.write(data);
                 direct.flush();
-                try {
-                    direct.getFD().sync();
-                } catch (Throwable syncErr) {
-                    DiagLogger.w("AtomicFileCompat", "Direct FD sync skipped: " + syncErr.getClass().getSimpleName());
+                if (syncToDisk) {
+                    try {
+                        direct.getFD().sync();
+                    } catch (Throwable syncErr) {
+                        DiagLogger.w("AtomicFileCompat", "Direct FD sync skipped: " + syncErr.getClass().getSimpleName());
+                    }
                 }
                 deleteQuietly(bak);
                 return true;
