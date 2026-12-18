@@ -405,6 +405,37 @@ class SyncMockWebServerContractTest {
         assertEquals("pending", stillPending.getLocalStatus());
     }
 
+    @Test
+    void scenario16_sendReadingProgressOnSyncThreadDoesNotDeadlockSyncExecutor() throws Exception {
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"library_card\":{\"uuid\":\"card-sync-16\",\"state\":\"finished\",\"progress\":1.0,\"changes_count\":103}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"progressUpdated\":{\"value\":true}}}"));
+
+        ReadingProgress prog = new ReadingProgress("book-sync-16", 100.0, 0, 0, 0, 1700000300000L);
+        prog.setDocumentUuid("doc-sync-16");
+        prog.setLibraryCardId("card-sync-16");
+        prog.setCfi("/6/2!/4/2/1:0");
+
+        java.util.concurrent.atomic.AtomicBoolean callbackSuccess = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.Future<?> future = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().sync()
+                .submit(() -> client.sendReadingProgressOnSyncThread(prog, "finished",
+                        new YandexBooksApiClient.ApiCallback<Boolean>() {
+                            @Override
+                            public void onSuccess(Boolean result) {
+                                callbackSuccess.set(Boolean.TRUE.equals(result));
+                            }
+
+                            @Override
+                            public void onError(String errorMessage) {
+                                callbackSuccess.set(false);
+                            }
+                        }));
+
+        future.get(3, TimeUnit.SECONDS);
+        assertTrue(callbackSuccess.get(), "Inline sync-thread dispatch must succeed promptly without deadlocking sync()");
+    }
+
     static final class InMemorySyncStore implements SyncLibraryStore {
         final Map<String, Book> books = new HashMap<>();
         final Map<String, ReadingProgress> progressMap = new HashMap<>();

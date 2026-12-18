@@ -3361,11 +3361,32 @@ public class YandexBooksApiClient {
         PROGRESS_SYNC_EXECUTOR.execute(new Runnable() {
             @Override
             public void run() {
-                if (!isEpochActive(requestEpoch)) {
-                    postError(callback, "auth_epoch_changed");
-                    return;
-                }
-                try {
+                executeReadingProgressTask(progress, desiredShelfState, requestEpoch, callback);
+            }
+        });
+    }
+
+    /**
+     * Синхронный запуск отправки прогресса на текущем потоке оркестратора (без повторной постановки в single-thread sync()).
+     */
+    public void sendReadingProgressOnSyncThread(final ReadingProgress progress, final String desiredShelfState, final ApiCallback<Boolean> callback) {
+        if (progress == null || progress.getBookUuid() == null || progress.getBookUuid().isEmpty()) {
+            postError(callback, "Некорректные данные прогресса чтения");
+            return;
+        }
+        executeReadingProgressTask(progress, desiredShelfState, currentAuthEpoch(), callback);
+    }
+
+    private void executeReadingProgressTask(
+            final ReadingProgress progress,
+            final String desiredShelfState,
+            final long requestEpoch,
+            final ApiCallback<Boolean> callback) {
+        if (!isEpochActive(requestEpoch)) {
+            postError(callback, "auth_epoch_changed");
+            return;
+        }
+        try {
                     String bookUuid = progress.getBookUuid();
                     String cardId = progress.getLibraryCardId();
                     if (cardId == null || cardId.isEmpty() || cardId.equals(bookUuid)) {
@@ -3696,11 +3717,9 @@ public class YandexBooksApiClient {
                     } else {
                         sendReadingProgressFallbackPost(progress, cardObj, callback);
                     }
-                } catch (Exception e) {
-                    postError(callback, e.getMessage());
-                }
-            }
-        });
+        } catch (Exception e) {
+            postError(callback, e.getMessage());
+        }
     }
 
     private void sendReadingProgressFallbackPost(final ReadingProgress progress, final JSONObject cardObj, final ApiCallback<Boolean> callback) {

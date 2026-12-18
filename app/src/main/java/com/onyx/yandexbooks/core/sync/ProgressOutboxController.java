@@ -430,7 +430,7 @@ public class ProgressOutboxController {
         db.deleteReadingOutboxByIds(ids);
         for (java.util.Map.Entry<String, Long> e : maxTsByBook.entrySet()) {
             com.onyx.yandexbooks.core.api.models.ReadingProgress latest = db.getProgress(e.getKey());
-            if (latest == null || latest.getTimestamp() <= e.getValue()) {
+            if (latest == null || latest.isSyncedWithServer() || latest.getTimestamp() <= e.getValue()) {
                 db.removeFromSyncQueue(e.getKey());
             }
         }
@@ -452,7 +452,7 @@ public class ProgressOutboxController {
         for (java.util.Map.Entry<String, Long> e : maxTsByBook.entrySet()) {
             db.markProgressSynced(e.getKey(), e.getValue());
             com.onyx.yandexbooks.core.api.models.ReadingProgress latest = db.getProgress(e.getKey());
-            if (latest == null || latest.getTimestamp() <= e.getValue()) {
+            if (latest == null || latest.isSyncedWithServer() || latest.getTimestamp() <= e.getValue()) {
                 db.removeFromSyncQueue(e.getKey());
             }
         }

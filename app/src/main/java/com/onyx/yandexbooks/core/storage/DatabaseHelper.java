@@ -2187,32 +2187,39 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     }
 
     public synchronized List<ReadingProgress> getUnsyncedProgressList() {
-        List<ReadingProgress> list = new ArrayList<>();
+        java.util.Map<String, ReadingProgress> byBook = new java.util.LinkedHashMap<>();
         SQLiteDatabase db = getReadableDatabase();
-        java.util.Set<String> seenUuids = new java.util.HashSet<>();
 
         // 1. Очередь sync_queue
         List<ReadingProgress> queue = getPendingSyncQueue();
         for (ReadingProgress qp : queue) {
-            list.add(qp);
-            seenUuids.add(qp.getBookUuid());
+            if (qp != null && qp.getBookUuid() != null && !qp.getBookUuid().isEmpty()) {
+                byBook.put(qp.getBookUuid(), qp);
+            }
         }
 
-        // 2. Несинхронизированные записи из таблицы progress (is_synced == 0)
+        // 2. Несинхронизированные записи из таблицы progress (is_synced == 0):
+        //    если в progress запись новее, чем в sync_queue, отправляем и подтверждаем свежую метку,
+        //    чтобы устаревшая строка sync_queue не зацикливалась.
         Cursor c = null;
         try {
             c = db.rawQuery("SELECT * FROM progress WHERE is_synced = 0", null);
             if (c != null) {
                 while (c.moveToNext()) {
                     String uuid = c.getString(c.getColumnIndex("book_uuid"));
-                    if (uuid != null && !uuid.startsWith("__local_") && !seenUuids.contains(uuid)) {
+                    if (uuid != null && !uuid.startsWith("__local_")) {
+                        long ts = c.getLong(c.getColumnIndex("timestamp"));
+                        ReadingProgress existing = byBook.get(uuid);
+                        if (existing != null && existing.getTimestamp() >= ts) {
+                            continue;
+                        }
                         ReadingProgress p = new ReadingProgress();
                         p.setBookUuid(uuid);
                         p.setPercent(c.getDouble(c.getColumnIndex("percent")));
                         p.setChapterIndex(c.getInt(c.getColumnIndex("chapter_index")));
                         p.setParagraphIndex(c.getInt(c.getColumnIndex("paragraph_index")));
                         p.setPageIndex(c.getInt(c.getColumnIndex("page_index")));
-                        p.setTimestamp(c.getLong(c.getColumnIndex("timestamp")));
+                        p.setTimestamp(ts);
                         int cfiCol = c.getColumnIndex("cfi");
                         if (cfiCol >= 0) {
                             String cfiVal = c.getString(cfiCol);
@@ -2247,15 +2254,14 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             if (bc != null) com.onyx.yandexbooks.core.util.IoQuietly.close(bc);
                         }
 
-                        list.add(p);
-                        seenUuids.add(uuid);
+                        byBook.put(uuid, p);
                     }
                 }
             }
         } finally {
             if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
         }
-        return list;
+        return new ArrayList<>(byBook.values());
     }
 
     public synchronized List<ReadingProgress> getPendingSyncQueue() {

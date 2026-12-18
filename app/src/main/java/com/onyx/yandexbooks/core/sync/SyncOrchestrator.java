@@ -696,7 +696,7 @@ public class SyncOrchestrator {
             onCloudSyncStarted();
             boolean dispatchedProg = false;
             try {
-                apiClient.sendReadingProgress(p, desiredShelfForItem, new YandexBooksApiClient.ApiCallback<Boolean>() {
+                YandexBooksApiClient.ApiCallback<Boolean> progCb = new YandexBooksApiClient.ApiCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {
                         try {
@@ -712,7 +712,7 @@ public class SyncOrchestrator {
                             }
                             dbHelper.markProgressSynced(p.getBookUuid(), p.getTimestamp());
                             ReadingProgress latest = dbHelper.getProgress(p.getBookUuid());
-                            if (latest == null || latest.getTimestamp() <= p.getTimestamp()) {
+                            if (latest == null || latest.isSyncedWithServer() || latest.getTimestamp() <= p.getTimestamp()) {
                                 dbHelper.removeFromSyncQueue(p.getBookUuid());
                             }
                             syncedCount.incrementAndGet();
@@ -739,7 +739,12 @@ public class SyncOrchestrator {
                             }
                         }
                     }
-                });
+                };
+                if (flushV3Outbox) {
+                    apiClient.sendReadingProgress(p, desiredShelfForItem, progCb);
+                } else {
+                    apiClient.sendReadingProgressOnSyncThread(p, desiredShelfForItem, progCb);
+                }
                 dispatchedProg = true;
             } finally {
                 if (!dispatchedProg) {
@@ -765,7 +770,7 @@ public class SyncOrchestrator {
             onCloudSyncStarted();
             boolean dispatchedReset = false;
             try {
-                apiClient.sendReadingProgress(zeroProg, "want_to_read", new YandexBooksApiClient.ApiCallback<Boolean>() {
+                YandexBooksApiClient.ApiCallback<Boolean> resetCb = new YandexBooksApiClient.ApiCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {
                         try {
@@ -791,7 +796,12 @@ public class SyncOrchestrator {
                             onCloudSyncFinished();
                         }
                     }
-                });
+                };
+                if (flushV3Outbox) {
+                    apiClient.sendReadingProgress(zeroProg, "want_to_read", resetCb);
+                } else {
+                    apiClient.sendReadingProgressOnSyncThread(zeroProg, "want_to_read", resetCb);
+                }
                 dispatchedReset = true;
             } finally {
                 if (!dispatchedReset) {
