@@ -496,4 +496,106 @@ class AuditRegressionTest {
         }
         assertEquals(24, countWord, "Every word across hyphenated line/page breaks must remain intact");
     }
+
+    @Test
+    void anchoredTocNavigatesToExactHeadingPageAcrossPageBreak(@TempDir Path tmpDir) throws Exception {
+        File epub = tmpDir.resolve("play_toc.epub").toFile();
+        StringBuilder html = new StringBuilder();
+        html.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                .append("<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>")
+                .append("<h2 id=\"act1\">ДЕЙСТВИЕ I</h2>")
+                .append("<h3 id=\"scene_1\">Явление 1</h3>");
+        for (int i = 0; i < 8; i++) {
+            html.append("<p>Светает!&nbsp;&mdash; Ах! как скоро ночь минула и&nbsp;время пробежало быстро.</p>");
+        }
+        html.append("<a id=\"scene_2\"></a><h3>Явление&nbsp;2</h3>");
+        for (int i = 0; i < 7; i++) {
+            html.append("<p><i>(Отходит&nbsp;от дверей.)</i> Послушайте, пора будить господ.</p>");
+        }
+        // Styled paragraph anchor (non-h1..h6) starting with block formatting prefix \uFFF2
+        html.append("<p id=\"scene_3\" style=\"text-align:center;\"><b>Явление&nbsp;3</b></p>");
+        html.append("<p>София&nbsp;&mdash; Который час теперь в гостиной?</p>");
+        html.append("</body></html>");
+
+        String nav = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                + "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>"
+                + "<nav epub:type=\"toc\"><ol><li><a href=\"act1.xhtml#act1\">ДЕЙСТВИЕ I</a><ol>"
+                + "<li><a href=\"act1.xhtml#scene_1\">Явление 1</a></li>"
+                + "<li><a href=\"act1.xhtml#scene_2\">Явление 2</a></li>"
+                + "<li><a href=\"act1.xhtml#scene_3\">Явление 3</a></li>"
+                + "</ol></li></ol></nav></body></html>";
+
+        String opf = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                + "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">"
+                + "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Play</dc:title></metadata>"
+                + "<manifest>"
+                + "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
+                + "<item id=\"act1\" href=\"act1.xhtml\" media-type=\"application/xhtml+xml\"/>"
+                + "</manifest><spine><itemref idref=\"act1\"/></spine></package>";
+
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(epub))) {
+            addZipEntry(zos, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
+            addZipEntry(zos, "META-INF/container.xml",
+                    ("<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                            + "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>").getBytes(StandardCharsets.UTF_8));
+            addZipEntry(zos, "OEBPS/content.opf", opf.getBytes(StandardCharsets.UTF_8));
+            addZipEntry(zos, "OEBPS/nav.xhtml", nav.getBytes(StandardCharsets.UTF_8));
+            addZipEntry(zos, "OEBPS/act1.xhtml", html.toString().getBytes(StandardCharsets.UTF_8));
+        }
+
+        EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
+        assertNotNull(parsed);
+        assertFalse(parsed.chapters.isEmpty());
+        assertEquals(1, parsed.tocTree.size());
+        List<EpubParser.TocNode> scenes = parsed.tocTree.get(0).children;
+        assertEquals(3, scenes.size());
+
+        EpubParser.TocNode s2 = scenes.get(1);
+        EpubParser.TocNode s3 = scenes.get(2);
+        String chText = parsed.chapters.get(s3.spineIndex).textContent;
+        assertTrue(s2.charOffset > 0, "Scene 2 anchor offset must be non-zero: " + s2.charOffset);
+        assertTrue(s3.charOffset > s2.charOffset, "Scene 3 offset must follow Scene 2");
+
+        TextPaginator paginator = new TextPaginator();
+        FixedWidthMeasurer measurer = new FixedWidthMeasurer();
+        TypographyConfig cfg = new TypographyConfig();
+        cfg.setFontSizeSp(18);
+        cfg.setLineSpacingMultiplier(1.1f);
+        cfg.setHyphenationEnabled(false);
+        cfg.setPaddingLeftPx(18);
+        cfg.setPaddingRightPx(18);
+        cfg.setPaddingTopPx(12);
+        cfg.setPaddingBottomPx(16);
+        cfg.setHeaderReservedHeightPx(26);
+        cfg.setFooterReservedHeightPx(26);
+
+        // Choose a height that forces multiple pages so scene_2/scene_3 cross page boundaries
+        List<TextPaginator.Page> pages = paginator.paginateCancellable(
+                chText, 480, 320, null, measurer, cfg, null, 0L);
+        assertNotNull(pages);
+        assertTrue(pages.size() >= 3);
+
+        for (EpubParser.TocNode scene : new EpubParser.TocNode[]{s2, s3}) {
+            int resolvedPage = -1;
+            for (int i = 0; i < pages.size(); i++) {
+                TextPaginator.Page p = pages.get(i);
+                boolean inPage = (i == pages.size() - 1)
+                        ? (scene.charOffset >= p.startCharOffset && scene.charOffset <= p.endCharOffset)
+                        : (scene.charOffset >= p.startCharOffset && scene.charOffset < p.endCharOffset);
+                if (inPage) {
+                    resolvedPage = i;
+                    break;
+                }
+            }
+            assertTrue(resolvedPage >= 0, "Target page not found for " + scene.title);
+            StringBuilder pageText = new StringBuilder();
+            for (TextPaginator.Line line : pages.get(resolvedPage).lines) {
+                pageText.append(line.text).append('\n');
+            }
+            assertTrue(pageText.toString().contains(scene.title.replace(" ", "\u00A0"))
+                            || pageText.toString().contains(scene.title),
+                    "TOC target '" + scene.title + "' must land on the exact page containing its heading, got page "
+                            + resolvedPage + " text=[" + pageText + "]");
+        }
+    }
 }

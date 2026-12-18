@@ -1381,7 +1381,9 @@ public class YandexBooksApiClient {
         String coverUrl = "";
         JSONObject coverObj = bObj.optJSONObject("cover");
         if (coverObj != null) {
-            coverUrl = coverObj.optString("medium", coverObj.optString("large", coverObj.optString("small", coverObj.optString("thumbnail", ""))));
+            coverUrl = coverObj.optString("medium", coverObj.optString("large",
+                    coverObj.optString("small", coverObj.optString("thumbnail",
+                            coverObj.optString("url", "")))));
         }
         if (coverUrl.isEmpty()) {
             coverUrl = bObj.optString("cover_url", bObj.optString("cover", ""));

@@ -946,6 +946,10 @@ public class SyncOrchestrator {
                         notifyManualStage("Обновление ваших полок, серий и авторов...");
                     }
                     syncBookshelvesAndAuthorsBlocking(api, db, startEpoch);
+                    if (isNetworkConnected(appContext)) {
+                        com.onyx.yandexbooks.core.ui.CoverLoader.getInstance(appContext)
+                                .prefetchLibraryCovers(db.getBooksByShelf("all"));
+                    }
                 }
 
                 if (doForceFull && !pendingForceFull.get()) {

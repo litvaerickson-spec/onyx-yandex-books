@@ -79,6 +79,7 @@ public class EpubParser {
         public String opfItemId = "";
         public int rawHtmlStartOffset = 0;
         public int rawHtmlEndOffset = -1;
+        public Map<String, Integer> anchorCharOffsets;
     }
 
     private static class SpineItem {
@@ -356,7 +357,8 @@ public class EpubParser {
                     EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, cssFileCache, parsedCssSheetCache);
                     long ct2 = System.currentTimeMillis();
                     cssAccumMs += (ct2 - ct1);
-                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag);
+                    Map<String, Integer> chAnchors = new HashMap<>();
+                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag, chAnchors);
                     long ct3 = System.currentTimeMillis();
                     htmlAccumMs += (ct3 - ct2);
                     if (cancelFlag != null && cancelFlag.get()) {
@@ -374,6 +376,7 @@ public class EpubParser {
                         cd.originalOpfSpineIndex = s;
                     }
                     cd.textContent = richText;
+                    cd.anchorCharOffsets = chAnchors;
 
                     // Название главы (приоритет полного пути href над коротким именем файла для многотомников)
                     String normHref = resolveZipPath("", href);
@@ -722,19 +725,26 @@ public class EpubParser {
                         }
                         ChapterData cdMatched = (matchedChapter >= 0 && matchedChapter < chapters.size())
                                 ? chapters.get(matchedChapter) : null;
-                        int sliceStart = (cdMatched != null) ? cdMatched.rawHtmlStartOffset : 0;
-                        int sliceEnd = (cdMatched != null && cdMatched.rawHtmlEndOffset > sliceStart)
-                                ? Math.min(cdMatched.rawHtmlEndOffset, rawHtml.length()) : rawHtml.length();
-                        int localAnchorStart = anchorTagStart - sliceStart;
-                        if (localAnchorStart > 0 && sliceStart < sliceEnd) {
-                            String chText = cdMatched != null ? cdMatched.textContent : null;
-                            String bucketKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
-                            SliceAnchorBucket bucket = buckets.get(bucketKey);
-                            if (bucket == null) {
-                                bucket = new SliceAnchorBucket(rawHtml, sliceStart, sliceEnd);
-                                buckets.put(bucketKey, bucket);
+                        Integer exactAnchorOff = (cdMatched != null && cdMatched.anchorCharOffsets != null && !cleanAnchor.isEmpty())
+                                ? cdMatched.anchorCharOffsets.get(cleanAnchor.toLowerCase(java.util.Locale.US))
+                                : null;
+                        if (exactAnchorOff != null && exactAnchorOff >= 0) {
+                            node.charOffset = exactAnchorOff;
+                        } else {
+                            int sliceStart = (cdMatched != null) ? cdMatched.rawHtmlStartOffset : 0;
+                            int sliceEnd = (cdMatched != null && cdMatched.rawHtmlEndOffset > sliceStart)
+                                    ? Math.min(cdMatched.rawHtmlEndOffset, rawHtml.length()) : rawHtml.length();
+                            int localAnchorStart = anchorTagStart - sliceStart;
+                            if (localAnchorStart > 0 && sliceStart < sliceEnd) {
+                                String chText = cdMatched != null ? cdMatched.textContent : null;
+                                String bucketKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
+                                SliceAnchorBucket bucket = buckets.get(bucketKey);
+                                if (bucket == null) {
+                                    bucket = new SliceAnchorBucket(rawHtml, sliceStart, sliceEnd);
+                                    buckets.put(bucketKey, bucket);
+                                }
+                                bucket.targets.add(new AnchoredTocTarget(node, anchorTagStart, chText));
                             }
-                            bucket.targets.add(new AnchoredTocTarget(node, anchorTagStart, chText));
                         }
                     }
                 }
@@ -851,34 +861,51 @@ public class EpubParser {
                 : Math.min(visibleBefore, chLen - 1);
         approx = Math.max(0, Math.min(approx, Math.max(0, chLen - 1)));
 
-        StringBuilder snippet = new StringBuilder(20);
+        StringBuilder rawSnippet = new StringBuilder(64);
         boolean snInTag = false;
         int snLimit = Math.min(len, anchorTagStart + 500);
-        for (int k = anchorTagStart; k < snLimit && snippet.length() < 16; k++) {
+        for (int k = anchorTagStart; k < snLimit && rawSnippet.length() < 48; k++) {
             char ch = rawHtml.charAt(k);
             if (ch == '<') {
                 snInTag = true;
             } else if (ch == '>') {
                 snInTag = false;
-            } else if (!snInTag && ch > ' ' && ch != '&' && ch != ';') {
-                if (snippet.length() > 0 || Character.isLetterOrDigit(ch)) {
-                    snippet.append(ch);
-                }
-            } else if (!snInTag && ch <= ' ' && snippet.length() > 0 && snippet.charAt(snippet.length() - 1) != ' ') {
-                snippet.append(' ');
+            } else if (!snInTag) {
+                rawSnippet.append(ch);
             }
         }
-        String probe = snippet.toString().trim();
+        String probe = EpubFormatting.decodeAndCleanTextChunk(rawSnippet.toString()).trim();
+        if (probe.length() > 16) {
+            probe = probe.substring(0, 16).trim();
+        }
         if (probe.length() >= 4) {
-            int winStart = Math.max(0, approx - 1500);
-            int winEnd = Math.min(chLen, approx + 1500);
+            int winStart = Math.max(0, approx - 4000);
+            int winEnd = Math.min(chLen, approx + 4000);
             int hit = chapterText.indexOf(probe, winStart);
-            if (hit >= winStart && hit < winEnd) {
+            if (hit < winStart || hit >= winEnd) {
+                hit = findNearestSubstringOffset(chapterText, probe, approx);
+            }
+            if (hit >= 0 && hit < chLen) {
                 int lineStart = chapterText.lastIndexOf('\n', hit);
                 return (lineStart >= 0) ? (lineStart + 1) : 0;
             }
         }
         return approx;
+    }
+
+    private static int findNearestSubstringOffset(String text, String probe, int approx) {
+        int best = -1;
+        int bestDist = Integer.MAX_VALUE;
+        int idx = text.indexOf(probe);
+        while (idx >= 0) {
+            int d = Math.abs(idx - approx);
+            if (d < bestDist) {
+                bestDist = d;
+                best = idx;
+            }
+            idx = text.indexOf(probe, idx + Math.max(1, probe.length()));
+        }
+        return best;
     }
 
     private static boolean hrefsExactOrSuffixMatch(String a, String b) {
@@ -946,7 +973,8 @@ public class EpubParser {
         if (headings.size() >= 2) {
             EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, null);
             if (headings.get(0).start > 100) {
-                String front = EpubFormatting.extractRichHtmlText(rawHtml.substring(0, headings.get(0).start), href, cssSheet, cancelFlag);
+                Map<String, Integer> frontAnchors = new HashMap<>();
+                String front = EpubFormatting.extractRichHtmlText(rawHtml.substring(0, headings.get(0).start), href, cssSheet, cancelFlag, frontAnchors);
                 if (cancelFlag != null && cancelFlag.get()) return list;
                 if (front.length() > 30) {
                     ChapterData cd0 = new ChapterData();
@@ -957,6 +985,7 @@ public class EpubParser {
                     cd0.opfItemId = baseOpfId;
                     cd0.title = "Начало книги";
                     cd0.textContent = front;
+                    cd0.anchorCharOffsets = frontAnchors;
                     cd0.rawHtmlStartOffset = 0;
                     cd0.rawHtmlEndOffset = headings.get(0).start;
                     list.add(cd0);
@@ -968,7 +997,8 @@ public class EpubParser {
                 int from = headings.get(i).start;
                 int to = (i + 1 < headings.size()) ? headings.get(i + 1).start : rawHtml.length();
                 String chHtml = rawHtml.substring(from, to);
-                String formatted = EpubFormatting.extractRichHtmlText(chHtml, href, cssSheet, cancelFlag);
+                Map<String, Integer> chAnchors = new HashMap<>();
+                String formatted = EpubFormatting.extractRichHtmlText(chHtml, href, cssSheet, cancelFlag, chAnchors);
                 if (cancelFlag != null && cancelFlag.get()) return list;
                 if (formatted.length() > 10) {
                     ChapterData cd = new ChapterData();
@@ -979,6 +1009,7 @@ public class EpubParser {
                     cd.opfItemId = baseOpfId;
                     cd.title = TocNode.normalizeTitle(headings.get(i).title);
                     cd.textContent = formatted;
+                    cd.anchorCharOffsets = chAnchors;
                     cd.rawHtmlStartOffset = from;
                     cd.rawHtmlEndOffset = to;
                     list.add(cd);

@@ -678,12 +678,51 @@ public class EpubFormatting {
      * Конвертирует HTML-главу в размеченный текст с сохранением абзацев, отступов,
      * заголовков (h1-h6), выравнивания, цитат, разрывов страниц, начертаний и ссылок.
      */
+    private static final class AnchorMarker {
+        final String anchorId;
+        final int curBodyOffset;
+
+        AnchorMarker(String anchorId, int curBodyOffset) {
+            this.anchorId = anchorId;
+            this.curBodyOffset = curBodyOffset;
+        }
+    }
+
+    private static void registerAnchorAttr(
+            Map<Integer, List<AnchorMarker>> anchorMarkersByLine,
+            int lineIdx,
+            String rawAttr,
+            int curBodyOffset) {
+        if (anchorMarkersByLine == null || rawAttr == null) return;
+        String clean = rawAttr.trim();
+        if (clean.isEmpty()) return;
+        String key = clean.toLowerCase(Locale.US);
+        List<AnchorMarker> bucket = anchorMarkersByLine.get(lineIdx);
+        if (bucket == null) {
+            bucket = new ArrayList<>(2);
+            anchorMarkersByLine.put(lineIdx, bucket);
+        }
+        bucket.add(new AnchorMarker(key, curBodyOffset));
+    }
+
+    private static int computeBlockHeaderLength(String blk) {
+        if (blk == null || blk.isEmpty() || blk.charAt(0) != BLK_START) return 0;
+        int end = blk.indexOf(BLK_END, 1);
+        return (end > 0 && end <= 24) ? (end + 1) : 0;
+    }
+
     public static String extractRichHtmlText(String html, String chapterFileHref, CssSheet cssSheet) {
-        return extractRichHtmlText(html, chapterFileHref, cssSheet, null);
+        return extractRichHtmlText(html, chapterFileHref, cssSheet, null, null);
     }
 
     public static String extractRichHtmlText(String html, String chapterFileHref, CssSheet cssSheet,
                                              java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+        return extractRichHtmlText(html, chapterFileHref, cssSheet, cancelFlag, null);
+    }
+
+    public static String extractRichHtmlText(String html, String chapterFileHref, CssSheet cssSheet,
+                                             java.util.concurrent.atomic.AtomicBoolean cancelFlag,
+                                             Map<String, Integer> outAnchorCharOffsets) {
         if (html == null || html.isEmpty()) return "";
         if (cancelFlag != null && cancelFlag.get()) return "";
         try {
@@ -729,24 +768,34 @@ public class EpubFormatting {
 
             if (cancelFlag != null && cancelFlag.get()) return "";
 
-            // 4. Однопроходный разбор тегов с отслеживанием стека блоков, скрытых блоков и инлайн-стилей
+            // 4. Однопроходный разбор тегов с отслеживанием стека блоков, скрытых блоков, инлайн-стилей и якорей
             int[] hiddenFootnoteCounter = new int[]{0};
+            Map<Integer, List<AnchorMarker>> anchorMarkersByLine = (outAnchorCharOffsets != null) ? new HashMap<Integer, List<AnchorMarker>>() : null;
             List<String> outputBlocks = sameChapterFootnoteIds.isEmpty()
-                    ? tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, null, hiddenFootnoteCounter, cancelFlag)
-                    : tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, sameChapterFootnoteIds, hiddenFootnoteCounter, cancelFlag);
+                    ? tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, null, hiddenFootnoteCounter, cancelFlag, anchorMarkersByLine)
+                    : tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, true, sameChapterFootnoteIds, hiddenFootnoteCounter, cancelFlag, anchorMarkersByLine);
             if (cancelFlag != null && cancelFlag.get()) return "";
             if (hiddenFootnoteCounter[0] > 0 && !outputBlocks.isEmpty()) {
                 trimTrailingFootnoteSectionArtifacts(outputBlocks);
             }
             if (outputBlocks.isEmpty()) {
+                if (anchorMarkersByLine != null) anchorMarkersByLine.clear();
                 // Защита для отдельных глав-приложений (notes.xhtml), состоящих целиком из блока footnotes
-                outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false, null, null, cancelFlag);
+                outputBlocks = tokenizeHtmlToRichLines(work, baseDir, normChapterHref, cssSheet, false, null, null, cancelFlag, anchorMarkersByLine);
             }
 
             StringBuilder out = new StringBuilder(work.length());
             boolean lastWasEmpty = false;
             boolean hasAnyContent = false;
+            List<AnchorMarker> pendingAnchors = (anchorMarkersByLine != null && outAnchorCharOffsets != null)
+                    ? new ArrayList<AnchorMarker>() : null;
             for (int i = 0; i < outputBlocks.size(); i++) {
+                if (pendingAnchors != null) {
+                    List<AnchorMarker> atIdx = anchorMarkersByLine.get(i);
+                    if (atIdx != null && !atIdx.isEmpty()) {
+                        pendingAnchors.addAll(atIdx);
+                    }
+                }
                 String blk = outputBlocks.get(i);
                 if (blk == null) continue;
                 if (PAGE_BREAK_TOKEN.equals(blk)) {
@@ -765,9 +814,32 @@ public class EpubFormatting {
                     continue;
                 }
                 if (out.length() > 0) out.append('\n');
+                int lineStart = out.length();
                 out.append(blk);
+                if (pendingAnchors != null && !pendingAnchors.isEmpty() && outAnchorCharOffsets != null) {
+                    int hdrLen = computeBlockHeaderLength(blk);
+                    for (int a = 0; a < pendingAnchors.size(); a++) {
+                        AnchorMarker am = pendingAnchors.get(a);
+                        int off = (am.curBodyOffset <= 0)
+                                ? lineStart
+                                : Math.min(lineStart + hdrLen + am.curBodyOffset, out.length());
+                        if (!outAnchorCharOffsets.containsKey(am.anchorId)) {
+                            outAnchorCharOffsets.put(am.anchorId, off);
+                        }
+                    }
+                    pendingAnchors.clear();
+                }
                 lastWasEmpty = false;
                 hasAnyContent = true;
+            }
+            if (pendingAnchors != null && !pendingAnchors.isEmpty() && outAnchorCharOffsets != null) {
+                int tailOff = Math.max(0, out.length());
+                for (int a = 0; a < pendingAnchors.size(); a++) {
+                    AnchorMarker am = pendingAnchors.get(a);
+                    if (!outAnchorCharOffsets.containsKey(am.anchorId)) {
+                        outAnchorCharOffsets.put(am.anchorId, tailOff);
+                    }
+                }
             }
             return trimTrailingNewlines(out.toString());
         } catch (Throwable t) {
@@ -1542,20 +1614,11 @@ public class EpubFormatting {
             String baseDir,
             String normChapterHref,
             CssSheet cssSheet,
-            boolean skipPopupFootnoteBlocks) {
-        return tokenizeHtmlToRichLines(html, baseDir, normChapterHref, cssSheet, skipPopupFootnoteBlocks, null,
-                skipPopupFootnoteBlocks ? new int[]{0} : null, null);
-    }
-
-    private static List<String> tokenizeHtmlToRichLines(
-            String html,
-            String baseDir,
-            String normChapterHref,
-            CssSheet cssSheet,
             boolean skipPopupFootnoteBlocks,
             Set<String> sameChapterFootnoteTargetIds,
             int[] hiddenFootnoteCounter,
-            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag,
+            Map<Integer, List<AnchorMarker>> anchorMarkersByLine) {
         List<String> lines = new ArrayList<>();
         FrameStack stack = new FrameStack(16);
 
@@ -1831,6 +1894,11 @@ public class EpubFormatting {
                     lines.add(PAGE_BREAK_TOKEN);
                 }
 
+                if (anchorMarkersByLine != null) {
+                    registerAnchorAttr(anchorMarkersByLine, lines.size(), idAttr, 0);
+                    registerAnchorAttr(anchorMarkersByLine, lines.size(), parsedAttrs.name, 0);
+                }
+
                 Frame f = new Frame();
                 f.tag = tagName;
                 f.isBlock = true;
@@ -1866,6 +1934,10 @@ public class EpubFormatting {
             }
 
             // Инлайн-тег
+            if (anchorMarkersByLine != null) {
+                registerAnchorAttr(anchorMarkersByLine, lines.size(), idAttr, curBody.length());
+                registerAnchorAttr(anchorMarkersByLine, lines.size(), parsedAttrs.name, curBody.length());
+            }
             if ("a".equals(tagName) && !isSelfClosing) {
                 String href = parsedAttrs.href;
                 String resolvedHref = resolveLinkHref(href, baseDir, normChapterHref);
@@ -2437,7 +2509,7 @@ public class EpubFormatting {
         return stars == 3;
     }
 
-    private static String decodeAndCleanTextChunk(String raw) {
+    static String decodeAndCleanTextChunk(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         int len = raw.length();
         boolean hasAmp = false;

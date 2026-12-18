@@ -17,6 +17,7 @@ import android.text.TextPaint;
 import android.util.LruCache;
 import android.widget.ImageView;
 
+import com.onyx.yandexbooks.core.api.models.Book;
 import com.onyx.yandexbooks.core.network.HttpClientFactory;
 import com.onyx.yandexbooks.core.storage.AppSettings;
 
@@ -24,8 +25,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -44,9 +46,13 @@ public class CoverLoader {
     private final LruCache<String, Bitmap> memoryCache;
     private final LruCache<String, Bitmap> placeholderCache;
     private final File diskCacheDir;
+    private final File libraryCoversDir;
     private final OkHttpClient httpClient;
     private final ExecutorService executor;
     private final Handler mainHandler;
+    private final AtomicBoolean prefetchRunning = new AtomicBoolean(false);
+    private final AtomicBoolean prefetchRescan = new AtomicBoolean(false);
+    private volatile @org.jspecify.annotations.Nullable List<Book> pendingPrefetchBooks = null;
     private final java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>> inFlightTargets =
             new java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>>();
     private final java.util.concurrent.ConcurrentHashMap<String, Object> bookLocks =
@@ -82,6 +88,10 @@ public class CoverLoader {
         diskCacheDir = new File(context.getCacheDir(), "book_covers");
         if (!diskCacheDir.exists()) {
             diskCacheDir.mkdirs();
+        }
+        libraryCoversDir = new File(this.appContext.getFilesDir(), "library_covers");
+        if (!libraryCoversDir.exists()) {
+            libraryCoversDir.mkdirs();
         }
 
         httpClient = HttpClientFactory.getClient();
@@ -131,17 +141,8 @@ public class CoverLoader {
                 @Override
                 public void run() {
                     try {
-                        File dir = new File(appCtx.getCacheDir(), "book_covers");
-                        if (dir.exists() && dir.isDirectory()) {
-                            File[] files = dir.listFiles();
-                            if (files != null) {
-                                for (File f : files) {
-                                    if (f != null && f.isFile()) {
-                                        com.onyx.yandexbooks.core.util.IoQuietly.delete(f);
-                                    }
-                                }
-                            }
-                        }
+                        deleteAllFilesInDir(new File(appCtx.getCacheDir(), "book_covers"));
+                        deleteAllFilesInDir(new File(appCtx.getFilesDir(), "library_covers"));
                     } catch (Throwable t) {
                         com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader", "Failed cleaning disk cover cache: " + t.getMessage());
                     }
@@ -152,8 +153,97 @@ public class CoverLoader {
         }
     }
 
+    private static void deleteAllFilesInDir(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f != null && f.isFile()) {
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(f);
+            }
+        }
+    }
+
     private static String safeCoverFileName(String bookUuid) {
         return bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") + ".jpg";
+    }
+
+    public File resolvePersistentLibraryCoverFile(String bookUuid) {
+        return new File(libraryCoversDir, safeCoverFileName(bookUuid));
+    }
+
+    public void deletePersistentLibraryCover(String bookUuid) {
+        if (bookUuid == null || bookUuid.isEmpty()) return;
+        File libFile = resolvePersistentLibraryCoverFile(bookUuid);
+        if (libFile.exists()) {
+            com.onyx.yandexbooks.core.util.IoQuietly.delete(libFile);
+        }
+    }
+
+    private static @org.jspecify.annotations.Nullable String normalizeCoverUrl(@org.jspecify.annotations.Nullable String rawUrl) {
+        if (rawUrl == null) return null;
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) return null;
+        if (trimmed.startsWith("//")) return "https:" + trimmed;
+        if (trimmed.startsWith("/")) return "https://books.yandex.ru" + trimmed;
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
+        return null;
+    }
+
+    /**
+     * Фоновая предзагрузка обложек всех книг библиотеки (включая нескачанные) в постоянное хранилище
+     * {@code filesDir/library_covers}, чтобы при переходе в офлайн все страницы «Все книги» открывались с обложками.
+     */
+    public void prefetchLibraryCovers(final @org.jspecify.annotations.Nullable List<Book> books) {
+        if (books == null || books.isEmpty()) return;
+        if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) return;
+        pendingPrefetchBooks = books;
+        prefetchRescan.set(true);
+        if (!prefetchRunning.compareAndSet(false, true)) {
+            return;
+        }
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    while (prefetchRescan.getAndSet(false)) {
+                        List<Book> batch = pendingPrefetchBooks;
+                        if (batch == null || batch.isEmpty()) continue;
+                        if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) break;
+                        int limit = Math.min(batch.size(), 500);
+                        for (int i = 0; i < limit; i++) {
+                            if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) break;
+                            Book b = batch.get(i);
+                            if (b == null) continue;
+                            String uuid = b.getUuid();
+                            String normUrl = normalizeCoverUrl(b.getCoverUrl());
+                            if (uuid == null || uuid.isEmpty() || normUrl == null) continue;
+                            synchronized (getBookLock(uuid)) {
+                                File persistentFile = com.onyx.yandexbooks.core.storage.CacheManager
+                                        .resolvePersistentCoverFile(appContext, uuid);
+                                if (persistentFile.exists() && persistentFile.length() > 0) continue;
+                                File libFile = resolvePersistentLibraryCoverFile(uuid);
+                                if (libFile.exists() && libFile.length() > 0) continue;
+                                File diskFile = new File(diskCacheDir, safeCoverFileName(uuid));
+                                if (diskFile.exists() && diskFile.length() > 0 && copyFileAtomic(diskFile, libFile)) {
+                                    continue;
+                                }
+                                downloadCoverBytesValidated(normUrl, libFile);
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader", "prefetchLibraryCovers warning: " + t.getMessage());
+                } finally {
+                    prefetchRunning.set(false);
+                    if (prefetchRescan.get()
+                            && pendingPrefetchBooks != null
+                            && com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) {
+                        prefetchLibraryCovers(pendingPrefetchBooks);
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -206,15 +296,20 @@ public class CoverLoader {
             if (persistentFile.exists() && persistentFile.length() > 0) {
                 return;
             }
+            File libFile = resolvePersistentLibraryCoverFile(bookUuid);
+            if (libFile.exists() && libFile.length() > 0 && copyFileAtomic(libFile, persistentFile)) {
+                return;
+            }
             File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
             if (diskFile.exists() && diskFile.length() > 0 && copyFileAtomic(diskFile, persistentFile)) {
                 return;
             }
-            boolean hasUrl = coverUrl != null && !coverUrl.trim().isEmpty() && !"null".equalsIgnoreCase(coverUrl.trim());
-            if (hasUrl && com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) {
-                Bitmap downloaded = downloadBitmap(coverUrl, diskFile);
+            String normUrl = normalizeCoverUrl(coverUrl);
+            if (normUrl != null && com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) {
+                Bitmap downloaded = downloadBitmap(normUrl, diskFile);
                 if (downloaded != null && !downloaded.isRecycled()) {
                     copyFileAtomic(diskFile, persistentFile);
+                    copyFileAtomic(diskFile, libFile);
                     return;
                 }
             }
@@ -242,7 +337,8 @@ public class CoverLoader {
         }
 
         final WeakReference<ImageView> imageViewRef = new WeakReference<ImageView>(imageView);
-        final boolean hasNetworkCoverUrl = coverUrl != null && !coverUrl.trim().isEmpty() && !"null".equalsIgnoreCase(coverUrl.trim());
+        final String normalizedUrl = normalizeCoverUrl(coverUrl);
+        final boolean hasNetworkCoverUrl = normalizedUrl != null;
 
         final java.util.List<WeakReference<ImageView>> newWaiters = new java.util.ArrayList<WeakReference<ImageView>>();
         newWaiters.add(imageViewRef);
@@ -282,14 +378,30 @@ public class CoverLoader {
                                 }
                             }
 
+                            // 1.5 Постоянный офлайн-кэш обложек всей библиотеки (filesDir/library_covers/)
+                            File libCoverFile = resolvePersistentLibraryCoverFile(bookUuid);
+                            if (bitmap == null && libCoverFile.exists() && libCoverFile.length() > 0) {
+                                bitmap = decodeSampledBitmap(libCoverFile.getAbsolutePath(), 140, 200);
+                                if (bitmap == null) {
+                                    com.onyx.yandexbooks.core.util.IoQuietly.delete(libCoverFile);
+                                } else if (bookCachedLocally && (!persistentFile.exists() || persistentFile.length() == 0)) {
+                                    copyFileAtomic(libCoverFile, persistentFile);
+                                }
+                            }
+
                             // 2. Общий кэш обложек на диске (cacheDir/book_covers/)
                             File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
                             if (bitmap == null && diskFile.exists() && diskFile.length() > 0) {
                                 bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
                                 if (bitmap == null) {
                                     com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
-                                } else if (bookCachedLocally && (!persistentFile.exists() || persistentFile.length() == 0)) {
-                                    copyFileAtomic(diskFile, persistentFile);
+                                } else {
+                                    if (!libCoverFile.exists() || libCoverFile.length() == 0) {
+                                        copyFileAtomic(diskFile, libCoverFile);
+                                    }
+                                    if (bookCachedLocally && (!persistentFile.exists() || persistentFile.length() == 0)) {
+                                        copyFileAtomic(diskFile, persistentFile);
+                                    }
                                 }
                             }
 
@@ -303,10 +415,12 @@ public class CoverLoader {
                             }
 
                             // 4. Загрузка из сети (если есть сеть), при сбое — повторный фолбэк на локальный EPUB / FB2
-                            if (bitmap == null && hasNetworkCoverUrl && online) {
-                                bitmap = downloadBitmap(coverUrl, diskFile);
-                                if (bitmap != null && !bitmap.isRecycled() && bookCachedLocally) {
-                                    copyFileAtomic(diskFile, persistentFile);
+                            if (bitmap == null && normalizedUrl != null && online) {
+                                bitmap = downloadBitmap(normalizedUrl, libCoverFile);
+                                if (bitmap != null && !bitmap.isRecycled()) {
+                                    if (bookCachedLocally) {
+                                        copyFileAtomic(libCoverFile, persistentFile);
+                                    }
                                 }
                             }
                             if (bitmap == null && bookCachedLocally) {
@@ -374,12 +488,25 @@ public class CoverLoader {
     }
 
     private Bitmap downloadBitmap(String url, File destFile) {
+        if (downloadCoverBytesValidated(url, destFile)) {
+            return decodeSampledBitmap(destFile.getAbsolutePath(), 140, 200);
+        }
+        return null;
+    }
+
+    private boolean downloadCoverBytesValidated(String url, File destFile) {
+        if (url == null || url.isEmpty() || destFile == null) return false;
+        File parent = destFile.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
         Response response = null;
         InputStream in = null;
         FileOutputStream out = null;
-        File tmpFile = new File(destFile.getParentFile(), destFile.getName() + ".tmp." + Thread.currentThread().getId());
+        File tmpFile = new File(parent, destFile.getName() + ".tmp." + Thread.currentThread().getId());
         try {
-            Request request = new Request.Builder().url(url).build();
+            Request request = new Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "okhttp/3.12.13")
+                    .build();
             response = httpClient.newCall(request).execute();
             if (response.isSuccessful() && response.body() != null) {
                 in = response.body().byteStream();
@@ -393,15 +520,14 @@ public class CoverLoader {
                 out.close();
                 out = null;
 
-                Bitmap decoded = decodeSampledBitmap(tmpFile.getAbsolutePath(), 140, 200);
-                if (decoded != null && !decoded.isRecycled()) {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(tmpFile.getAbsolutePath(), bounds);
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
                     if (destFile.exists()) {
                         destFile.delete();
                     }
-                    if (!tmpFile.renameTo(destFile)) {
-                        com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
-                    }
-                    return decoded;
+                    return tmpFile.renameTo(destFile);
                 }
             }
         } catch (Exception ignored) {
@@ -419,7 +545,7 @@ public class CoverLoader {
                 com.onyx.yandexbooks.core.util.IoQuietly.delete(tmpFile);
             }
         }
-        return null;
+        return false;
     }
 
     private Bitmap decodeSampledBitmap(String path, int reqWidth, int reqHeight) {

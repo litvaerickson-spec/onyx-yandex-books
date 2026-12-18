@@ -343,9 +343,10 @@ def parse_page_counter(text):
 
 
 def assert_tabs_unclipped(root, screen_w, label):
+    if find_node(root, res_id_contains="tab_to_read_btn"):
+        raise AssertionError(f"[{label}] Duplicate 'tab_to_read_btn' must be absent from main tab bar!")
     tab_ids = [
         ("tab_reading_btn", "Читаю ("),
-        ("tab_to_read_btn", "Все ("),
         ("tab_done_btn", "Мои книги"),
         ("tab_catalog_btn", "Каталог"),
         ("tab_search_btn", "Поиск"),

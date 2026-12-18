@@ -3904,7 +3904,7 @@ def test_v170_beta_extended_modules():
     mx = rd("app/src/main/res/layout/activity_main.xml")
     ma = rd(jb + "ui/MainActivity.java")
     assert "loadUserUploadedBooks" in ma and '"user_books"' in ma and ('"Мои файлы — личные EPUB / FB2 ("' in ma or '"Мои файлы ("' in ma)
-    assert "tab_reading_btn" in mx and "tab_to_read_btn" in mx and "tab_done_btn" in mx and "tab_catalog_btn" in mx and "tab_search_btn" in mx
+    assert "tab_reading_btn" in mx and "tab_to_read_btn" not in mx and "tab_done_btn" in mx and "tab_catalog_btn" in mx and "tab_search_btn" in mx and "my_books_btn_all" in mx
 
     # 5. Модуль 13: Цитаты, WordBox и экспорт
     qm = rd(jb + "core/api/models/Quote.java")

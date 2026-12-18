@@ -108,7 +108,7 @@
             android:layout_height="34dp"
             android:minHeight="0dp"
             android:minWidth="0dp"
-            android:layout_weight="1.05"
+            android:layout_weight="1.15"
             android:text="Читаю (0)"
             android:textSize="10.5sp"
             android:singleLine="true"
@@ -121,31 +121,12 @@
             android:layout_marginRight="1dp" />
 
         <Button
-            android:id="@+id/tab_to_read_btn"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:minHeight="0dp"
-            android:minWidth="0dp"
-            android:layout_weight="0.95"
-            android:text="Все (0)"
-            android:textSize="10.5sp"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:textStyle="bold"
-            android:textColor="@color/eink_black"
-            android:background="@drawable/tab_eink_inactive"
-            android:includeFontPadding="false"
-            android:padding="0dp"
-            android:layout_marginLeft="1dp"
-            android:layout_marginRight="1dp" />
-
-        <Button
             android:id="@+id/tab_done_btn"
             android:layout_width="0dp"
             android:layout_height="34dp"
             android:minHeight="0dp"
             android:minWidth="0dp"
-            android:layout_weight="1.2"
+            android:layout_weight="1.15"
             android:text="Мои книги"
             android:textSize="10.5sp"
             android:singleLine="true"

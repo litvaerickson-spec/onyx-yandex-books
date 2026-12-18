@@ -800,7 +800,9 @@ public class TextPaginator {
                         if (splitFirst != null) {
                             float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                             if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight + fontScaleBottomExtra > availableHeight) {
-                                int splitOffset = (!lineWords.isEmpty() && lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]);
+                                int splitOffset = isFirstLineOfParagraph
+                                        ? globalCharOffset
+                                        : ((!lineWords.isEmpty() && lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]));
                                 pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                                 if (maxPages > 0 && pages.size() >= maxPages) return pages;
                                 currentLines.clear();
@@ -846,7 +848,7 @@ public class TextPaginator {
                                 origBoldRemaining = Math.max(0, origBoldRemaining - cut);
                                 float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                                 if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight + fontScaleBottomExtra > availableHeight) {
-                                    int splitOffset = Math.max(globalCharOffset, remRawCursor);
+                                    int splitOffset = isFirstLineOfParagraph ? globalCharOffset : Math.max(globalCharOffset, remRawCursor);
                                     pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                                     if (maxPages > 0 && pages.size() >= maxPages) return pages;
                                     currentLines.clear();
@@ -892,7 +894,9 @@ public class TextPaginator {
 
                         float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                         if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight + fontScaleBottomExtra > availableHeight) {
-                            int splitOffset = (!lineWords.isEmpty() && lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]);
+                            int splitOffset = isFirstLineOfParagraph
+                                    ? globalCharOffset
+                                    : ((!lineWords.isEmpty() && lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]));
                             pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                             if (maxPages > 0 && pages.size() >= maxPages) {
                                 return pages;
@@ -929,7 +933,9 @@ public class TextPaginator {
             if (!lineWords.isEmpty()) {
                 float topGap = (isFirstLineOfParagraph && !currentLines.isEmpty()) ? extraTopPx : 0f;
                 if (!currentLines.isEmpty() && usedHeight + topGap + thisLineHeight + fontScaleBottomExtra > availableHeight) {
-                    int splitOffset = (lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]);
+                    int splitOffset = isFirstLineOfParagraph
+                            ? globalCharOffset
+                            : ((lineWords.get(0).rawStart >= 0) ? lineWords.get(0).rawStart : Math.max(globalCharOffset, paraCharCursor[0]));
                     pages.add(new Page(pageIndex++, new ArrayList<>(currentLines), pageStartCharOffset, splitOffset));
                     if (maxPages > 0 && pages.size() >= maxPages) return pages;
                     currentLines.clear();

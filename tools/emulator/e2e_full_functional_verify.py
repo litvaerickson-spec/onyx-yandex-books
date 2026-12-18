@@ -832,8 +832,9 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     dismiss_notices()
     wait_for_node(text_contains="Полный Тест Функционала", timeout=12)
 
-    # 1. Official 5 tabs + «Все» filters & sort toggle + «Мои книги» hub (10 sections) + Search DPAD protection
-    tap_node(wait_for_node(res_id_contains="tab_to_read_btn", timeout=6)[1], "Tab Все")
+    # 1. Clean 4 top tabs (no duplicate Все) + «Мои книги» -> «Все книги» filters & sort toggle + Search DPAD protection
+    tap_node(wait_for_node(res_id_contains="tab_done_btn", timeout=6)[1], "Tab Мои книги")
+    tap_node(wait_for_node(res_id_contains="my_books_btn_all", timeout=6)[1], "Hub -> Все книги")
     wait_for_node(res_id_contains="filter_toread_btn", timeout=6)
     root_sort, sort_btn = wait_for_node(res_id_contains="btn_library_sort", timeout=6)
     sort_txt_1 = (sort_btn.get("text") or "").strip()
@@ -943,7 +944,8 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     time.sleep(0.6)
 
     # Open To-Read book with 40% progress -> Reset Progress -> check 0%
-    tap_node(find_node(dump_ui(), res_id_contains="tab_to_read_btn"), "Switch to Все")
+    tap_node(find_node(dump_ui(), res_id_contains="tab_done_btn"), "Switch to Мои книги")
+    tap_node(wait_for_node(res_id_contains="my_books_btn_all", timeout=6)[1], "Hub -> Все книги (reset test)")
     wait_for_node(res_id_contains="filter_toread_btn", timeout=6)
     tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Ненач.")
     wait_for_node(text_contains="Книга В Планах", timeout=6)

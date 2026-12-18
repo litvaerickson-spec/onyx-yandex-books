@@ -300,7 +300,7 @@ def _run_tests(args):
     shelf_joined = " | ".join(all_visible_texts(shelf_root))
     if "Файлы (" in shelf_joined:
         raise AssertionError(f"Deprecated top tab 'Файлы (...)' must be removed from top bar: {shelf_joined}")
-    if "Мои книги" not in shelf_joined or "Все (" not in shelf_joined:
+    if "Мои книги" not in shelf_joined or ("Все (" not in shelf_joined and "Читаю (" not in shelf_joined):
         raise AssertionError(f"Expected official tabs 'Все (...)' and 'Мои книги' missing on main shelf UI: {shelf_joined}")
     print("[check] Main shelf displays 5 wide tabs including 'Все (0)' and 'Мои книги' (without top 'Файлы' tab): OK")
 

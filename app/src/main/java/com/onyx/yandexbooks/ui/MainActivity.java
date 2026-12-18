@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private EinkListView booksListView;
     private LinearLayout mainHeaderBar, mainTabsBar, shelfFooterBar;
     private TextView mainHeaderTitle;
-    private Button tabReadingBtn, tabToReadBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn;
+    private Button tabReadingBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn;
     private Button btnToggleReaderMode, btnCheckUpdate, btnMainMenu;
     private LinearLayout allFilterBarContainer, subHeaderBarContainer;
     private View allFilterBarDivider, subHeaderBarDivider;
@@ -484,7 +484,6 @@ public class MainActivity extends Activity {
         mainTabsBar = (LinearLayout) findViewById(R.id.main_tabs_bar);
         shelfFooterBar = (LinearLayout) findViewById(R.id.shelf_footer_bar);
         tabReadingBtn = (Button) findViewById(R.id.tab_reading_btn);
-        tabToReadBtn = (Button) findViewById(R.id.tab_to_read_btn);
         tabDoneBtn = (Button) findViewById(R.id.tab_done_btn);
         tabCatalogBtn = (Button) findViewById(R.id.tab_catalog_btn);
         tabSearchBtn = (Button) findViewById(R.id.tab_search_btn);
@@ -692,6 +691,14 @@ public class MainActivity extends Activity {
                 }
                 SyncOrchestrator.getInstance(this).triggerFullSync(syncReason);
                 SyncOrchestrator.getInstance(this).flushOfflineQueue();
+                com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (dbHelper != null && coverLoader != null) {
+                            coverLoader.prefetchLibraryCovers(dbHelper.getBooksByShelf("all"));
+                        }
+                    }
+                });
                 apiClient.fetchUserUploadedBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
                     @Override
                     public void onSuccess(List<Book> userBooks) {
@@ -1146,7 +1153,7 @@ public class MainActivity extends Activity {
 
         setViewHeightPx(mainTabsBar, Math.round(tabsBarDp * density));
         float effectiveTabSp = Math.max(9.5f, tabSp);
-        Button[] tabs = new Button[]{tabReadingBtn, tabToReadBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn};
+        Button[] tabs = new Button[]{tabReadingBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn};
         for (Button t : tabs) {
             stylePanelButton(t, tabBtnDp, 0, effectiveTabSp, 1, density);
         }
@@ -1831,13 +1838,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        tabToReadBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                switchTab("all");
-            }
-        });
-
         if (tabDoneBtn != null) {
             tabDoneBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -2494,8 +2494,8 @@ public class MainActivity extends Activity {
 
     private void updateTabStyles() {
         boolean isReading = "reading".equals(currentShelf);
-        boolean isAll = "all".equals(currentShelf);
         boolean isMyBooksSection = "my_books".equals(currentShelf)
+                || "all".equals(currentShelf)
                 || "done".equals(currentShelf)
                 || "downloaded".equals(currentShelf)
                 || "user_books".equals(currentShelf)
@@ -2505,7 +2505,6 @@ public class MainActivity extends Activity {
         boolean isSearch = "search".equals(currentShelf);
 
         styleShelfTab(tabReadingBtn, isReading);
-        styleShelfTab(tabToReadBtn, isAll);
         styleShelfTab(tabDoneBtn, isMyBooksSection);
         styleShelfTab(tabCatalogBtn, isCatalog);
         styleShelfTab(tabSearchBtn, isSearch);
@@ -2513,10 +2512,8 @@ public class MainActivity extends Activity {
 
     private void updateTabBadges() {
         int readingCount = dbHelper.getBooksCountByShelf("reading");
-        int allCount = dbHelper.getBooksCountByShelf("all");
 
         tabReadingBtn.setText("Читаю (" + readingCount + ")");
-        tabToReadBtn.setText("Все (" + allCount + ")");
         if (tabDoneBtn != null) {
             tabDoneBtn.setText("Мои книги");
         }
@@ -6543,7 +6540,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if ("done".equals(currentShelf) || "downloaded".equals(currentShelf)
+        if ("all".equals(currentShelf) || "done".equals(currentShelf) || "downloaded".equals(currentShelf)
                 || "user_books".equals(currentShelf) || "custom_shelf".equals(currentShelf)
                 || "to_read".equals(currentShelf)) {
             switchTab("my_books");

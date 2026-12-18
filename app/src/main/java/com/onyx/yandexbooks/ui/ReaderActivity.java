@@ -2565,7 +2565,24 @@ public class ReaderActivity extends Activity {
                         ? cachedRaw.length()
                         : Math.max(chLen, (long) (chLen * 1.12));
                 int pInCh = 0;
-                if (node.charOffset > 0 && approxRawLen > 0) {
+                List<TextPaginator.Page> memPages = chapterPagesMemoryCache.get(sIdx);
+                if (memPages != null && !memPages.isEmpty()) {
+                    if (node.charOffset > 0) {
+                        for (int pi = 0; pi < memPages.size(); pi++) {
+                            TextPaginator.Page pg = memPages.get(pi);
+                            boolean inPg = (pi == memPages.size() - 1)
+                                    ? (node.charOffset >= pg.startCharOffset && node.charOffset <= pg.endCharOffset)
+                                    : (node.charOffset >= pg.startCharOffset && node.charOffset < pg.endCharOffset);
+                            if (inPg) {
+                                pInCh = pi;
+                                break;
+                            }
+                            if (node.charOffset >= pg.endCharOffset) {
+                                pInCh = pi;
+                            }
+                        }
+                    }
+                } else if (node.charOffset > 0 && approxRawLen > 0) {
                     double frac = Math.max(0.0, Math.min(1.0, (double) node.charOffset / (double) Math.max(approxRawLen, node.charOffset)));
                     pInCh = Math.max(0, Math.min(chPages - 1, (int) Math.round(frac * Math.max(0, chPages - 1))));
                 }

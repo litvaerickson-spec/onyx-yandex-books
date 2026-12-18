@@ -219,6 +219,17 @@ public class CacheManager {
         writeTextFile(getBookFile(bookUuid, "format_v210.flag"), "v2.0.10");
     }
 
+    public boolean isTocCacheCurrent(String bookUuid) {
+        if (bookUuid == null) return true;
+        File flag = getBookFile(bookUuid, "toc_v211.flag");
+        return flag.exists() && flag.length() > 0;
+    }
+
+    public void markTocCacheCurrent(String bookUuid) {
+        if (bookUuid == null) return;
+        writeTextFile(getBookFile(bookUuid, "toc_v211.flag"), "v2.1.1");
+    }
+
     public void saveBookEpubFonts(String bookUuid, Map<String, String> fonts) {
         if (bookUuid == null || fonts == null) return;
         try {
@@ -425,6 +436,8 @@ public class CacheManager {
             }
             if (!AtomicFileCompat.writeUtf8(getTocFile(bookUuid), arr.toString(), false)) {
                 Log.e(TAG, "Error saving TOC tree atomically");
+            } else {
+                markTocCacheCurrent(bookUuid);
             }
         } catch (Exception e) {
             Log.e(TAG, "Error saving TOC tree", e);
@@ -434,6 +447,24 @@ public class CacheManager {
     public List<EpubParser.TocNode> loadTocTree(String bookUuid) {
         File file = getTocFile(bookUuid);
         if (!file.exists()) return null;
+        if (!isTocCacheCurrent(bookUuid)) {
+            File epub = getEpubFile(bookUuid);
+            if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
+                try {
+                    List<Chapter> cachedChapters = dbHelper.getChapters(bookUuid);
+                    EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
+                    if (parsed != null && parsed.tocTree != null && !parsed.tocTree.isEmpty()
+                            && parsed.chapters != null && cachedChapters != null
+                            && parsed.chapters.size() == cachedChapters.size()) {
+                        saveTocTree(bookUuid, parsed.tocTree);
+                        return parsed.tocTree;
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "TOC offset auto-refresh skipped: " + t.getMessage());
+                }
+            }
+            markTocCacheCurrent(bookUuid);
+        }
         FileInputStream fis = null;
         BufferedReader reader = null;
         try {
