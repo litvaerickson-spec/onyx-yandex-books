@@ -236,8 +236,7 @@ public class SyncOrchestrator {
                                 }
                                 DatabaseHelper db = DatabaseHelper.getInstance(ctx);
                                 boolean hasWork = pendingFull.get() || pendingFlush.get() || pendingDirty.get()
-                                        || !db.getPendingBooksForPush().isEmpty()
-                                        || db.getReadingOutboxCount() > 0;
+                                        || hasPendingOutboxWork(db);
                                 if (hasWork) {
                                     DiagLogger.i(TAG, "Network restored with pending items -> immediate FLUSH_UPDATES");
                                     mainHandler.removeCallbacks(flushDebounceRunnable);
@@ -254,7 +253,7 @@ public class SyncOrchestrator {
                             public void run() {
                                 if (!isNetworkConnected(ctx) || !new TokenStorage(ctx).isAuthorized()) return;
                                 DatabaseHelper db = DatabaseHelper.getInstance(ctx);
-                                if (!db.getPendingBooksForPush().isEmpty() || db.getReadingOutboxCount() > 0) {
+                                if (hasPendingOutboxWork(db)) {
                                     DiagLogger.i(TAG, "Connectivity transition with pending items -> FLUSH_UPDATES");
                                     mainHandler.removeCallbacks(flushDebounceRunnable);
                                     if (!pendingFull.get()) {
@@ -518,6 +517,15 @@ public class SyncOrchestrator {
         }
     }
 
+    private static boolean hasPendingOutboxWork(DatabaseHelper db) {
+        if (db == null) return false;
+        return !db.getPendingBooksForPush().isEmpty()
+                || db.getReadingOutboxCount() > 0
+                || !db.getPendingSyncQueue().isEmpty()
+                || !db.getPendingShelfMoves().isEmpty()
+                || !db.getBooksNeedingCloudReset().isEmpty();
+    }
+
     public void flushOfflineQueue() {
         flushOfflineQueue(null);
     }
@@ -530,12 +538,31 @@ public class SyncOrchestrator {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                flushOfflineQueueInternal(onComplete);
+                flushOfflineQueueInternal(onComplete, true);
             }
         });
     }
 
-    private void flushOfflineQueueInternal(final @Nullable SyncCompleteCallback onComplete) {
+    private int flushLegacyPendingQueuesBlocking(DatabaseHelper dbHelper) {
+        if (dbHelper == null || !isNetworkConnected(appContext)) return 0;
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final AtomicInteger pushed = new AtomicInteger(0);
+        flushOfflineQueueInternal(new SyncCompleteCallback() {
+            @Override
+            public void onSyncFinished(int syncedCount) {
+                pushed.set(syncedCount);
+                latch.countDown();
+            }
+        }, false);
+        try {
+            latch.await(20L, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+        return pushed.get();
+    }
+
+    private void flushOfflineQueueInternal(final @Nullable SyncCompleteCallback onComplete, boolean flushV3Outbox) {
         if (!isNetworkConnected(appContext)) {
             if (onComplete != null) onComplete.onSyncFinished(0);
             return;
@@ -553,7 +580,7 @@ public class SyncOrchestrator {
         } catch (Throwable t) {
             DiagLogger.w(TAG, "Failed reading v3 outbox snapshot: " + t.getMessage());
         }
-        if (!v3OutboxBooks.isEmpty()) {
+        if (flushV3Outbox && !v3OutboxBooks.isEmpty()) {
             triggerFlushUpdates("legacy_flush");
         }
 
@@ -644,27 +671,32 @@ public class SyncOrchestrator {
                 notifyDoneOnce.run();
                 return;
             }
-            if (p.getLibraryCardId() == null || p.getLibraryCardId().isEmpty()
-                    || p.getDocumentUuid() == null || p.getDocumentUuid().isEmpty()) {
-                try {
-                    Book b = dbHelper.getBookByUuid(p.getBookUuid());
-                    if (b != null) {
-                        if (b.getLibraryCardId() != null && !b.getLibraryCardId().isEmpty()) {
-                            p.setLibraryCardId(b.getLibraryCardId());
-                        }
-                        if (b.getDocumentUuid() != null && !b.getDocumentUuid().isEmpty()) {
-                            p.setDocumentUuid(b.getDocumentUuid());
-                        }
+            String desiredShelfForItem = null;
+            try {
+                Book b = dbHelper.getBookByUuid(p.getBookUuid());
+                if (b != null) {
+                    if ((p.getLibraryCardId() == null || p.getLibraryCardId().isEmpty())
+                            && b.getLibraryCardId() != null && !b.getLibraryCardId().isEmpty()) {
+                        p.setLibraryCardId(b.getLibraryCardId());
                     }
-                } catch (Throwable t) {
-                    DiagLogger.w(TAG, "Book lookup failed for queue item: " + t.getMessage());
+                    if ((p.getDocumentUuid() == null || p.getDocumentUuid().isEmpty())
+                            && b.getDocumentUuid() != null && !b.getDocumentUuid().isEmpty()) {
+                        p.setDocumentUuid(b.getDocumentUuid());
+                    }
+                    if ("done".equals(b.getShelfType())) {
+                        desiredShelfForItem = "finished";
+                    } else if ("to_read".equals(b.getShelfType())) {
+                        desiredShelfForItem = "want_to_read";
+                    }
                 }
+            } catch (Throwable t) {
+                DiagLogger.w(TAG, "Book lookup failed for queue item: " + t.getMessage());
             }
 
             onCloudSyncStarted();
             boolean dispatchedProg = false;
             try {
-                apiClient.sendReadingProgress(p, new YandexBooksApiClient.ApiCallback<Boolean>() {
+                apiClient.sendReadingProgress(p, desiredShelfForItem, new YandexBooksApiClient.ApiCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {
                         try {
@@ -831,7 +863,29 @@ public class SyncOrchestrator {
                         api.fetchEngagementStatsSync(db);
                     }
 
-                    // 1. REST + GraphQL Pull карточек библиотеки (принудительный при ручной синхронизации)
+                    // 1. PUSH строго ДО PULL: сначала телеметрия прогресса, затем финальные смены полок (done/to_read/removed),
+                    //    а затем остаток legacy-очередей (sync_queue / pending_shelf_moves / reset overrides)
+                    if (doForceFull) {
+                        notifyManualStage("Отправка локальных изменений на сервер...");
+                    }
+                    boolean outboxFlushed = ProgressOutboxController.getInstance().flushOutboxSync(db, api);
+                    if (runPendingCardsPush(api, db)) {
+                        libChanged = true;
+                        localPushedCount++;
+                    }
+                    int legacyFlushed = flushLegacyPendingQueuesBlocking(db);
+                    if (legacyFlushed > 0) {
+                        localPushedCount += legacyFlushed;
+                        libChanged = true;
+                    }
+                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
+                        finishManualListeners(new SyncSummary(false, doForceFull, localPushedCount,
+                                libAppliedCount.get(), progAppliedCount.get(), 0, 0, 0, 0, 0, 0, 0, 0,
+                                "Сессия устарела, войдите в аккаунт повторно."));
+                        return pendingFull.get() || pendingFlush.get() || pendingDirty.get();
+                    }
+
+                    // 2. REST + GraphQL Pull карточек библиотеки (принудительный при ручной синхронизации)
                     if (doForceFull) {
                         notifyManualStage("Загрузка библиотеки (REST + GraphQL)...");
                     }
@@ -850,34 +904,16 @@ public class SyncOrchestrator {
                         }
                     }
                     if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
-                        finishManualListeners(new SyncSummary(false, doForceFull, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                                "Сессия устарела, войдите в аккаунт повторно."));
-                        return pendingFull.get() || pendingFlush.get() || pendingDirty.get();
-                    }
-
-                    // 2. REST Push локальных pending-карточек (DELETE -> POST+422 -> PUT + 3-way merge)
-                    if (doForceFull) {
-                        notifyManualStage("Отправка локальных изменений полок...");
-                    }
-                    int preResets = db.getBooksNeedingCloudReset().size();
-                    int preQueue = db.getUnsyncedProgressList().size();
-                    localPushedCount = preResets + preQueue;
-                    if (runPendingCardsPush(api, db)) {
-                        libChanged = true;
-                        localPushedCount++;
-                    }
-                    if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
                         finishManualListeners(new SyncSummary(false, doForceFull, localPushedCount,
                                 libAppliedCount.get(), progAppliedCount.get(), 0, 0, 0, 0, 0, 0, 0, 0,
                                 "Сессия устарела, войдите в аккаунт повторно."));
                         return pendingFull.get() || pendingFlush.get() || pendingDirty.get();
                     }
 
-                    // 3. Progress V3: PUSH строго до PULL
+                    // 3. Progress V3: PULL свежих позиций с сервера после успешного PUSH
                     if (doForceFull) {
                         notifyManualStage("Синхронизация позиций чтения...");
                     }
-                    boolean outboxFlushed = ProgressOutboxController.getInstance().flushOutboxSync(db, api);
                     if (outboxFlushed && TokenStorage.getCurrentAuthEpoch() == startEpoch
                             && api.pullContentsFromTimestampSync(db, progAppliedCount)) {
                         if (progAppliedCount.get() > 0) {
@@ -885,11 +921,14 @@ public class SyncOrchestrator {
                         }
                     }
                 } else if (doDirty) {
-                    // SEND_DIRTY_OBJECTS: только отправка локальных правок без pull
+                    // SEND_DIRTY_OBJECTS: сначала reading outbox, затем финальные полки и legacy-очередь без pull
+                    ProgressOutboxController.getInstance().flushOutboxSync(db, api);
                     if (runPendingCardsPush(api, db)) {
                         libChanged = true;
                     }
-                    ProgressOutboxController.getInstance().flushOutboxSync(db, api);
+                    if (flushLegacyPendingQueuesBlocking(db) > 0) {
+                        libChanged = true;
+                    }
                 }
 
                 if (doFull && TokenStorage.getCurrentAuthEpoch() == startEpoch) {

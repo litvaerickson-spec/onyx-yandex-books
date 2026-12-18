@@ -2619,8 +2619,10 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         && ("done".equals(remoteBook.getShelfType()) || remoteBook.getPercent() >= 95.0)
                         && (resetState[1] == 1L || remoteActMs <= resetState[0] + 60_000L);
                 boolean notDeletedLocally = !"removed".equals(local.getShelfType());
+                boolean explicitDoneProtected = "done".equals(local.getShelfType()) && !"done".equals(remoteBook.getShelfType());
                 boolean timestampAllows = (localUpdMs <= 0L || remoteActMs <= 0L || remoteActMs >= localUpdMs);
-                boolean remoteFurther = notDeletedLocally && !resetProtected && timestampAllows && (remoteBook.getPercent() > local.getPercent());
+                boolean remoteFurther = notDeletedLocally && !explicitDoneProtected && !resetProtected
+                        && timestampAllows && (remoteBook.getPercent() > local.getPercent());
                 ContentValues cv = new ContentValues();
                 if (remoteBook.getLibraryCardId() != null && !remoteBook.getLibraryCardId().isEmpty()) {
                     cv.put("card_id", remoteBook.getLibraryCardId());

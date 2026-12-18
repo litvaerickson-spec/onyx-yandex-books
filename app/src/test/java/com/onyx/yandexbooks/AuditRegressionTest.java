@@ -425,4 +425,75 @@ class AuditRegressionTest {
         }
         assertTrue(generated.size() >= 15, "Generated IDs must not collide trivially");
     }
+
+    @Test
+    void headingTopPageAccountsForFirstLineAscentAndPreservesHyphenatedWordContinuity() {
+        TextPaginator paginator = new TextPaginator();
+        FixedWidthMeasurer measurer = new FixedWidthMeasurer();
+        TypographyConfig cfg = new TypographyConfig();
+        cfg.setFontSizeSp(18);
+        cfg.setLineSpacingMultiplier(1.0f);
+        cfg.setHyphenationEnabled(true);
+        cfg.setPaddingLeftPx(18);
+        cfg.setPaddingRightPx(18);
+        cfg.setPaddingTopPx(12);
+        cfg.setPaddingBottomPx(16);
+        cfg.setHeaderReservedHeightPx(26);
+        cfg.setFooterReservedHeightPx(26);
+
+        StringBuilder chapter = new StringBuilder();
+        chapter.append("\uFFF21C00ДЕЙСТВИЕ ПЕРВОЕ\n");
+        chapter.append("\uFFF22C00ЯВЛЕНИЕ 1\n");
+        for (int i = 0; i < 24; i++) {
+            chapter.append("Замечательные достоинства произведения открываются внимательному читателю постепенно.\n");
+        }
+
+        int screenW = 480;
+        int screenH = 520;
+        List<TextPaginator.Page> pages = paginator.paginateCancellable(
+                chapter.toString(), screenW, screenH, null, measurer, cfg, null, 0L);
+        assertNotNull(pages);
+        assertTrue(pages.size() >= 2, "Expected multiple pages to exercise page-break + heading ascent");
+
+        // Exact vertical parity check against ReaderCanvasView.onDraw
+        float fmTop = -22f * 0.78f;
+        float fmBottom = 22f * 0.22f;
+        float lineHeight = 22f * cfg.getLineSpacingMultiplier();
+        float screenLimitY = screenH - cfg.getPaddingBottomPx() - cfg.getFooterReservedHeightPx();
+
+        StringBuilder reconstructed = new StringBuilder();
+        for (TextPaginator.Page page : pages) {
+            float currentY = cfg.getPaddingTopPx() + cfg.getHeaderReservedHeightPx() - fmTop;
+            boolean isFirstRendered = true;
+            for (TextPaginator.Line line : page.lines) {
+                if (isFirstRendered && line.fontScale > 1.0f) {
+                    currentY += (-fmTop) * (line.fontScale - 1.0f);
+                }
+                if (!isFirstRendered && line.extraTopPx > 0f) {
+                    currentY += line.extraTopPx;
+                }
+                assertTrue(currentY + (fmBottom * line.fontScale) <= screenLimitY + 0.01f,
+                        "Bottom line on page " + page.pageIndex + " would overflow ReaderCanvasView and be clipped");
+                if (!line.text.isEmpty()) {
+                    if (reconstructed.length() > 0 && !reconstructed.toString().endsWith("-")) {
+                        reconstructed.append(' ');
+                    } else if (reconstructed.length() > 0 && reconstructed.toString().endsWith("-")) {
+                        reconstructed.setLength(reconstructed.length() - 1);
+                    }
+                    reconstructed.append(line.text);
+                }
+                currentY += (lineHeight * line.fontScale) + line.extraBottomPx;
+                isFirstRendered = false;
+            }
+        }
+
+        String joined = reconstructed.toString();
+        int countWord = 0;
+        int idx = 0;
+        while ((idx = joined.indexOf("достоинства", idx)) >= 0) {
+            countWord++;
+            idx += "достоинства".length();
+        }
+        assertEquals(24, countWord, "Every word across hyphenated line/page breaks must remain intact");
+    }
 }

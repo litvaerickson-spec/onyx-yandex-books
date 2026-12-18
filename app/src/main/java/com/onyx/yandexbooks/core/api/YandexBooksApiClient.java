@@ -3384,7 +3384,8 @@ public class YandexBooksApiClient {
                     } else if ("reading".equalsIgnoreCase(desiredShelfState)) {
                         targetState = "reading";
                     } else {
-                        targetState = (progress.getPercent() >= 99.0 && progress.getChapterIndex() > 0)
+                        targetState = (progress.getPercent() >= 99.9
+                                || (progress.getPercent() >= 99.0 && progress.getChapterIndex() > 0))
                                 ? "finished" : "reading";
                     }
 
@@ -4469,6 +4470,167 @@ public class YandexBooksApiClient {
         updateBookShelfState(bookUuid, null, "reading", callback);
     }
 
+    private static final class CardMutationOutcome {
+        boolean anyHttpSuccess;
+        boolean stateConfirmed;
+        boolean authExpired;
+        String finalBody = "";
+        String finalCardId = "";
+        int lastHttpCode;
+    }
+
+    /**
+     * Обновляет существующую карточку через PUT -> PATCH -> (при явном отказе сервера сменить state) DELETE+POST+PUT.
+     */
+    private CardMutationOutcome executeCardMutationWithRecoverySync(
+            String bookUuid,
+            String initialCardId,
+            String apiState,
+            JSONObject lcPutBody,
+            long epoch,
+            boolean checkStateConfirmation,
+            boolean retryPutOnIo) {
+        CardMutationOutcome out = new CardMutationOutcome();
+        out.finalCardId = initialCardId != null ? initialCardId : "";
+        if (out.finalCardId.isEmpty() || out.finalCardId.equals(bookUuid)) {
+            return out;
+        }
+        String cardEndpoint = BASE_URL + "/profile/library_cards/" + out.finalCardId;
+        int maxPutAttempts = retryPutOnIo ? 2 : 1;
+        for (int attempt = 0; attempt < maxPutAttempts; attempt++) {
+            Response putResp = null;
+            boolean retryableIo = false;
+            try {
+                Request putReq = createAuthRequestBuilder(cardEndpoint)
+                        .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
+                        .build();
+                putResp = httpClient.newCall(putReq).execute();
+                if (!isEpochActive(epoch)) return out;
+                out.lastHttpCode = putResp.code();
+                if (out.lastHttpCode == 401) {
+                    out.authExpired = true;
+                    checkAuthExpired(401, null, epoch);
+                    return out;
+                }
+                if (putResp.isSuccessful()) {
+                    out.anyHttpSuccess = true;
+                    out.finalBody = putResp.body() != null ? putResp.body().string() : "";
+                    out.stateConfirmed = !checkStateConfirmation
+                            || out.finalBody.trim().isEmpty()
+                            || isCardStateMatchingResponse(out.finalBody, apiState);
+                    Log.i(TAG, "cardMutation PUT " + apiState + " code=" + out.lastHttpCode + " confirmed=" + out.stateConfirmed);
+                } else {
+                    Log.w(TAG, "cardMutation PUT " + apiState + " HTTP " + out.lastHttpCode);
+                    if (out.lastHttpCode == 404) {
+                        return out;
+                    }
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "cardMutation PUT io (attempt " + (attempt + 1) + "): " + e.getMessage());
+                retryableIo = true;
+            } catch (Exception e) {
+                Log.w(TAG, "cardMutation PUT ex: " + e.getMessage());
+            } finally {
+                if (putResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(putResp);
+            }
+            if (!retryableIo || out.anyHttpSuccess || attempt + 1 >= maxPutAttempts) {
+                break;
+            }
+            try { Thread.sleep(1500L); } catch (InterruptedException ignored) { break; }
+        }
+
+        if (!out.stateConfirmed && !out.authExpired) {
+            Response patchResp = null;
+            try {
+                Request patchReq = createAuthRequestBuilder(cardEndpoint)
+                        .patch(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
+                        .build();
+                patchResp = httpClient.newCall(patchReq).execute();
+                if (!isEpochActive(epoch)) return out;
+                out.lastHttpCode = patchResp.code();
+                if (out.lastHttpCode == 401) {
+                    out.authExpired = true;
+                    checkAuthExpired(401, null, epoch);
+                    return out;
+                }
+                if (patchResp.isSuccessful()) {
+                    out.anyHttpSuccess = true;
+                    out.finalBody = patchResp.body() != null ? patchResp.body().string() : "";
+                    out.stateConfirmed = !checkStateConfirmation
+                            || out.finalBody.trim().isEmpty()
+                            || isCardStateMatchingResponse(out.finalBody, apiState);
+                    Log.i(TAG, "cardMutation PATCH " + apiState + " code=" + out.lastHttpCode + " confirmed=" + out.stateConfirmed);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "cardMutation PATCH ex: " + e.getMessage());
+            } finally {
+                if (patchResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(patchResp);
+            }
+        }
+
+        // Пересоздаём карточку только при явном подтверждённом отказе сервера сменить state,
+        // никогда не удаляя существующую карточку при сетевом сбое или пустом HTTP 204
+        if (!out.stateConfirmed && out.anyHttpSuccess && !out.authExpired) {
+            Response delResp = null;
+            try {
+                Request delReq = createAuthRequestBuilder(cardEndpoint).delete().build();
+                delResp = httpClient.newCall(delReq).execute();
+            } catch (Exception e) {
+                Log.w(TAG, "cardMutation DELETE ex: " + e.getMessage());
+            } finally {
+                if (delResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(delResp);
+            }
+
+            Response postResp = null;
+            try {
+                JSONObject postBody = new JSONObject();
+                postBody.put("book_uuid", bookUuid);
+                postBody.put("state", apiState);
+                Request postReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
+                        .post(RequestBody.create(JSON_MEDIA_TYPE, postBody.toString()))
+                        .build();
+                postResp = httpClient.newCall(postReq).execute();
+                if (!isEpochActive(epoch)) return out;
+                if (postResp.isSuccessful()) {
+                    out.anyHttpSuccess = true;
+                    String postRb = postResp.body() != null ? postResp.body().string() : "";
+                    out.finalBody = postRb;
+                    if (!checkStateConfirmation || isCardStateMatchingResponse(postRb, apiState)) {
+                        out.stateConfirmed = true;
+                    } else if (!postRb.isEmpty()) {
+                        String newCid = extractLibraryCardId(new JSONObject(postRb), new JSONObject(postRb).optJSONObject("book"), bookUuid);
+                        if (!newCid.isEmpty() && !newCid.equals(bookUuid)) {
+                            out.finalCardId = newCid;
+                            Response applyPut = null;
+                            try {
+                                Request applyReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + newCid)
+                                        .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
+                                        .build();
+                                applyPut = httpClient.newCall(applyReq).execute();
+                                if (applyPut.isSuccessful()) {
+                                    String applyRb = applyPut.body() != null ? applyPut.body().string() : "";
+                                    if (!applyRb.trim().isEmpty()) {
+                                        out.finalBody = applyRb;
+                                    }
+                                    if (!checkStateConfirmation || applyRb.trim().isEmpty() || isCardStateMatchingResponse(applyRb, apiState)) {
+                                        out.stateConfirmed = true;
+                                    }
+                                }
+                            } finally {
+                                if (applyPut != null) com.onyx.yandexbooks.core.util.IoQuietly.close(applyPut);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "cardMutation recreate ex: " + e.getMessage());
+            } finally {
+                if (postResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(postResp);
+            }
+        }
+        return out;
+    }
+
     /**
      * Перемещение книги на заданную полку («reading», «to_read»/«pending», «finished»).
      */
@@ -4510,123 +4672,14 @@ public class YandexBooksApiClient {
                     boolean anyHttpSuccess = false;
 
                     if (resolvedCardId != null && !resolvedCardId.isEmpty() && !resolvedCardId.equals(bookUuid)) {
-                        String cardEndpoint = BASE_URL + "/profile/library_cards/" + resolvedCardId;
-
-                        for (int attempt = 0; attempt < 2; attempt++) {
-                            Response putResp = null;
-                            boolean retryableIo = false;
-                            try {
-                                Request putReq = createAuthRequestBuilder(cardEndpoint)
-                                        .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
-                                        .build();
-                                putResp = httpClient.newCall(putReq).execute();
-                                if (putResp.code() == 401) {
-                                    checkAuthExpired(401, null, requestEpoch);
-                                    postErrorIfEpoch(callback, "HTTP 401", requestEpoch);
-                                    return;
-                                }
-                                if (putResp.isSuccessful()) {
-                                    anyHttpSuccess = true;
-                                    String rb = putResp.body() != null ? putResp.body().string() : "";
-                                    stateConfirmed = rb.trim().isEmpty() || isCardStateMatchingResponse(rb, apiState);
-                                    Log.i(TAG, "updateBookShelfState PUT " + apiState + " code=" + putResp.code() + " confirmed=" + stateConfirmed);
-                                } else {
-                                    Log.w(TAG, "updateBookShelfState PUT " + apiState + " HTTP " + putResp.code());
-                                }
-                            } catch (IOException e) {
-                                Log.w(TAG, "updateBookShelfState PUT io (attempt " + (attempt + 1) + "): " + e.getMessage());
-                                retryableIo = true;
-                            } catch (Exception e) {
-                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
-                            } finally {
-                                if (putResp != null) {
-                                    com.onyx.yandexbooks.core.util.IoQuietly.close(putResp);
-                                }
-                            }
-                            if (!retryableIo || anyHttpSuccess || attempt == 1) {
-                                break;
-                            }
-                            try { Thread.sleep(1500L); } catch (InterruptedException ignored) { break; }
+                        CardMutationOutcome outcome = executeCardMutationWithRecoverySync(
+                                bookUuid, resolvedCardId, apiState, lcPutBody, requestEpoch, true, true);
+                        if (outcome.authExpired) {
+                            postErrorIfEpoch(callback, "HTTP 401", requestEpoch);
+                            return;
                         }
-
-                        if (!stateConfirmed) {
-                            Response patchResp = null;
-                            try {
-                                Request patchReq = createAuthRequestBuilder(cardEndpoint)
-                                        .patch(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
-                                        .build();
-                                patchResp = httpClient.newCall(patchReq).execute();
-                                if (patchResp.isSuccessful()) {
-                                    anyHttpSuccess = true;
-                                    String rb = patchResp.body() != null ? patchResp.body().string() : "";
-                                    if (rb.trim().isEmpty() || isCardStateMatchingResponse(rb, apiState)) {
-                                        stateConfirmed = true;
-                                    }
-                                }
-                            } catch (Exception e) {
-                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
-                            } finally {
-                                if (patchResp != null) {
-                                    com.onyx.yandexbooks.core.util.IoQuietly.close(patchResp);
-                                }
-                            }
-                        }
-
-                        // Пересоздаём карточку только при явном подтверждённом отказе сервера сменить state,
-                        // никогда не удаляя существующую карточку при сетевом сбое или пустом HTTP 204
-                        if (!stateConfirmed && anyHttpSuccess) {
-                            Response delResp = null;
-                            try {
-                                Request delReq = createAuthRequestBuilder(cardEndpoint).delete().build();
-                                delResp = httpClient.newCall(delReq).execute();
-                            } catch (Exception e) {
-                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
-                            } finally {
-                                if (delResp != null) {
-                                    com.onyx.yandexbooks.core.util.IoQuietly.close(delResp);
-                                }
-                            }
-
-                            Response postResp = null;
-                            try {
-                                JSONObject postBody = new JSONObject();
-                                postBody.put("book_uuid", bookUuid);
-                                postBody.put("state", apiState);
-                                Request postReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards")
-                                        .post(RequestBody.create(JSON_MEDIA_TYPE, postBody.toString()))
-                                        .build();
-                                postResp = httpClient.newCall(postReq).execute();
-                                if (postResp.isSuccessful()) {
-                                    anyHttpSuccess = true;
-                                    String postRb = postResp.body() != null ? postResp.body().string() : "";
-                                    if (isCardStateMatchingResponse(postRb, apiState)) {
-                                        stateConfirmed = true;
-                                    } else if (!postRb.isEmpty()) {
-                                        String newCid = extractLibraryCardId(new JSONObject(postRb), new JSONObject(postRb).optJSONObject("book"), bookUuid);
-                                        if (!newCid.isEmpty() && !newCid.equals(bookUuid)) {
-                                            Response applyPut = null;
-                                            try {
-                                                Request applyReq = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + newCid)
-                                                        .put(RequestBody.create(JSON_MEDIA_TYPE, lcPutBody.toString()))
-                                                        .build();
-                                                applyPut = httpClient.newCall(applyReq).execute();
-                                                if (applyPut.isSuccessful()) {
-                                                    stateConfirmed = true;
-                                                }
-                                            } finally {
-                                                if (applyPut != null) com.onyx.yandexbooks.core.util.IoQuietly.close(applyPut);
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (Exception e) {
-                                Log.w(TAG, "updateBookShelfState PUT ex: " + e.getMessage());
-                            } finally {
-                                if (postResp != null) {
-                                    com.onyx.yandexbooks.core.util.IoQuietly.close(postResp);
-                                }
-                            }
-                        }
+                        stateConfirmed = outcome.stateConfirmed;
+                        anyHttpSuccess = outcome.anyHttpSuccess;
                     } else {
                         // Карточки еще не было или ее UUID не был найден заранее — вызываем POST /profile/library_cards
                         Response postResp = null;
@@ -7204,6 +7257,8 @@ public class YandexBooksApiClient {
 
         String cardId = oldLocal.getLibraryCardId();
         boolean isCreate = (cardId == null || cardId.isEmpty() || cardId.equals(bookUuid));
+        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG,
+                "pushCard start book=" + bookUuid + " target=" + apiState + " card=" + (isCreate ? "<create>" : cardId));
         if (isCreate) {
             Response postResp = null;
             try {
@@ -7225,19 +7280,28 @@ public class YandexBooksApiClient {
                 if (postResp.isSuccessful()) {
                     Book remoteCard = parseServerCardResponse(body, bookUuid);
                     String newCardId = (remoteCard != null) ? remoteCard.getLibraryCardId() : "";
-                    boolean needsPutUpdate = remoteCard != null
-                            && oldLocal.getShelfType() != null
-                            && !oldLocal.getShelfType().equals(remoteCard.getShelfType())
-                            && !"user_books".equals(oldLocal.getShelfType())
+                    if ((newCardId == null || newCardId.isEmpty() || newCardId.equals(bookUuid))
+                            && !"pending".equals(apiState)) {
+                        newCardId = findLibraryCardUuidForBookSync(bookUuid);
+                    }
+                    boolean stateMatched = (remoteCard != null)
+                            && (oldLocal.getShelfType() == null || oldLocal.getShelfType().equals(remoteCard.getShelfType())
+                                || "user_books".equals(oldLocal.getShelfType()))
+                            && (body.trim().isEmpty() || isCardStateMatchingResponse(body, apiState));
+                    boolean needsPutUpdate = !stateMatched
                             && newCardId != null && !newCardId.isEmpty() && !newCardId.equals(bookUuid);
                     if (needsPutUpdate) {
                         oldLocal.setLibraryCardId(newCardId);
                         db.updateBookCardId(bookUuid, newCardId);
                         cardId = newCardId;
                         isCreate = false;
-                    } else {
+                    } else if (stateMatched || body.trim().isEmpty()) {
                         db.applyPushResponseWith3WayMerge(oldLocal, remoteCard);
+                        com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "pushCard POST ok book=" + bookUuid + " target=" + apiState);
                         return true;
+                    } else {
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "pushCard POST unconfirmed book=" + bookUuid + " target=" + apiState);
+                        return false;
                     }
                 } else if (code == 422) {
                     BookLookupResult lookup = fetchBookDetailsForRecoverySync(bookUuid);
@@ -7255,12 +7319,15 @@ public class YandexBooksApiClient {
                         cardId = recoveredCardId;
                         isCreate = false;
                     } else {
+                        com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "pushCard POST 422 unrecovered book=" + bookUuid);
                         return false;
                     }
                 } else {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "pushCard POST HTTP " + code + " book=" + bookUuid);
                     return false;
                 }
             } catch (Exception e) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "pushCard POST ex book=" + bookUuid + ": " + e.getMessage());
                 return false;
             } finally {
                 if (postResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(postResp);
@@ -7268,45 +7335,47 @@ public class YandexBooksApiClient {
         }
 
         if (!isCreate && cardId != null && !cardId.isEmpty()) {
+            double pctParam = "finished".equals(apiState) ? 100.0 : ("pending".equals(apiState) ? 0.0 : oldLocal.getPercent());
+            String cfiParam = ("finished".equals(apiState) || "pending".equals(apiState)) ? null : oldLocal.getCfi();
+            JSONObject putBody = buildLcPutPayload(apiState, pctParam, cfiParam, ServerTimeClock.getInstance().calibratedNowMs());
             for (int attempt = 0; attempt < 2; attempt++) {
-                Response putResp = null;
-                try {
-                    double pctParam = "finished".equals(apiState) ? 100.0 : ("pending".equals(apiState) ? 0.0 : oldLocal.getPercent());
-                    JSONObject putBody = buildLcPutPayload(apiState, pctParam, oldLocal.getCfi(), ServerTimeClock.getInstance().calibratedNowMs());
-                    Request req = createAuthRequestBuilder(BASE_URL + "/profile/library_cards/" + cardId)
-                            .put(RequestBody.create(JSON_MEDIA_TYPE, putBody.toString())).build();
-                    putResp = httpClient.newCall(req).execute();
-                    if (!isEpochActive(epoch)) return false;
-                    int code = putResp.code();
-                    if (code == 401) { checkAuthExpired(code, null, epoch); return false; }
-                    if (code == 404) {
-                        BookLookupResult lookup = fetchBookDetailsForRecoverySync(bookUuid);
-                        if (lookup.httpCode == 404 || (lookup.httpCode == 200 && (lookup.book == null
-                                || lookup.book.getLibraryCardId() == null || lookup.book.getLibraryCardId().isEmpty()))) {
-                            db.deleteBookSafely(bookUuid);
-                            return true;
-                        }
-                        if (lookup.httpCode == 200 && lookup.book != null
-                                && !cardId.equals(lookup.book.getLibraryCardId()) && attempt == 0) {
-                            cardId = lookup.book.getLibraryCardId();
-                            oldLocal.setLibraryCardId(cardId);
-                            db.updateBookCardId(bookUuid, cardId);
-                            continue;
-                        }
-                        return false;
-                    }
-                    String body = putResp.body() != null ? putResp.body().string() : "";
-                    if (putResp.isSuccessful()) {
-                        Book remoteCard = parseServerCardResponse(body, bookUuid);
-                        db.applyPushResponseWith3WayMerge(oldLocal, remoteCard);
+                CardMutationOutcome outcome = executeCardMutationWithRecoverySync(
+                        bookUuid, cardId, apiState, putBody, epoch, true, false);
+                if (outcome.authExpired || !isEpochActive(epoch)) {
+                    return false;
+                }
+                if (outcome.lastHttpCode == 404 && !outcome.anyHttpSuccess) {
+                    BookLookupResult lookup = fetchBookDetailsForRecoverySync(bookUuid);
+                    if (lookup.httpCode == 404 || (lookup.httpCode == 200 && (lookup.book == null
+                            || lookup.book.getLibraryCardId() == null || lookup.book.getLibraryCardId().isEmpty()))) {
+                        db.deleteBookSafely(bookUuid);
                         return true;
                     }
+                    if (lookup.httpCode == 200 && lookup.book != null
+                            && !cardId.equals(lookup.book.getLibraryCardId()) && attempt == 0) {
+                        cardId = lookup.book.getLibraryCardId();
+                        oldLocal.setLibraryCardId(cardId);
+                        db.updateBookCardId(bookUuid, cardId);
+                        continue;
+                    }
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "pushCard 404 book=" + bookUuid);
                     return false;
-                } catch (Exception e) {
-                    return false;
-                } finally {
-                    if (putResp != null) com.onyx.yandexbooks.core.util.IoQuietly.close(putResp);
                 }
+                if (outcome.stateConfirmed) {
+                    if (outcome.finalCardId != null && !outcome.finalCardId.isEmpty() && !outcome.finalCardId.equals(cardId)) {
+                        oldLocal.setLibraryCardId(outcome.finalCardId);
+                        db.updateBookCardId(bookUuid, outcome.finalCardId);
+                    }
+                    Book remoteCard = parseServerCardResponse(outcome.finalBody, bookUuid);
+                    db.applyPushResponseWith3WayMerge(oldLocal, remoteCard);
+                    com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG,
+                            "pushCard ok book=" + bookUuid + " target=" + apiState + " code=" + outcome.lastHttpCode);
+                    return true;
+                }
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG,
+                        "pushCard failed book=" + bookUuid + " target=" + apiState
+                                + " code=" + outcome.lastHttpCode + " httpOk=" + outcome.anyHttpSuccess);
+                return false;
             }
         }
         return false;

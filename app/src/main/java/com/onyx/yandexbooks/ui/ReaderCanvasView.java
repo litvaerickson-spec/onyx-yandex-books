@@ -885,7 +885,7 @@ public final class ReaderCanvasView extends View {
                         ));
                     }
 
-                    if (curX > maxAllowedX + 12f) {
+                    if (curX > getWidth()) {
                         break;
                     }
                 }

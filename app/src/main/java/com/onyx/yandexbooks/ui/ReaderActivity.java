@@ -6557,6 +6557,11 @@ public class ReaderActivity extends Activity {
                         dbHelper.upsertPendingBookToLibrary(nb, "done");
                     } else {
                         dbHelper.markBookLocalStatus(bookUuid, "done", "pending", nowCal);
+                        ReadingProgress endProg = new ReadingProgress(bookUuid, 100.0, spineIndex, parIndex, currentPageIndex, nowCal);
+                        if (docUuid != null && !docUuid.isEmpty()) endProg.setDocumentUuid(docUuid);
+                        if (existingAtEnd.getLibraryCardId() != null) endProg.setLibraryCardId(existingAtEnd.getLibraryCardId());
+                        endProg.setCfi(startCfi);
+                        dbHelper.saveProgress(endProg);
                     }
                     lastSavedCloudSignature = bookUuid + "|" + currentChapterIndex + "|" + parIndex + "|" + currentPageIndex + "|" + startCfi + "|100.00";
                     lastCloudPushElapsedMs = android.os.SystemClock.elapsedRealtime();

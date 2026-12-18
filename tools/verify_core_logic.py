@@ -6185,7 +6185,8 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
     assert "final boolean isPlannedState = isPlannedShelfState(state);" in api_src
     assert 'if (ts > maxTs) maxTs = ts;' in api_src
-    assert 'Log.i(TAG, "updateBookShelfState PUT " + apiState + " code=" + putResp.code() + " confirmed=" + stateConfirmed);' in api_src
+    assert "executeCardMutationWithRecoverySync(" in api_src
+    assert 'Log.i(TAG, "cardMutation PUT " + apiState + " code=" + out.lastHttpCode + " confirmed=" + out.stateConfirmed);' in api_src
 
     # 4. Фоновый автозапрос /profile/uploads и сверка удалений (DatabaseHelper + MainActivity + ApiClient)
     assert "boolean anyEndpointWorked = uploadsOk;" in api_src
@@ -6462,7 +6463,8 @@ def test_rest_push_422_and_404_self_heal():
     assert ("getBookSeriesInfoSync(bookUuid)" in push_fn or "fetchBookDetailsForRecoverySync(bookUuid)" in push_fn)
     assert "isCreate = false;" in push_fn
     assert 'if (!isCreate && cardId != null && !cardId.isEmpty())' in push_fn
-    assert "if (code == 404)" in push_fn.split('!isCreate && cardId != null')[1]
+    assert ("if (code == 404)" in push_fn.split('!isCreate && cardId != null')[1]
+            or "outcome.lastHttpCode == 404" in push_fn.split('!isCreate && cardId != null')[1])
     print("✅ Тест 91 (POST 422 самолечение через PUT и идемпотентный 404) успешно пройден!")
 
 

@@ -352,6 +352,59 @@ class SyncMockWebServerContractTest {
         assertTrue(r404.isServerOrGqlError, "Fallback 404 should be classified as recoverable server error");
     }
 
+    @Test
+    void scenario14_pushDoneRecoversViaPatchWhenPutReturnsStaleReadingState() throws Exception {
+        InMemorySyncStore store = new InMemorySyncStore();
+        Book b = new Book("book-fin-1", "Done Book", "Author", "");
+        b.setLibraryCardId("card-fin-1");
+        b.setShelfType("done");
+        b.setLocalStatus("pending");
+        b.setPercent(100.0);
+        b.setCfi("epubcfi(/6/50!/4/2/1:0)");
+        store.books.put("book-fin-1", b);
+
+        // Server ignores PUT state="finished" and echoes state="reading", then honors PATCH
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody(
+                "{\"library_card\":{\"uuid\":\"card-fin-1\",\"state\":\"reading\",\"progress\":0.94,\"changes_count\":101}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody(
+                "{\"library_card\":{\"uuid\":\"card-fin-1\",\"state\":\"finished\",\"progress\":1.0,\"changes_count\":102}}"));
+
+        assertTrue(client.pushLibraryCardMutationSync(b, store));
+        Book updated = store.books.get("book-fin-1");
+        assertNotNull(updated);
+        assertEquals("done", updated.getShelfType());
+        assertEquals("updated", updated.getLocalStatus());
+
+        RecordedRequest putReq = primaryServer.takeRequest();
+        RecordedRequest patchReq = primaryServer.takeRequest();
+        assertEquals("PUT", putReq.getMethod());
+        assertEquals("PATCH", patchReq.getMethod());
+        String putBody = putReq.getBody().readUtf8();
+        assertTrue(putBody.contains("\"state\":\"finished\""), putBody);
+        assertTrue(putBody.contains("\"progress\":100"), putBody);
+        assertFalse(putBody.contains("\"cfi\""), "Finished card PUT must not attach mid-book CFI: " + putBody);
+    }
+
+    @Test
+    void scenario15_pushDoneKeepsPendingWhenServerRejectsStateChange() throws Exception {
+        InMemorySyncStore store = new InMemorySyncStore();
+        Book b = new Book("book-fin-2", "Done Book 2", "Author", "");
+        b.setLibraryCardId("card-fin-2");
+        b.setShelfType("done");
+        b.setLocalStatus("pending");
+        b.setPercent(100.0);
+        store.books.put("book-fin-2", b);
+
+        primaryServer.enqueue(new MockResponse().setResponseCode(422).setBody("{\"error\":\"unprocessable\"}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(422).setBody("{\"error\":\"unprocessable\"}"));
+
+        assertFalse(client.pushLibraryCardMutationSync(b, store));
+        Book stillPending = store.books.get("book-fin-2");
+        assertNotNull(stillPending);
+        assertEquals("done", stillPending.getShelfType());
+        assertEquals("pending", stillPending.getLocalStatus());
+    }
+
     static final class InMemorySyncStore implements SyncLibraryStore {
         final Map<String, Book> books = new HashMap<>();
         final Map<String, ReadingProgress> progressMap = new HashMap<>();

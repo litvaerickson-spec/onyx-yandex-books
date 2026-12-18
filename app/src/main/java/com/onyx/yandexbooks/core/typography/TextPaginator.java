@@ -248,6 +248,8 @@ public class TextPaginator {
         private final Typeface explicitItalicTf;
         private final Typeface explicitBoldItalicTf;
         private final float baseTextSize;
+        private final float baseFmTop;
+        private final float baseFmBottom;
         private final boolean baseFakeBold;
         private final Typeface[] derivedCache = new Typeface[8];
         private final HashMap<String, Float> textWidthCache = new HashMap<>(512);
@@ -258,6 +260,8 @@ public class TextPaginator {
         protected StyleMeasurer() {
             this.workPaint = null;
             this.baseTextSize = 18f;
+            this.baseFmTop = -17.16f;
+            this.baseFmBottom = 4.84f;
             this.baseFakeBold = false;
             this.baseTypeface = null;
             this.explicitBoldTf = null;
@@ -272,6 +276,9 @@ public class TextPaginator {
         public StyleMeasurer(Paint templatePaint, Typeface boldTf, Typeface italicTf, Typeface boldItalicTf) {
             this.workPaint = new Paint(templatePaint);
             this.baseTextSize = templatePaint.getTextSize();
+            Paint.FontMetrics fm = templatePaint.getFontMetrics();
+            this.baseFmTop = fm.top;
+            this.baseFmBottom = fm.bottom;
             this.baseFakeBold = templatePaint.isFakeBoldText();
             this.workPaint.setTextSize(this.baseTextSize);
             Typeface tf = null;
@@ -361,8 +368,15 @@ public class TextPaginator {
 
         protected float getBaseFontHeight() {
             if (workPaint == null) return 22f;
-            Paint.FontMetrics fm = workPaint.getFontMetrics();
-            return Math.max(10f, fm.bottom - fm.top);
+            return Math.max(10f, baseFmBottom - baseFmTop);
+        }
+
+        protected float getBaseFmTop() {
+            return workPaint != null ? baseFmTop : (-getBaseFontHeight() * 0.78f);
+        }
+
+        protected float getBaseFmBottom() {
+            return workPaint != null ? baseFmBottom : (getBaseFontHeight() * 0.22f);
         }
 
         protected float measurePiece(WordPiece piece, float fontScale) {
@@ -560,8 +574,8 @@ public class TextPaginator {
             rawFontHeight = Math.max(10f, fm.bottom - fm.top);
         } else if (sharedMeasurer != null) {
             rawFontHeight = sharedMeasurer.getBaseFontHeight();
-            fmTop = -rawFontHeight * 0.78f;
-            fmBottom = rawFontHeight * 0.22f;
+            fmTop = sharedMeasurer.getBaseFmTop();
+            fmBottom = sharedMeasurer.getBaseFmBottom();
         } else {
             throw new IllegalArgumentException("Either paint or sharedMeasurer must be non-null");
         }
@@ -730,6 +744,9 @@ public class TextPaginator {
             float fontScaleBottomExtra = (fontScale > 1.0f)
                     ? Math.max(0f, (-fmTop + fmBottom * fontScale) - (thisLineHeight + overhangReserve))
                     : 0f;
+            float headingFirstLineExtra = (fontScale > 1.0f)
+                    ? Math.max(0f, -fmTop * (fontScale - 1.0f))
+                    : 0f;
 
             // Защита от "висячего заголовка" в самом низу страницы
             if (isHeading && !currentLines.isEmpty()) {
@@ -791,12 +808,13 @@ public class TextPaginator {
                                 pageStartCharOffset = splitOffset;
                                 topGap = 0f;
                             }
+                            float ascentShift = currentLines.isEmpty() ? headingFirstLineExtra : 0f;
                             lineWords.add(splitFirst);
                             Line built = buildLine(lineWords, measurer, effectiveAvailableWidth, alignment, fontScale,
                                     isFirstLineOfParagraph, false, isFirstLineOfParagraph ? firstLineIndent : 0f,
                                     leftInsetPx, isQuote, topGap, 0f, paraCharCursor, paraEndOffset, lightCountOnly);
                             currentLines.add(built);
-                            usedHeight += topGap + thisLineHeight;
+                            usedHeight += ascentShift + topGap + thisLineHeight;
                             isFirstLineOfParagraph = false;
                             lineWords.clear();
                             lineWords.add(splitRest);
@@ -836,12 +854,13 @@ public class TextPaginator {
                                     pageStartCharOffset = splitOffset;
                                     topGap = 0f;
                                 }
+                                float ascentShift = currentLines.isEmpty() ? headingFirstLineExtra : 0f;
                                 lineWords.add(chunkTok);
                                 Line built = buildLine(lineWords, measurer, effectiveAvailableWidth, alignment, fontScale,
                                         isFirstLineOfParagraph, false, isFirstLineOfParagraph ? firstLineIndent : 0f,
                                         leftInsetPx, isQuote, topGap, 0f, paraCharCursor, paraEndOffset, lightCountOnly);
                                 currentLines.add(built);
-                                usedHeight += topGap + thisLineHeight;
+                                usedHeight += ascentShift + topGap + thisLineHeight;
                                 isFirstLineOfParagraph = false;
                                 lineWords.clear();
                                 currentLineWidth = 0f;
@@ -884,11 +903,12 @@ public class TextPaginator {
                             topGap = 0f;
                         }
 
+                        float ascentShift = currentLines.isEmpty() ? headingFirstLineExtra : 0f;
                         Line built = buildLine(lineWords, measurer, effectiveAvailableWidth, alignment, fontScale,
                                 isFirstLineOfParagraph, false, isFirstLineOfParagraph ? firstLineIndent : 0f,
                                 leftInsetPx, isQuote, topGap, 0f, paraCharCursor, paraEndOffset, lightCountOnly);
                         currentLines.add(built);
-                        usedHeight += topGap + thisLineHeight;
+                        usedHeight += ascentShift + topGap + thisLineHeight;
 
                         isFirstLineOfParagraph = false;
                         lineWords.clear();
@@ -917,11 +937,12 @@ public class TextPaginator {
                     pageStartCharOffset = splitOffset;
                     topGap = 0f;
                 }
+                float ascentShift = currentLines.isEmpty() ? headingFirstLineExtra : 0f;
                 Line built = buildLine(lineWords, measurer, effectiveAvailableWidth, alignment, fontScale,
                         isFirstLineOfParagraph, true, isFirstLineOfParagraph ? firstLineIndent : 0f,
                         leftInsetPx, isQuote, topGap, extraBottomPx, paraCharCursor, paraEndOffset, lightCountOnly);
                 currentLines.add(built);
-                usedHeight += topGap + thisLineHeight + extraBottomPx;
+                usedHeight += ascentShift + topGap + thisLineHeight + extraBottomPx;
             }
 
             globalCharOffset += rawParagraph.length() + 1;
