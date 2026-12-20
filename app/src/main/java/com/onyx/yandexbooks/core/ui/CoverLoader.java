@@ -40,6 +40,7 @@ import okhttp3.Response;
 public class CoverLoader {
 
     private static CoverLoader instance;
+    private static final java.util.concurrent.atomic.AtomicLong cacheEpoch = new java.util.concurrent.atomic.AtomicLong(0L);
 
     private final Context appContext;
     private final AppSettings appSettings;
@@ -106,6 +107,17 @@ public class CoverLoader {
         } catch (Throwable ignored) {}
     }
 
+    /**
+     * Очищает ТОЛЬКО оперативный кэш Bitmap (RAM) при нехватке памяти системы (onTrimMemory / onLowMemory),
+     * не удаляя постоянные файлы обложек с диска (library_covers / cached_books / book_covers).
+     */
+    public static void clearMemoryCacheIfInitialized() {
+        CoverLoader loader = instance;
+        if (loader != null) {
+            loader.clearMemoryCache();
+        }
+    }
+
     private Object getBookLock(String bookUuid) {
         Object lock = bookLocks.get(bookUuid);
         if (lock == null) {
@@ -132,15 +144,20 @@ public class CoverLoader {
     public static void clearAllCaches(Context ctx) {
         if (ctx == null) return;
         try {
+            cacheEpoch.incrementAndGet();
             CoverLoader loader = instance;
             if (loader != null) {
                 loader.clearMemoryCache();
+                loader.pendingPrefetchBooks = null;
+                loader.prefetchRescan.set(false);
             }
             final Context appCtx = ctx.getApplicationContext();
+            final long wipeEpoch = cacheEpoch.get();
             com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
+                        if (cacheEpoch.get() != wipeEpoch) return;
                         deleteAllFilesInDir(new File(appCtx.getCacheDir(), "book_covers"));
                         deleteAllFilesInDir(new File(appCtx.getFilesDir(), "library_covers"));
                     } catch (Throwable t) {
@@ -197,21 +214,24 @@ public class CoverLoader {
     public void prefetchLibraryCovers(final @org.jspecify.annotations.Nullable List<Book> books) {
         if (books == null || books.isEmpty()) return;
         if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) return;
+        final long startEpoch = cacheEpoch.get();
         pendingPrefetchBooks = books;
         prefetchRescan.set(true);
         if (!prefetchRunning.compareAndSet(false, true)) {
             return;
         }
-        executor.execute(new Runnable() {
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
             @Override
             public void run() {
                 try {
                     while (prefetchRescan.getAndSet(false)) {
+                        if (cacheEpoch.get() != startEpoch) break;
                         List<Book> batch = pendingPrefetchBooks;
                         if (batch == null || batch.isEmpty()) continue;
                         if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) break;
                         int limit = Math.min(batch.size(), 500);
                         for (int i = 0; i < limit; i++) {
+                            if (cacheEpoch.get() != startEpoch) break;
                             if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) break;
                             Book b = batch.get(i);
                             if (b == null) continue;
@@ -219,6 +239,7 @@ public class CoverLoader {
                             String normUrl = normalizeCoverUrl(b.getCoverUrl());
                             if (uuid == null || uuid.isEmpty() || normUrl == null) continue;
                             synchronized (getBookLock(uuid)) {
+                                if (cacheEpoch.get() != startEpoch) break;
                                 File persistentFile = com.onyx.yandexbooks.core.storage.CacheManager
                                         .resolvePersistentCoverFile(appContext, uuid);
                                 if (persistentFile.exists() && persistentFile.length() > 0) continue;
@@ -237,6 +258,7 @@ public class CoverLoader {
                 } finally {
                     prefetchRunning.set(false);
                     if (prefetchRescan.get()
+                            && cacheEpoch.get() == startEpoch
                             && pendingPrefetchBooks != null
                             && com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) {
                         prefetchLibraryCovers(pendingPrefetchBooks);
@@ -528,9 +550,17 @@ public class CoverLoader {
                         destFile.delete();
                     }
                     return tmpFile.renameTo(destFile);
+                } else {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader",
+                            "Invalid cover image bytes for " + destFile.getName() + " size=" + tmpFile.length());
                 }
+            } else {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader",
+                        "Cover HTTP " + response.code() + " for " + destFile.getName());
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w("CoverLoader",
+                    "Cover download failed for " + destFile.getName() + ": " + e.getClass().getSimpleName() + " " + e.getMessage());
         } finally {
             if (out != null) {
                 com.onyx.yandexbooks.core.util.IoQuietly.close(out);

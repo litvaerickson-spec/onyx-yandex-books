@@ -2435,9 +2435,12 @@ public class CacheManager {
             return cached;
         }
 
-        // 1. Проверяем постоянную обложку в папке книги (filesDir) и временный кэш (book_covers/ в cacheDir)
+        // 1. Проверяем постоянную обложку в папке книги (filesDir), общий офлайн-кэш библиотеки (library_covers) и временный кэш (book_covers/ в cacheDir)
         String safeUuid = bookUuid.replaceAll("[^A-Za-z0-9._-]", "_");
         File diskCover = resolvePersistentCoverFile(context, bookUuid);
+        if (!diskCover.exists() || diskCover.length() == 0) {
+            diskCover = new File(context.getFilesDir(), "library_covers/" + safeUuid + ".jpg");
+        }
         if (!diskCover.exists() || diskCover.length() == 0) {
             diskCover = new File(context.getCacheDir(), "book_covers/" + safeUuid + ".jpg");
         }

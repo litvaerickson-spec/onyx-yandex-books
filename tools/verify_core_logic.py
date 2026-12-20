@@ -3698,7 +3698,11 @@ def test_v167_beta_dither_footnotes_edge_brightness_and_optional_audio():
     cl = rd(jb + "core/ui/CoverLoader.java")
     cm = rd(jb + "core/storage/CacheManager.java")
     assert "EinkDitherer.applyFloydSteinbergDither" in cl and "EinkDitherer.applyFloydSteinbergDither" in cm
-    assert "clearMemoryCache" in cl and "isDitherCoversEnabled" in mn
+    assert "clearMemoryCache" in cl and "clearMemoryCacheIfInitialized" in cl and "isDitherCoversEnabled" in mn
+    yapp = rd(jb + "YandexBooksApp.java")
+    assert "CoverLoader.clearAllCaches" not in yapp, "YandexBooksApp onTrimMemory/onLowMemory must NOT wipe disk covers!"
+    assert "CoverLoader.clearMemoryCacheIfInitialized" in yapp, "YandexBooksApp must clear only RAM cover cache on memory pressure"
+    assert 'library_covers/' in cm, "CacheManager.getCoverBitmap must check persistent library_covers/"
 
     # 3. Модуль 4: Всплывающие сноски в EPUB без потери текущей страницы
     ep = rd(jb + "core/epub/EpubParser.java")

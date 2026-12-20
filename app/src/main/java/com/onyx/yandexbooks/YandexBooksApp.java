@@ -106,7 +106,7 @@ public class YandexBooksApp extends Application {
             com.onyx.yandexbooks.core.diag.DiagLogger.breadcrumb("MEM", "onTrimMemory level=" + level + " aggressive=" + aggressive);
             com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(aggressive);
             if (aggressive) {
-                com.onyx.yandexbooks.core.ui.CoverLoader.clearAllCaches(this);
+                com.onyx.yandexbooks.core.ui.CoverLoader.clearMemoryCacheIfInitialized();
                 com.onyx.yandexbooks.core.typography.TeXHyphenator.getInstance().clearCache();
             }
         }
@@ -116,7 +116,7 @@ public class YandexBooksApp extends Application {
     public void onLowMemory() {
         super.onLowMemory();
         com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(true);
-        com.onyx.yandexbooks.core.ui.CoverLoader.clearAllCaches(this);
+        com.onyx.yandexbooks.core.ui.CoverLoader.clearMemoryCacheIfInitialized();
         com.onyx.yandexbooks.core.typography.TeXHyphenator.getInstance().clearCache();
     }
 }
