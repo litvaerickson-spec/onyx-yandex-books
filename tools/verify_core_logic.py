@@ -6199,7 +6199,7 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     main_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java")
     cb_start = main_src.find("private void loadBooksWithCallback(")
     cb_slice = main_src[cb_start:cb_start + 3500]
-    assert "apiClient.fetchUserUploadedBooks(" in cb_slice and "dbHelper.reconcileUserUploadedBooks(userBooks);" in cb_slice
+    assert "apiClient.fetchUserUploadedBooks(" in cb_slice and "dbHelper.reconcileUserUploadedBooks(userBooks, apiClient.wasLastUserUploadsComplete());" in cb_slice
 
     # 5. Офлайн-очередь переносов полок (pending_shelf_moves) и автоповтор PUT (DatabaseHelper + SyncOrchestrator + MainActivity)
     sync_src = rd("app/src/main/java/com/onyx/yandexbooks/core/sync/SyncOrchestrator.java")
