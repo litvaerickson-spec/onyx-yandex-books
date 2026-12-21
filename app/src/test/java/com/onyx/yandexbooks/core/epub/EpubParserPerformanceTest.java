@@ -182,6 +182,235 @@ class EpubParserPerformanceTest {
         assertTrue(ArchiveSafetyGuard.isSafeEntryName("META-INF/container.xml"));
     }
 
+    @Test
+    void omnibus4In1WithCollidingSubfolderFilenamesPreservesTitlesAndTocOffsets(@TempDir Path tempDir) throws Exception {
+        String[] volumeTitles = {
+                "Полёт дракона",
+                "Странствия дракона",
+                "Белый дракон",
+                "Арфистка Менолли"
+        };
+        File epub = createOmnibus4In1Epub(tempDir.resolve("pern_4in1_omnibus.epub").toFile(), volumeTitles);
+
+        EpubParser.ParseResult fast = EpubParser.parseEpubFull(epub, null, null, false);
+        EpubParser.ParseResult full = EpubParser.parseEpubFull(epub, null, null, true);
+
+        assertNotNull(fast);
+        assertNotNull(full);
+        assertEquals(16, full.chapters.size(), "4 volumes * 4 chapters = 16 spine chapters");
+        assertEquals(full.chapters.size(), fast.chapters.size());
+
+        for (int i = 0; i < full.chapters.size(); i++) {
+            EpubParser.ChapterData cf = full.chapters.get(i);
+            EpubParser.ChapterData cfast = fast.chapters.get(i);
+            assertEquals(cf.id, cfast.id);
+            assertEquals(cf.title, cfast.title);
+            assertEquals(cf.spineIndex, cfast.spineIndex);
+            assertEquals(cf.textContent, cfast.textContent);
+            assertEquals(cf.anchorCharOffsets, cfast.anchorCharOffsets);
+
+            int volIdx = i / 4;
+            int chNum = (i % 4) + 1;
+            String expectedVol = volumeTitles[volIdx];
+            assertTrue(cf.title.contains(expectedVol),
+                    "Chapter " + i + " title must be disambiguated with volume '" + expectedVol + "', got: " + cf.title);
+            assertTrue(cf.title.contains("Глава " + chNum),
+                    "Chapter " + i + " title must contain 'Глава " + chNum + "', got: " + cf.title);
+            assertTrue(cf.textContent.contains("Уникальный текст тома " + (volIdx + 1) + " главы " + chNum),
+                    "Chapter " + i + " must contain its own volume text");
+            if (volIdx != 0) {
+                assertFalse(cf.textContent.contains("Уникальный текст тома 1 главы " + chNum),
+                        "Chapter " + i + " must not collide with Book1");
+            }
+            if (volIdx != 3) {
+                assertFalse(cf.textContent.contains("Уникальный текст тома 4 главы " + chNum),
+                        "Chapter " + i + " must not collide with Book4");
+            }
+        }
+
+        assertEquals(4, full.tocTree.size(), "Expected 4 top-level volume TOC nodes");
+        assertEquals(full.tocTree.size(), fast.tocTree.size());
+        assertTocTreesEqual(full.tocTree, fast.tocTree);
+
+        int expectedSpine = 0;
+        for (int v = 0; v < 4; v++) {
+            EpubParser.TocNode volNode = fast.tocTree.get(v);
+            assertEquals(volumeTitles[v], volNode.title);
+            assertEquals(4, volNode.children.size(), "Volume " + (v + 1) + " must have 4 child chapters");
+            for (int c = 0; c < 4; c++) {
+                EpubParser.TocNode chNode = volNode.children.get(c);
+                assertEquals(expectedSpine, chNode.spineIndex,
+                        "TOC node '" + chNode.title + "' must map to spineIndex " + expectedSpine + ", not collide");
+                assertTrue(chNode.title.contains(volumeTitles[v]),
+                        "TOC child title must include parent volume: " + chNode.title);
+                if (c == 1 || c == 3) {
+                    assertTrue(chNode.charOffset > 0,
+                            "Anchored TOC child '" + chNode.title + "' must have charOffset > 0, got " + chNode.charOffset);
+                }
+                expectedSpine++;
+            }
+        }
+    }
+
+    @Test
+    void heavyRealWorldEpubsParseIdenticallyBetweenFastAndFullModes() {
+        String[] relPaths = {
+                "docs/feedback_v202/В_глубине_Великого_Кристалла.epub",
+                "docs/feedback_v202/Опоздавшие_к_лету.epub"
+        };
+        int checked = 0;
+        for (String rel : relPaths) {
+            File f = resolveProjectFile(rel);
+            if (f == null || !f.exists()) {
+                continue;
+            }
+            checked++;
+            long t0 = System.nanoTime();
+            EpubParser.ParseResult fast = EpubParser.parseEpubFull(f, null, null, false);
+            long fastMs = (System.nanoTime() - t0) / 1_000_000L;
+
+            long t1 = System.nanoTime();
+            EpubParser.ParseResult full = EpubParser.parseEpubFull(f, null, null, true);
+            long fullMs = (System.nanoTime() - t1) / 1_000_000L;
+
+            assertNotNull(fast, f.getName());
+            assertNotNull(full, f.getName());
+            assertFalse(fast.chapters.isEmpty(), f.getName() + " chapters should not be empty");
+            assertEquals(full.chapters.size(), fast.chapters.size(), f.getName() + " chapter count mismatch");
+            assertEquals(full.tocTree.size(), fast.tocTree.size(), f.getName() + " TOC root count mismatch");
+
+            System.out.println("[HEAVY-EPUB] " + f.getName()
+                    + " size=" + f.length()
+                    + " ch=" + fast.chapters.size()
+                    + " tocRoots=" + fast.tocTree.size()
+                    + " tocTotal=" + countTocNodes(fast.tocTree)
+                    + " fastMs=" + fastMs
+                    + " fullMs=" + fullMs
+                    + " footnotes=" + full.footnotes.size());
+
+            for (int i = 0; i < full.chapters.size(); i++) {
+                EpubParser.ChapterData cf = full.chapters.get(i);
+                EpubParser.ChapterData cfast = fast.chapters.get(i);
+                assertEquals(cf.id, cfast.id, f.getName() + " ch id mismatch at " + i);
+                assertEquals(cf.title, cfast.title, f.getName() + " ch title mismatch at " + i);
+                assertEquals(cf.spineIndex, cfast.spineIndex, f.getName() + " ch spineIndex mismatch at " + i);
+                assertEquals(cf.textContent, cfast.textContent, f.getName() + " ch text mismatch at " + i);
+                assertEquals(cf.anchorCharOffsets, cfast.anchorCharOffsets, f.getName() + " ch anchors mismatch at " + i);
+            }
+            assertTocTreesEqual(full.tocTree, fast.tocTree);
+        }
+        assertTrue(checked >= 2, "Expected both real feedback EPUBs to be present for verification, found " + checked);
+    }
+
+    private static File resolveProjectFile(String relPath) {
+        File fromQa = new File("../../" + relPath);
+        if (fromQa.exists()) return fromQa;
+        File fromRoot = new File(relPath);
+        if (fromRoot.exists()) return fromRoot;
+        return null;
+    }
+
+    private static int countTocNodes(List<EpubParser.TocNode> nodes) {
+        if (nodes == null) return 0;
+        int total = 0;
+        for (EpubParser.TocNode n : nodes) {
+            total += 1 + countTocNodes(n.children);
+        }
+        return total;
+    }
+
+    private static void assertTocTreesEqual(List<EpubParser.TocNode> expected, List<EpubParser.TocNode> actual) {
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+            EpubParser.TocNode e = expected.get(i);
+            EpubParser.TocNode a = actual.get(i);
+            assertEquals(e.title, a.title, "TOC title mismatch at index " + i);
+            assertEquals(e.spineIndex, a.spineIndex, "TOC spineIndex mismatch for '" + e.title + "'");
+            assertEquals(e.charOffset, a.charOffset, "TOC charOffset mismatch for '" + e.title + "'");
+            assertTocTreesEqual(e.children, a.children);
+        }
+    }
+
+    private static File createOmnibus4In1Epub(File out, String[] volumeTitles) throws Exception {
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(out))) {
+            zos.putNextEntry(new ZipEntry("mimetype"));
+            zos.write("application/epub+zip".getBytes(StandardCharsets.US_ASCII));
+            zos.closeEntry();
+
+            zos.putNextEntry(new ZipEntry("META-INF/container.xml"));
+            zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    + "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                    + "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>"
+                    + "</container>").getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+
+            StringBuilder manifest = new StringBuilder();
+            StringBuilder spine = new StringBuilder();
+            StringBuilder navMap = new StringBuilder();
+            manifest.append("<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>");
+            manifest.append("<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>");
+
+            int playOrder = 1;
+            for (int v = 1; v <= volumeTitles.length; v++) {
+                String volTitle = volumeTitles[v - 1];
+                String volDir = "Book" + v;
+                navMap.append("<navPoint id=\"vol").append(v).append("\" playOrder=\"").append(playOrder++).append("\">")
+                        .append("<navLabel><text>").append(volTitle).append("</text></navLabel>")
+                        .append("<content src=\"").append(volDir).append("/ch01.xhtml\"/>");
+
+                for (int c = 1; c <= 4; c++) {
+                    String itemId = "b" + v + "_c" + c;
+                    String href = volDir + "/ch0" + c + ".xhtml";
+                    manifest.append("<item id=\"").append(itemId).append("\" href=\"").append(href)
+                            .append("\" media-type=\"application/xhtml+xml\"/>");
+                    spine.append("<itemref idref=\"").append(itemId).append("\"/>");
+
+                    String contentSrc = (c == 2 || c == 4) ? (href + "#sec" + c) : href;
+                    navMap.append("<navPoint id=\"np_").append(itemId).append("\" playOrder=\"").append(playOrder++).append("\">")
+                            .append("<navLabel><text>Глава ").append(c).append("</text></navLabel>")
+                            .append("<content src=\"").append(contentSrc).append("\"/>")
+                            .append("</navPoint>");
+
+                    String anchorBlock = (c == 2 || c == 4)
+                            ? ("<p>Вводный абзац перед секцией тома " + v + " главы " + c + ".</p>"
+                                + "<h2 id=\"sec" + c + "\">Секция " + c + " тома " + v + "</h2>")
+                            : ("<h2>Глава " + c + "</h2>");
+
+                    zos.putNextEntry(new ZipEntry("OEBPS/" + href));
+                    zos.write(("<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                            + "<html><head><link rel=\"stylesheet\" href=\"../style.css\"/></head><body>"
+                            + anchorBlock
+                            + "<p>Уникальный текст тома " + v + " главы " + c + " &laquo;Всадники Перна&raquo;&nbsp;&mdash; проверка коллизий.</p>"
+                            + "<p>Продолжение повествования о драконах в книге " + volTitle + ".</p>"
+                            + "</body></html>").getBytes(StandardCharsets.UTF_8));
+                    zos.closeEntry();
+                }
+                navMap.append("</navPoint>");
+            }
+
+            zos.putNextEntry(new ZipEntry("OEBPS/content.opf"));
+            zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    + "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\">"
+                    + "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Всадники Перна (4 в 1)</dc:title></metadata>"
+                    + "<manifest>" + manifest + "</manifest>"
+                    + "<spine toc=\"ncx\">" + spine + "</spine>"
+                    + "</package>").getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+
+            zos.putNextEntry(new ZipEntry("OEBPS/toc.ncx"));
+            zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    + "<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\">"
+                    + "<navMap>" + navMap + "</navMap>"
+                    + "</ncx>").getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+
+            zos.putNextEntry(new ZipEntry("OEBPS/style.css"));
+            zos.write("h2 { text-align: center; }".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        return out;
+    }
+
     private static File createMultiChapterEpub(File out, int chapterCount) throws Exception {
         try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(out))) {
             zos.putNextEntry(new ZipEntry("mimetype"));
