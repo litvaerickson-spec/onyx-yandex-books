@@ -377,8 +377,9 @@ public class EpubParser {
                             cssAccumMs,
                             htmlAccumMs);
 
-                    Thread helper = new Thread(new ParallelPriorityRunnable(worker), "ybooks-epub-par");
-                    helper.setDaemon(true);
+                    Thread helper = com.onyx.yandexbooks.core.concurrency.AppExecutors
+                            .namedDaemonFactory("ybooks-epub-par", -4)
+                            .newThread(worker);
                     helper.start();
                     try {
                         worker.run();
@@ -1257,22 +1258,6 @@ public class EpubParser {
             }
         }
         return false;
-    }
-
-    private static final class ParallelPriorityRunnable implements Runnable {
-        private final Runnable delegate;
-
-        ParallelPriorityRunnable(Runnable delegate) {
-            this.delegate = delegate;
-        }
-
-        @Override
-        public void run() {
-            try {
-                android.os.Process.setThreadPriority(-4);
-            } catch (Throwable ignored) {}
-            delegate.run();
-        }
     }
 
     private static final class ParallelChapterWorker implements Runnable {
