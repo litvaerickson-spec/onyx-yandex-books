@@ -1745,6 +1745,7 @@ public class MainActivity extends Activity {
         });
         if (dialog.getWindow() != null) {
             dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         final Runnable timeoutRunnable = new Runnable() {
             @Override

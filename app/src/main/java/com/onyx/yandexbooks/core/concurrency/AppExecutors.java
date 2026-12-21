@@ -55,7 +55,7 @@ public final class AppExecutors {
         netPool.allowCoreThreadTimeOut(true);
         this.networkExecutor = netPool;
         this.downloadsExecutor = Executors.newFixedThreadPool(2, namedDaemonFactory("ybooks-dl"));
-        this.epubPrepExecutor = Executors.newFixedThreadPool(2, namedDaemonFactory("ybooks-epub"));
+        this.epubPrepExecutor = Executors.newFixedThreadPool(2, namedDaemonFactory("ybooks-epub", -4));
         this.coversExecutor = Executors.newFixedThreadPool(3, namedDaemonFactory("ybooks-covers"));
         ThreadPoolExecutor ioPool = new ThreadPoolExecutor(
                 2,
@@ -102,12 +102,25 @@ public final class AppExecutors {
     }
 
     public static ThreadFactory namedDaemonFactory(final String prefix) {
+        return namedDaemonFactory(prefix, Integer.MIN_VALUE);
+    }
+
+    public static ThreadFactory namedDaemonFactory(final String prefix, final int androidThreadPriority) {
         final String safePrefix = (prefix != null && !prefix.isEmpty()) ? prefix : "ybooks-worker";
         final AtomicInteger counter = new AtomicInteger(1);
         return new ThreadFactory() {
             @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, safePrefix + "-" + counter.getAndIncrement());
+            public Thread newThread(final Runnable r) {
+                Runnable target = (androidThreadPriority == Integer.MIN_VALUE) ? r : new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            android.os.Process.setThreadPriority(androidThreadPriority);
+                        } catch (Throwable ignored) {}
+                        r.run();
+                    }
+                };
+                Thread t = new Thread(target, safePrefix + "-" + counter.getAndIncrement());
                 t.setDaemon(true);
                 t.setUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
                     @Override

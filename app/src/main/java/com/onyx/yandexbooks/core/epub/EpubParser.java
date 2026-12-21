@@ -20,6 +20,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Stack;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -218,6 +219,7 @@ public class EpubParser {
                 Log.w(TAG, "DRM-protected EPUB detected: " + epubFile.getName());
                 return result;
             }
+            final Map<String, ZipEntry> zipEntryIndex = buildZipEntryIndex(zip);
             long ptVal = System.currentTimeMillis();
 
             // 1. Поиск пути к OPF манифесту в META-INF/container.xml
@@ -336,65 +338,157 @@ public class EpubParser {
                 }
             }
             long ptSplit = System.currentTimeMillis();
-            long cssAccumMs = 0L;
-            long htmlAccumMs = 0L;
-            long rawAccumMs = 0L;
+            final java.util.concurrent.atomic.AtomicLong cssAccumMs = new java.util.concurrent.atomic.AtomicLong(0L);
+            final java.util.concurrent.atomic.AtomicLong htmlAccumMs = new java.util.concurrent.atomic.AtomicLong(0L);
+            final java.util.concurrent.atomic.AtomicLong rawAccumMs = new java.util.concurrent.atomic.AtomicLong(0L);
+            int parallelWorkers = 1;
 
             if (chapters.isEmpty()) {
-                int chIndex = 1;
-                for (int s = 0; s < chapterHrefs.size(); s++) {
+                final Map<String, Set<String>> expectedAnchorsByFile = (!includeHeavyExtras && !tocTree.isEmpty())
+                        ? collectExpectedTocAnchors(tocTree)
+                        : Collections.<String, Set<String>>emptyMap();
+                final int spineCount = chapterHrefs.size();
+                final List<String> finalChapterHrefs = chapterHrefs;
+                final List<SpineItem> finalSpineItems = spineItems;
+                final Map<String, String> finalTocFileTitleMap = tocFileTitleMap;
+                final Map<Integer, String> finalRawHtmlCache = rawHtmlCache;
+                final Map<String, String> finalCssFileCache = cssFileCache;
+                final Map<String, EpubFormatting.CssSheet> finalParsedCssSheetCache = parsedCssSheetCache;
+                final ZipFile finalZip = zip;
+                final boolean finalIncludeHeavyExtras = includeHeavyExtras;
+                final ChapterData[] parsedSlots = new ChapterData[spineCount];
+
+                if (spineCount >= 4 && Runtime.getRuntime().availableProcessors() >= 2) {
+                    parallelWorkers = 2;
+                    final Object zipLock = new Object();
+                    final java.util.concurrent.atomic.AtomicInteger nextIdx = new java.util.concurrent.atomic.AtomicInteger(0);
+                    final java.util.concurrent.atomic.AtomicReference<Throwable> workerError = new java.util.concurrent.atomic.AtomicReference<Throwable>(null);
+
+                    final Runnable parseLoop = new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                while (true) {
+                                    if ((cancelFlag != null && cancelFlag.get()) || workerError.get() != null) {
+                                        return;
+                                    }
+                                    int s = nextIdx.getAndIncrement();
+                                    if (s >= spineCount) {
+                                        return;
+                                    }
+                                    String href = finalChapterHrefs.get(s);
+                                    String rawHtml;
+                                    EpubFormatting.CssSheet cssSheet;
+                                    long ct0 = System.currentTimeMillis();
+                                    long ct1;
+                                    long ct2;
+                                    synchronized (zipLock) {
+                                        if ((cancelFlag != null && cancelFlag.get()) || workerError.get() != null) {
+                                            return;
+                                        }
+                                        rawHtml = readEntryRawHtml(finalZip, href, zipEntryIndex);
+                                        if (rawHtml == null) rawHtml = "";
+                                        ct1 = System.currentTimeMillis();
+                                        cssSheet = EpubFormatting.buildCssSheet(finalZip, rawHtml, href, finalCssFileCache, finalParsedCssSheetCache, zipEntryIndex);
+                                        ct2 = System.currentTimeMillis();
+                                    }
+                                    rawAccumMs.addAndGet(ct1 - ct0);
+                                    cssAccumMs.addAndGet(ct2 - ct1);
+
+                                    Map<String, Integer> chAnchors = new HashMap<>();
+                                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag, chAnchors);
+                                    long ct3 = System.currentTimeMillis();
+                                    htmlAccumMs.addAndGet(ct3 - ct2);
+                                    if (cancelFlag != null && cancelFlag.get()) {
+                                        return;
+                                    }
+
+                                    String normHref = resolveZipPath("", href);
+                                    if (shouldCacheRawHtml(finalIncludeHeavyExtras, normHref, chAnchors, expectedAnchorsByFile)) {
+                                        synchronized (finalRawHtmlCache) {
+                                            finalRawHtmlCache.put(s, rawHtml);
+                                        }
+                                    }
+
+                                    parsedSlots[s] = buildChapterData(s, href, normHref, rawHtml, richText, chAnchors, finalSpineItems, finalTocFileTitleMap);
+                                }
+                            } catch (Throwable t) {
+                                workerError.compareAndSet(null, t);
+                            }
+                        }
+                    };
+
+                    Thread helper = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                android.os.Process.setThreadPriority(-4);
+                            } catch (Throwable ignored) {}
+                            parseLoop.run();
+                        }
+                    }, "ybooks-epub-par");
+                    helper.setDaemon(true);
+                    helper.start();
+                    try {
+                        parseLoop.run();
+                    } finally {
+                        boolean interrupted = false;
+                        while (true) {
+                            try {
+                                helper.join();
+                                break;
+                            } catch (InterruptedException ie) {
+                                interrupted = true;
+                            }
+                        }
+                        if (interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    Throwable err = workerError.get();
+                    if (err != null) {
+                        if (err instanceof RuntimeException) throw (RuntimeException) err;
+                        if (err instanceof Error) throw (Error) err;
+                        throw new RuntimeException("Parallel EPUB parse failed", err);
+                    }
                     if (cancelFlag != null && cancelFlag.get()) {
                         return null;
                     }
-                    String href = chapterHrefs.get(s);
-                    long ct0 = System.currentTimeMillis();
-                    String rawHtml = readEntryRawHtml(zip, href);
-                    if (rawHtml == null) rawHtml = "";
-                    rawHtmlCache.put(s, rawHtml);
-                    long ct1 = System.currentTimeMillis();
-                    rawAccumMs += (ct1 - ct0);
+                    for (int s = 0; s < spineCount; s++) {
+                        if (parsedSlots[s] != null) {
+                            chapters.add(parsedSlots[s]);
+                        }
+                    }
+                } else {
+                    for (int s = 0; s < spineCount; s++) {
+                        if (cancelFlag != null && cancelFlag.get()) {
+                            return null;
+                        }
+                        String href = finalChapterHrefs.get(s);
+                        long ct0 = System.currentTimeMillis();
+                        String rawHtml = readEntryRawHtml(finalZip, href, zipEntryIndex);
+                        if (rawHtml == null) rawHtml = "";
+                        long ct1 = System.currentTimeMillis();
+                        rawAccumMs.addAndGet(ct1 - ct0);
 
-                    EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, cssFileCache, parsedCssSheetCache);
-                    long ct2 = System.currentTimeMillis();
-                    cssAccumMs += (ct2 - ct1);
-                    Map<String, Integer> chAnchors = new HashMap<>();
-                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag, chAnchors);
-                    long ct3 = System.currentTimeMillis();
-                    htmlAccumMs += (ct3 - ct2);
-                    if (cancelFlag != null && cancelFlag.get()) {
-                        return null;
-                    }
+                        EpubFormatting.CssSheet cssSheet = EpubFormatting.buildCssSheet(finalZip, rawHtml, href, finalCssFileCache, finalParsedCssSheetCache, zipEntryIndex);
+                        long ct2 = System.currentTimeMillis();
+                        cssAccumMs.addAndGet(ct2 - ct1);
+                        Map<String, Integer> chAnchors = new HashMap<>();
+                        String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag, chAnchors);
+                        long ct3 = System.currentTimeMillis();
+                        htmlAccumMs.addAndGet(ct3 - ct2);
+                        if (cancelFlag != null && cancelFlag.get()) {
+                            return null;
+                        }
 
-                    ChapterData cd = new ChapterData();
-                    cd.id = "ch_" + chIndex;
-                    cd.fileHref = href;
-                    cd.spineIndex = s;
-                    if (s < spineItems.size()) {
-                        cd.originalOpfSpineIndex = spineItems.get(s).originalOpfSpineIndex;
-                        cd.opfItemId = spineItems.get(s).idref;
-                    } else {
-                        cd.originalOpfSpineIndex = s;
-                    }
-                    cd.textContent = richText;
-                    cd.anchorCharOffsets = chAnchors;
+                        String normHref = resolveZipPath("", href);
+                        if (shouldCacheRawHtml(finalIncludeHeavyExtras, normHref, chAnchors, expectedAnchorsByFile)) {
+                            finalRawHtmlCache.put(s, rawHtml);
+                        }
 
-                    // Название главы (приоритет полного пути href над коротким именем файла для многотомников)
-                    String normHref = resolveZipPath("", href);
-                    String title = tocFileTitleMap.get(normHref);
-                    if (title == null) {
-                        title = tocFileTitleMap.get(href);
+                        chapters.add(buildChapterData(s, href, normHref, rawHtml, richText, chAnchors, finalSpineItems, finalTocFileTitleMap));
                     }
-                    if (title == null) {
-                        String fname = href.contains("/") ? href.substring(href.lastIndexOf('/') + 1) : href;
-                        title = tocFileTitleMap.get("__short__:" + fname.toLowerCase());
-                    }
-                    if (title == null || title.isEmpty()) {
-                        title = extractTitle(rawHtml, "Глава " + chIndex);
-                    }
-                    cd.title = TocNode.normalizeTitle(title);
-
-                    chapters.add(cd);
-                    chIndex++;
                 }
             }
 
@@ -455,13 +549,14 @@ public class EpubParser {
                             + ", opf=" + (ptOpf - ptVal)
                             + ", toc=" + (ptToc - ptOpf)
                             + ", split=" + (ptSplit - ptToc)
-                            + ", raw=" + rawAccumMs
-                            + ", css=" + cssAccumMs
-                            + ", html=" + htmlAccumMs
+                            + ", raw=" + rawAccumMs.get()
+                            + ", css=" + cssAccumMs.get()
+                            + ", html=" + htmlAccumMs.get()
                             + ", chLoop=" + (ptChapters - ptSplit)
                             + ", off=" + (ptOff - ptChapters)
                             + ", ch=" + chapters.size()
-                            + ", spine=" + chapterHrefs.size());
+                            + ", spine=" + chapterHrefs.size()
+                            + ", par=" + parallelWorkers);
             rawHtmlCache.clear();
 
             result.chapters = chapters;
@@ -1105,8 +1200,129 @@ public class EpubParser {
         return false;
     }
 
+    private static Map<String, ZipEntry> buildZipEntryIndex(ZipFile zip) {
+        Map<String, ZipEntry> index = new HashMap<>(Math.max(16, zip.size() * 2));
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry e = entries.nextElement();
+            if (e == null) continue;
+            String name = e.getName();
+            if (name == null) continue;
+            index.put(name, e);
+            String norm = name.replace('\\', '/');
+            while (norm.startsWith("/")) norm = norm.substring(1);
+            if (!index.containsKey(norm)) {
+                index.put(norm, e);
+            }
+            String lower = norm.toLowerCase(java.util.Locale.US);
+            if (!index.containsKey(lower)) {
+                index.put(lower, e);
+            }
+        }
+        return index;
+    }
+
+    private static Map<String, Set<String>> collectExpectedTocAnchors(List<TocNode> nodes) {
+        Map<String, Set<String>> map = new HashMap<>();
+        collectExpectedTocAnchorsRec(nodes, map);
+        return map;
+    }
+
+    private static void collectExpectedTocAnchorsRec(List<TocNode> nodes, Map<String, Set<String>> map) {
+        if (nodes == null) return;
+        for (TocNode n : nodes) {
+            if (n != null) {
+                if (n.anchor != null && !n.anchor.trim().isEmpty() && n.fileHref != null && !n.fileHref.isEmpty()) {
+                    String normFile = resolveZipPath("", n.fileHref).toLowerCase(java.util.Locale.US);
+                    String cleanAnchor = n.anchor.trim();
+                    if (cleanAnchor.startsWith("#")) cleanAnchor = cleanAnchor.substring(1).trim();
+                    if (!normFile.isEmpty() && !cleanAnchor.isEmpty()) {
+                        Set<String> set = map.get(normFile);
+                        if (set == null) {
+                            set = new java.util.HashSet<>(4);
+                            map.put(normFile, set);
+                        }
+                        set.add(cleanAnchor.toLowerCase(java.util.Locale.US));
+                    }
+                }
+                if (n.children != null && !n.children.isEmpty()) {
+                    collectExpectedTocAnchorsRec(n.children, map);
+                }
+            }
+        }
+    }
+
+    private static boolean shouldCacheRawHtml(
+            boolean includeHeavyExtras,
+            String normHref,
+            Map<String, Integer> chAnchors,
+            Map<String, Set<String>> expectedAnchorsByFile) {
+        if (includeHeavyExtras) {
+            return true;
+        }
+        if (expectedAnchorsByFile == null || expectedAnchorsByFile.isEmpty() || normHref == null || normHref.isEmpty()) {
+            return false;
+        }
+        Set<String> expected = expectedAnchorsByFile.get(normHref.toLowerCase(java.util.Locale.US));
+        if (expected == null || expected.isEmpty()) {
+            return false;
+        }
+        if (chAnchors == null || chAnchors.isEmpty()) {
+            return true;
+        }
+        for (String a : expected) {
+            if (!chAnchors.containsKey(a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ChapterData buildChapterData(
+            int s,
+            String href,
+            String normHref,
+            String rawHtml,
+            String richText,
+            Map<String, Integer> chAnchors,
+            List<SpineItem> spineItems,
+            Map<String, String> tocFileTitleMap) {
+        int chIndex = s + 1;
+        ChapterData cd = new ChapterData();
+        cd.id = "ch_" + chIndex;
+        cd.fileHref = href;
+        cd.spineIndex = s;
+        if (s < spineItems.size()) {
+            cd.originalOpfSpineIndex = spineItems.get(s).originalOpfSpineIndex;
+            cd.opfItemId = spineItems.get(s).idref;
+        } else {
+            cd.originalOpfSpineIndex = s;
+        }
+        cd.textContent = richText;
+        cd.anchorCharOffsets = chAnchors;
+
+        // Название главы (приоритет полного пути href над коротким именем файла для многотомников)
+        String title = tocFileTitleMap.get(normHref);
+        if (title == null) {
+            title = tocFileTitleMap.get(href);
+        }
+        if (title == null) {
+            String fname = href.contains("/") ? href.substring(href.lastIndexOf('/') + 1) : href;
+            title = tocFileTitleMap.get("__short__:" + fname.toLowerCase(java.util.Locale.US));
+        }
+        if (title == null || title.isEmpty()) {
+            title = extractTitle(rawHtml, "Глава " + chIndex);
+        }
+        cd.title = TocNode.normalizeTitle(title);
+        return cd;
+    }
+
     private static String readEntryRawHtml(ZipFile zip, String href) {
-        ZipEntry entry = findZipEntry(zip, href);
+        return readEntryRawHtml(zip, href, null);
+    }
+
+    private static String readEntryRawHtml(ZipFile zip, String href, Map<String, ZipEntry> zipEntryIndex) {
+        ZipEntry entry = findZipEntry(zip, href, zipEntryIndex);
         if (entry == null) return null;
         InputStream is = null;
         try {
@@ -1700,9 +1916,36 @@ public class EpubParser {
     }
 
     private static ZipEntry findZipEntry(ZipFile zip, String name) {
+        return findZipEntry(zip, name, null);
+    }
+
+    private static ZipEntry findZipEntry(ZipFile zip, String name, Map<String, ZipEntry> zipEntryIndex) {
         if (zip == null || name == null) return null;
         if (!ArchiveSafetyGuard.isSafeEntryName(name)) return null;
         String cleanName = resolveZipPath("", name);
+        if (zipEntryIndex != null) {
+            if (!cleanName.isEmpty()) {
+                ZipEntry e = zipEntryIndex.get(cleanName);
+                if (e != null) return e;
+            }
+            ZipEntry exact = zipEntryIndex.get(name);
+            if (exact != null) return exact;
+            String target = cleanName.isEmpty() ? name.replace('\\', '/') : cleanName;
+            while (target.startsWith("/")) target = target.substring(1);
+            String lower = target.toLowerCase(java.util.Locale.US);
+            ZipEntry ci = zipEntryIndex.get(lower);
+            if (ci != null) return ci;
+            if (!lower.isEmpty()) {
+                String suffix = "/" + lower;
+                for (Map.Entry<String, ZipEntry> me : zipEntryIndex.entrySet()) {
+                    String k = me.getKey();
+                    if (k != null && k.toLowerCase(java.util.Locale.US).endsWith(suffix)) {
+                        return me.getValue();
+                    }
+                }
+            }
+            return null;
+        }
         if (!cleanName.isEmpty() && ArchiveSafetyGuard.isSafeEntryName(cleanName)) {
             ZipEntry cleanEntry = zip.getEntry(cleanName);
             if (cleanEntry != null) return cleanEntry;
@@ -2203,6 +2446,81 @@ public class EpubParser {
             pos = gt + 1;
         }
         return anchors;
+    }
+
+    /**
+     * Быстрое извлечение только сносок из EPUB (чтение OPF spine без разбора CSS и HTML глав).
+     */
+    public static Map<String, String> extractFootnotesOnlyFromEpub(
+            File epubFile,
+            java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+        Map<String, String> outFootnotes = new HashMap<>();
+        if (epubFile == null || !epubFile.exists() || epubFile.length() == 0) return outFootnotes;
+        if (!hasZipSignature(epubFile)) return outFootnotes;
+        ZipFile zip = null;
+        try {
+            zip = openZipFileSafe(epubFile);
+            ArchiveSafetyGuard.validateZipArchive(zip);
+            if (detectEncryptedNonFontContent(zip)) {
+                return outFootnotes;
+            }
+            String opfPath = findOpfPath(zip);
+            String opfBaseDir = "";
+            if (opfPath != null && opfPath.contains("/")) {
+                opfBaseDir = opfPath.substring(0, opfPath.lastIndexOf('/') + 1);
+            }
+            List<String> chapterHrefs = new ArrayList<>();
+            if (opfPath != null) {
+                String opfXml = readSanitizedOpfXml(zip, opfPath);
+                if (opfXml != null) {
+                    Map<String, String> manifestHrefMap = new HashMap<>();
+                    List<SpineItem> spineItems = parseOpfSpineDetailedFromXml(opfXml, opfBaseDir, manifestHrefMap);
+                    for (SpineItem si : spineItems) {
+                        chapterHrefs.add(si.href);
+                    }
+                }
+            }
+            if (chapterHrefs.isEmpty()) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                List<String> allHtml = new ArrayList<>();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    String name = entry.getName();
+                    String lower = name.toLowerCase(java.util.Locale.US);
+                    int lastSlash = lower.lastIndexOf('/');
+                    String baseName = lastSlash >= 0 ? lower.substring(lastSlash + 1) : lower;
+                    boolean isMetaDoc = baseName.startsWith("cover")
+                            || baseName.startsWith("toc")
+                            || "nav.xhtml".equals(baseName)
+                            || "nav.html".equals(baseName)
+                            || baseName.startsWith("nav-")
+                            || baseName.startsWith("nav_");
+                    if ((lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm"))
+                            && !isMetaDoc) {
+                        allHtml.add(name);
+                    }
+                }
+                Collections.sort(allHtml);
+                chapterHrefs.addAll(allHtml);
+            }
+            if (chapterHrefs.isEmpty()) {
+                return outFootnotes;
+            }
+            List<ChapterData> stubs = new ArrayList<>(chapterHrefs.size());
+            for (int i = 0; i < chapterHrefs.size(); i++) {
+                ChapterData cd = new ChapterData();
+                cd.id = "ch_" + (i + 1);
+                cd.fileHref = chapterHrefs.get(i);
+                stubs.add(cd);
+            }
+            extractFootnotes(zip, stubs, chapterHrefs, null, outFootnotes, cancelFlag);
+        } catch (Throwable ignored) {
+        } finally {
+            if (zip != null) {
+                closeQuietly(zip);
+            }
+        }
+        return outFootnotes;
     }
 
     /**

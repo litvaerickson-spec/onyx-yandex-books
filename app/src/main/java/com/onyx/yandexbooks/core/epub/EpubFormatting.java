@@ -449,6 +449,25 @@ public class EpubFormatting {
             }
         }
 
+        CssRuleProps resolveTagOnly(String tagName, List<Frame> ancestorStack) {
+            if (rules.isEmpty() && descendantRules.isEmpty()) {
+                return EMPTY_CSS_PROPS;
+            }
+            String tag = (tagName != null && !tagName.isEmpty()) ? toLowerAsciiFast(tagName) : "";
+            CssRuleProps merged = null;
+            if (!rules.isEmpty()) {
+                CssRuleProps tagRule = rules.get(tag);
+                if (tagRule != null) {
+                    merged = new CssRuleProps();
+                    merged.mergeFrom(tagRule);
+                }
+            }
+            if (!descendantRules.isEmpty() && ancestorStack != null && !ancestorStack.isEmpty()) {
+                merged = applyDescendantRulesLazy(merged, tag, ancestorStack);
+            }
+            return merged != null ? merged : EMPTY_CSS_PROPS;
+        }
+
         CssRuleProps resolveElement(String tagName, String idAttr, String classAttr, String alignAttr, String inlineStyle) {
             return resolveElement(tagName, idAttr, splitLowerTokens(classAttr), alignAttr, inlineStyle, null);
         }
@@ -600,18 +619,27 @@ public class EpubFormatting {
      * Загружает стили из подключенных .css файлов в EPUB и встроенных блоков &lt;style&gt;.
      */
     public static CssSheet buildCssSheet(ZipFile zip, String html, String chapterFileHref, Map<String, String> cssFileCache) {
-        return buildCssSheet(zip, html, chapterFileHref, cssFileCache, null);
+        return buildCssSheet(zip, html, chapterFileHref, cssFileCache, null, null);
     }
 
     public static CssSheet buildCssSheet(ZipFile zip, String html, String chapterFileHref,
                                          Map<String, String> cssFileCache,
                                          Map<String, CssSheet> parsedCssSheetCache) {
-        CssSheet sheet = new CssSheet();
-        if (html == null || html.isEmpty()) return sheet;
+        return buildCssSheet(zip, html, chapterFileHref, cssFileCache, parsedCssSheetCache, null);
+    }
+
+    public static CssSheet buildCssSheet(ZipFile zip, String html, String chapterFileHref,
+                                         Map<String, String> cssFileCache,
+                                         Map<String, CssSheet> parsedCssSheetCache,
+                                         Map<String, ZipEntry> zipEntryIndex) {
+        if (html == null || html.isEmpty()) return new CssSheet();
         String baseDir = "";
         if (chapterFileHref != null && chapterFileHref.contains("/")) {
             baseDir = chapterFileHref.substring(0, chapterFileHref.lastIndexOf('/') + 1);
         }
+
+        CssSheet singleCachedSheet = null;
+        CssSheet mutableSheet = null;
 
         if (zip != null && containsIgnoreCaseAscii(html, "<link")) {
             int headEnd = indexOfIgnoreCaseAscii(html, "</head>", 0);
@@ -625,13 +653,22 @@ public class EpubFormatting {
                     if (!resolved.isEmpty()) {
                         CssSheet cachedSheet = (parsedCssSheetCache != null) ? parsedCssSheetCache.get(resolved) : null;
                         if (cachedSheet != null) {
-                            sheet.mergeSheet(cachedSheet);
+                            if (mutableSheet != null) {
+                                mutableSheet.mergeSheet(cachedSheet);
+                            } else if (singleCachedSheet == null) {
+                                singleCachedSheet = cachedSheet;
+                            } else {
+                                mutableSheet = new CssSheet();
+                                mutableSheet.mergeSheet(singleCachedSheet);
+                                singleCachedSheet = null;
+                                mutableSheet.mergeSheet(cachedSheet);
+                            }
                         } else {
                             String cssText = (cssFileCache != null) ? cssFileCache.get(resolved) : null;
                             if (cssText == null) {
-                                cssText = readZipEntryText(zip, resolved);
-                                if (cssFileCache != null && cssText != null) {
-                                    cssFileCache.put(resolved, cssText);
+                                cssText = readZipEntryText(zip, resolved, zipEntryIndex);
+                                if (cssFileCache != null) {
+                                    cssFileCache.put(resolved, cssText != null ? cssText : "");
                                 }
                             }
                             if (cssText != null && !cssText.isEmpty()) {
@@ -639,9 +676,19 @@ public class EpubFormatting {
                                     CssSheet fileSheet = new CssSheet();
                                     fileSheet.parseCss(cssText);
                                     parsedCssSheetCache.put(resolved, fileSheet);
-                                    sheet.mergeSheet(fileSheet);
+                                    if (mutableSheet != null) {
+                                        mutableSheet.mergeSheet(fileSheet);
+                                    } else if (singleCachedSheet == null) {
+                                        singleCachedSheet = fileSheet;
+                                    } else {
+                                        mutableSheet = new CssSheet();
+                                        mutableSheet.mergeSheet(singleCachedSheet);
+                                        singleCachedSheet = null;
+                                        mutableSheet.mergeSheet(fileSheet);
+                                    }
                                 } else {
-                                    sheet.parseCss(cssText);
+                                    if (mutableSheet == null) mutableSheet = new CssSheet();
+                                    mutableSheet.parseCss(cssText);
                                 }
                             }
                         }
@@ -655,23 +702,32 @@ public class EpubFormatting {
             while (sm.find()) {
                 String inlineCss = sm.group(1);
                 if (inlineCss == null || inlineCss.isEmpty()) continue;
+                if (mutableSheet == null) {
+                    mutableSheet = new CssSheet();
+                    if (singleCachedSheet != null) {
+                        mutableSheet.mergeSheet(singleCachedSheet);
+                        singleCachedSheet = null;
+                    }
+                }
                 if (parsedCssSheetCache != null) {
                     String key = "__inline__:" + inlineCss.length() + ":" + inlineCss.hashCode();
                     CssSheet cachedInline = parsedCssSheetCache.get(key);
                     if (cachedInline != null) {
-                        sheet.mergeSheet(cachedInline);
+                        mutableSheet.mergeSheet(cachedInline);
                     } else {
                         CssSheet inlineSheet = new CssSheet();
                         inlineSheet.parseCss(inlineCss);
                         parsedCssSheetCache.put(key, inlineSheet);
-                        sheet.mergeSheet(inlineSheet);
+                        mutableSheet.mergeSheet(inlineSheet);
                     }
                 } else {
-                    sheet.parseCss(inlineCss);
+                    mutableSheet.parseCss(inlineCss);
                 }
             }
         }
-        return sheet;
+        if (mutableSheet != null) return mutableSheet;
+        if (singleCachedSheet != null) return singleCachedSheet;
+        return new CssSheet();
     }
 
     /**
@@ -1036,34 +1092,44 @@ public class EpubFormatting {
     }
 
     private static String replaceImagesWithTokens(String html, String baseDir) {
-        if (html == null || (!html.contains("<img") && !html.contains("<IMG") && !html.contains("<image") && !html.contains("<IMAGE"))) {
+        if (html == null || html.isEmpty()) {
             return html;
         }
-        Matcher mImg = IMG_TAG_PATTERN.matcher(html);
-        StringBuffer sbImg = new StringBuffer();
-        while (mImg.find()) {
-            String resolved = resolveZipPath(baseDir, mImg.group(1));
-            if (!resolved.isEmpty()) {
-                mImg.appendReplacement(sbImg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
-            } else {
-                mImg.appendReplacement(sbImg, "");
-            }
+        boolean hasImg = html.contains("<img") || html.contains("<IMG");
+        boolean hasSvg = html.contains("<image") || html.contains("<IMAGE");
+        if (!hasImg && !hasSvg) {
+            return html;
         }
-        mImg.appendTail(sbImg);
-        String text = sbImg.toString();
-
-        Matcher mSvg = SVG_IMG_PATTERN.matcher(text);
-        StringBuffer sbSvg = new StringBuffer();
-        while (mSvg.find()) {
-            String resolved = resolveZipPath(baseDir, mSvg.group(1));
-            if (!resolved.isEmpty()) {
-                mSvg.appendReplacement(sbSvg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
-            } else {
-                mSvg.appendReplacement(sbSvg, "");
+        String text = html;
+        if (hasImg) {
+            Matcher mImg = IMG_TAG_PATTERN.matcher(text);
+            StringBuffer sbImg = new StringBuffer();
+            while (mImg.find()) {
+                String resolved = resolveZipPath(baseDir, mImg.group(1));
+                if (!resolved.isEmpty()) {
+                    mImg.appendReplacement(sbImg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
+                } else {
+                    mImg.appendReplacement(sbImg, "");
+                }
             }
+            mImg.appendTail(sbImg);
+            text = sbImg.toString();
         }
-        mSvg.appendTail(sbSvg);
-        return sbSvg.toString();
+        if (hasSvg && (text.contains("<image") || text.contains("<IMAGE"))) {
+            Matcher mSvg = SVG_IMG_PATTERN.matcher(text);
+            StringBuffer sbSvg = new StringBuffer();
+            while (mSvg.find()) {
+                String resolved = resolveZipPath(baseDir, mSvg.group(1));
+                if (!resolved.isEmpty()) {
+                    mSvg.appendReplacement(sbSvg, "\n___IMG_MARKER___:" + Matcher.quoteReplacement(resolved) + "\n");
+                } else {
+                    mSvg.appendReplacement(sbSvg, "");
+                }
+            }
+            mSvg.appendTail(sbSvg);
+            text = sbSvg.toString();
+        }
+        return text;
     }
 
     private static final class FrameStack extends ArrayList<Frame> {
@@ -1797,18 +1863,28 @@ public class EpubFormatting {
             }
 
             // Открывающий тег — однопроходный разбор атрибутов без regex
-            parsedAttrs.reset();
-            if (!attrsStr.isEmpty()) {
+            String idAttr = null;
+            String classAttr = null;
+            String alignAttr = null;
+            String styleAttr = null;
+            String[] classTokens = EMPTY_STR_ARRAY;
+            CssRuleProps css;
+            boolean hasAttrs = !attrsStr.isEmpty();
+            if (hasAttrs) {
+                parsedAttrs.reset();
                 parseTagAttributes(attrsStr, parsedAttrs);
+                idAttr = parsedAttrs.id;
+                classAttr = parsedAttrs.cls;
+                alignAttr = parsedAttrs.align;
+                styleAttr = parsedAttrs.style;
+                classTokens = (classAttr != null && !classAttr.isEmpty()) ? splitLowerTokens(classAttr) : EMPTY_STR_ARRAY;
+                css = cssSheet.resolveElement(tagName, idAttr, classTokens, alignAttr, styleAttr, stack);
+            } else {
+                parsedAttrs.reset();
+                css = cssSheet.resolveTagOnly(tagName, stack);
             }
-            String idAttr = parsedAttrs.id;
-            String classAttr = parsedAttrs.cls;
-            String alignAttr = parsedAttrs.align;
-            String styleAttr = parsedAttrs.style;
-            String[] classTokens = (classAttr != null && !classAttr.isEmpty()) ? splitLowerTokens(classAttr) : EMPTY_STR_ARRAY;
-            CssRuleProps css = cssSheet.resolveElement(tagName, idAttr, classTokens, alignAttr, styleAttr, stack);
             boolean hasSameChapterFn = (sameChapterFootnoteTargetIds != null && !sameChapterFootnoteTargetIds.isEmpty());
-            boolean matchedPopupContainer = skipPopupFootnoteBlocks
+            boolean matchedPopupContainer = hasAttrs && skipPopupFootnoteBlocks
                     && isPopupFootnoteContainer(tagName, classTokens, attrsStr, hasSameChapterFn);
             boolean matchedSameChapterBlock = skipPopupFootnoteBlocks && hasSameChapterFn
                     && isSameChapterFootnoteBlock(html, lt, gt, tagName, idAttr, sameChapterFootnoteTargetIds);
@@ -2131,6 +2207,43 @@ public class EpubFormatting {
         curBody.append(LINK_START).append(safeTarget).append(LINK_SEP).append(inner).append(LINK_END);
     }
 
+    private static boolean hasVisibleContent(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        int len = raw.length();
+        int i = 0;
+        while (i < len) {
+            char c = raw.charAt(i);
+            if (c == BLK_START) {
+                int end = raw.indexOf(BLK_END, i + 1);
+                if (end >= 0 && end - i <= 24) {
+                    i = end + 1;
+                    continue;
+                }
+            } else if (c == BLK_END || c == PAGE_BREAK_CHAR || (c >= '\uE010' && c <= '\uE019')) {
+                i++;
+                continue;
+            } else if (c == LINK_START) {
+                int sep = raw.indexOf(LINK_SEP, i + 1);
+                int end = raw.indexOf(LINK_END, i + 1);
+                if (sep > i && end > sep) {
+                    for (int k = sep + 1; k < end; k++) {
+                        char lc = raw.charAt(k);
+                        if (lc >= '\uE010' && lc <= '\uE019') continue;
+                        if (lc > ' ') return true;
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            } else if (c == LINK_SEP || c == LINK_END) {
+                i++;
+                continue;
+            }
+            if (c > ' ') return true;
+            i++;
+        }
+        return false;
+    }
+
     private static void flushRichLine(
             List<String> lines,
             StringBuilder curBody,
@@ -2146,13 +2259,15 @@ public class EpubFormatting {
         curBody.setLength(0);
         if (raw.isEmpty()) return;
 
-        // Проверяем, остался ли вообще видимый текст после удаления пустых токенов
-        String visible = stripFormattingTokens(raw).trim();
-        if (visible.isEmpty()) return;
+        // Проверяем, остался ли вообще видимый текст после удаления пустых токенов (без аллокации StringBuilder)
+        if (!hasVisibleContent(raw)) return;
 
-        if (visible.startsWith("[IMG:") && visible.endsWith("]")) {
-            lines.add(visible);
-            return;
+        if (raw.contains("[IMG:")) {
+            String visible = stripFormattingTokens(raw).trim();
+            if (visible.startsWith("[IMG:") && visible.endsWith("]")) {
+                lines.add(visible);
+                return;
+            }
         }
 
         BlockStyle bs = styleLocked ? activeStyle : (fallbackStyle != null ? fallbackStyle : activeStyle);
@@ -2401,7 +2516,52 @@ public class EpubFormatting {
         char firstLo = needleLower.charAt(0);
         char firstHi = (firstLo >= 'a' && firstLo <= 'z') ? (char) (firstLo - 32) : firstLo;
         int max = hLen - nLen;
+        if (firstLo == firstHi) {
+            int i = fromIndex;
+            while (i <= max) {
+                int idx = haystack.indexOf(firstLo, i);
+                if (idx < 0 || idx > max) return -1;
+                if (nLen == 1 || haystack.regionMatches(true, idx, needleLower, 0, nLen)) {
+                    return idx;
+                }
+                i = idx + 1;
+            }
+            return -1;
+        }
         for (int i = fromIndex; i <= max; i++) {
+            char c = haystack.charAt(i);
+            if (c == firstLo || c == firstHi) {
+                if (haystack.regionMatches(true, i, needleLower, 0, nLen)) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int lastIndexOfIgnoreCaseAscii(String haystack, String needleLower, int minIndex) {
+        if (haystack == null || needleLower == null) return -1;
+        int nLen = needleLower.length();
+        int hLen = haystack.length();
+        if (nLen == 0) return hLen;
+        int start = Math.max(0, minIndex);
+        if (nLen > hLen - start) return -1;
+        char firstLo = needleLower.charAt(0);
+        char firstHi = (firstLo >= 'a' && firstLo <= 'z') ? (char) (firstLo - 32) : firstLo;
+        int max = hLen - nLen;
+        if (firstLo == firstHi) {
+            int i = max;
+            while (i >= start) {
+                int idx = haystack.lastIndexOf(firstLo, i);
+                if (idx < start) return -1;
+                if (nLen == 1 || haystack.regionMatches(true, idx, needleLower, 0, nLen)) {
+                    return idx;
+                }
+                i = idx - 1;
+            }
+            return -1;
+        }
+        for (int i = max; i >= start; i--) {
             char c = haystack.charAt(i);
             if (c == firstLo || c == firstHi) {
                 if (haystack.regionMatches(true, i, needleLower, 0, nLen)) {
@@ -2422,14 +2582,7 @@ public class EpubFormatting {
                 if (next == '>' || Character.isWhitespace(next)) {
                     int openGt = findTagEnd(html, after);
                     if (openGt >= 0) {
-                        int closeIdx = -1;
-                        int scan = openGt + 1;
-                        while (true) {
-                            int found = indexOfIgnoreCaseAscii(html, "</body>", scan);
-                            if (found < 0) break;
-                            closeIdx = found;
-                            scan = found + 7;
-                        }
+                        int closeIdx = lastIndexOfIgnoreCaseAscii(html, "</body>", openGt + 1);
                         if (closeIdx > openGt) {
                             return html.substring(openGt + 1, closeIdx);
                         }
@@ -2573,49 +2726,91 @@ public class EpubFormatting {
         return text;
     }
 
+    private static final Map<String, String> NAMED_ENTITY_MAP = createNamedEntityMap();
+
+    private static Map<String, String> createNamedEntityMap() {
+        Map<String, String> m = new HashMap<>(64);
+        m.put("nbsp", "\u00A0");
+        m.put("shy", "");
+        m.put("zwnj", "");
+        m.put("zwj", "");
+        m.put("lrm", "");
+        m.put("rlm", "");
+        m.put("thinsp", "\u2009");
+        m.put("ensp", "\u2002");
+        m.put("emsp", "\u2003");
+        m.put("laquo", "«");
+        m.put("raquo", "»");
+        m.put("lsaquo", "‹");
+        m.put("rsaquo", "›");
+        m.put("lsquo", "‘");
+        m.put("rsquo", "’");
+        m.put("sbquo", "‚");
+        m.put("ldquo", "“");
+        m.put("rdquo", "”");
+        m.put("bdquo", "„");
+        m.put("mdash", "—");
+        m.put("ndash", "–");
+        m.put("hellip", "…");
+        m.put("prime", "′");
+        m.put("Prime", "″");
+        m.put("copy", "©");
+        m.put("reg", "®");
+        m.put("trade", "™");
+        m.put("sect", "§");
+        m.put("deg", "°");
+        m.put("bull", "•");
+        m.put("middot", "·");
+        m.put("minus", "−");
+        m.put("times", "×");
+        m.put("divide", "÷");
+        m.put("plusmn", "±");
+        m.put("numero", "№");
+        m.put("lt", "<");
+        m.put("gt", ">");
+        m.put("quot", "\"");
+        m.put("apos", "'");
+        return m;
+    }
+
     static String decodeCommonNamedEntities(String text) {
-        if (text == null || text.indexOf('&') < 0) return text;
-        if (text.indexOf("&nbsp;") >= 0) text = text.replace("&nbsp;", "\u00A0");
-        if (text.indexOf("&shy;") >= 0) text = text.replace("&shy;", "");
-        if (text.indexOf("&zwnj;") >= 0) text = text.replace("&zwnj;", "");
-        if (text.indexOf("&zwj;") >= 0) text = text.replace("&zwj;", "");
-        if (text.indexOf("&lrm;") >= 0) text = text.replace("&lrm;", "");
-        if (text.indexOf("&rlm;") >= 0) text = text.replace("&rlm;", "");
-        if (text.indexOf("&thinsp;") >= 0) text = text.replace("&thinsp;", "\u2009");
-        if (text.indexOf("&ensp;") >= 0) text = text.replace("&ensp;", "\u2002");
-        if (text.indexOf("&emsp;") >= 0) text = text.replace("&emsp;", "\u2003");
-        if (text.indexOf("&laquo;") >= 0) text = text.replace("&laquo;", "«");
-        if (text.indexOf("&raquo;") >= 0) text = text.replace("&raquo;", "»");
-        if (text.indexOf("&lsaquo;") >= 0) text = text.replace("&lsaquo;", "‹");
-        if (text.indexOf("&rsaquo;") >= 0) text = text.replace("&rsaquo;", "›");
-        if (text.indexOf("&lsquo;") >= 0) text = text.replace("&lsquo;", "‘");
-        if (text.indexOf("&rsquo;") >= 0) text = text.replace("&rsquo;", "’");
-        if (text.indexOf("&sbquo;") >= 0) text = text.replace("&sbquo;", "‚");
-        if (text.indexOf("&ldquo;") >= 0) text = text.replace("&ldquo;", "“");
-        if (text.indexOf("&rdquo;") >= 0) text = text.replace("&rdquo;", "”");
-        if (text.indexOf("&bdquo;") >= 0) text = text.replace("&bdquo;", "„");
-        if (text.indexOf("&mdash;") >= 0) text = text.replace("&mdash;", "—");
-        if (text.indexOf("&ndash;") >= 0) text = text.replace("&ndash;", "–");
-        if (text.indexOf("&hellip;") >= 0) text = text.replace("&hellip;", "…");
-        if (text.indexOf("&prime;") >= 0) text = text.replace("&prime;", "′");
-        if (text.indexOf("&Prime;") >= 0) text = text.replace("&Prime;", "″");
-        if (text.indexOf("&copy;") >= 0) text = text.replace("&copy;", "©");
-        if (text.indexOf("&reg;") >= 0) text = text.replace("&reg;", "®");
-        if (text.indexOf("&trade;") >= 0) text = text.replace("&trade;", "™");
-        if (text.indexOf("&sect;") >= 0) text = text.replace("&sect;", "§");
-        if (text.indexOf("&deg;") >= 0) text = text.replace("&deg;", "°");
-        if (text.indexOf("&bull;") >= 0) text = text.replace("&bull;", "•");
-        if (text.indexOf("&middot;") >= 0) text = text.replace("&middot;", "·");
-        if (text.indexOf("&minus;") >= 0) text = text.replace("&minus;", "−");
-        if (text.indexOf("&times;") >= 0) text = text.replace("&times;", "×");
-        if (text.indexOf("&divide;") >= 0) text = text.replace("&divide;", "÷");
-        if (text.indexOf("&plusmn;") >= 0) text = text.replace("&plusmn;", "±");
-        if (text.indexOf("&numero;") >= 0) text = text.replace("&numero;", "№");
-        if (text.indexOf("&lt;") >= 0) text = text.replace("&lt;", "<");
-        if (text.indexOf("&gt;") >= 0) text = text.replace("&gt;", ">");
-        if (text.indexOf("&quot;") >= 0) text = text.replace("&quot;", "\"");
-        if (text.indexOf("&apos;") >= 0) text = text.replace("&apos;", "'");
-        return text;
+        if (text == null) return null;
+        int len = text.length();
+        int amp = text.indexOf('&');
+        if (amp < 0) return text;
+        StringBuilder sb = null;
+        int cursor = 0;
+        while (amp >= 0) {
+            int maxSemi = Math.min(len, amp + 10);
+            int semi = -1;
+            for (int k = amp + 2; k < maxSemi; k++) {
+                char c = text.charAt(k);
+                if (c == ';') {
+                    semi = k;
+                    break;
+                }
+                if (c == '&' || c == ' ' || c == '\n' || c == '\t') {
+                    break;
+                }
+            }
+            if (semi > amp + 1) {
+                String name = text.substring(amp + 1, semi);
+                String repl = NAMED_ENTITY_MAP.get(name);
+                if (repl != null) {
+                    if (sb == null) {
+                        sb = new StringBuilder(len);
+                    }
+                    sb.append(text, cursor, amp).append(repl);
+                    cursor = semi + 1;
+                    amp = text.indexOf('&', cursor);
+                    continue;
+                }
+            }
+            amp = text.indexOf('&', amp + 1);
+        }
+        if (sb == null) return text;
+        sb.append(text, cursor, len);
+        return sb.toString();
     }
 
     private static int findTagEnd(String html, int from) {
@@ -2819,10 +3014,23 @@ public class EpubFormatting {
     }
 
     private static String readZipEntryText(ZipFile zip, String path) {
+        return readZipEntryText(zip, path, null);
+    }
+
+    private static String readZipEntryText(ZipFile zip, String path, Map<String, ZipEntry> zipEntryIndex) {
         if (zip == null || path == null || path.isEmpty()) return null;
         try {
-            ZipEntry entry = zip.getEntry(path);
+            ZipEntry entry = null;
+            if (zipEntryIndex != null) {
+                entry = zipEntryIndex.get(path);
+                if (entry == null) {
+                    entry = zipEntryIndex.get(path.toLowerCase(Locale.US));
+                }
+            }
             if (entry == null) {
+                entry = zip.getEntry(path);
+            }
+            if (entry == null && zipEntryIndex == null) {
                 Enumeration<? extends ZipEntry> all = zip.entries();
                 while (all.hasMoreElements()) {
                     ZipEntry ze = all.nextElement();
@@ -2837,7 +3045,9 @@ public class EpubFormatting {
             }
             InputStream is = zip.getInputStream(entry);
             try {
-                return ArchiveSafetyGuard.readStreamToStringBounded(is, 4 * 1024 * 1024);
+                long sz = entry.getSize();
+                int hint = (sz > 0 && sz <= 4 * 1024 * 1024) ? (int) sz : -1;
+                return ArchiveSafetyGuard.readStreamToStringBounded(is, 4 * 1024 * 1024, hint);
             } finally {
                 is.close();
             }

@@ -58,18 +58,26 @@ public final class ArchiveSafetyGuard {
         if (entryName == null || entryName.isEmpty() || entryName.length() > 1024) {
             return false;
         }
-        if (entryName.indexOf('\0') >= 0) {
+        int len = entryName.length();
+        char first = entryName.charAt(0);
+        if (first == '/' || first == '\\') {
             return false;
         }
-        String norm = entryName.replace('\\', '/');
-        if (norm.startsWith("/") || (norm.length() >= 2 && Character.isLetter(norm.charAt(0)) && norm.charAt(1) == ':')) {
+        if (len >= 2 && Character.isLetter(first) && entryName.charAt(1) == ':') {
             return false;
         }
-        String[] parts = norm.split("/");
-        for (int i = 0; i < parts.length; i++) {
-            String seg = parts[i];
-            if ("..".equals(seg)) {
+        int segStart = 0;
+        for (int i = 0; i <= len; i++) {
+            char c = (i < len) ? entryName.charAt(i) : '/';
+            if (c == '\0') {
                 return false;
+            }
+            if (c == '/' || c == '\\') {
+                int segLen = i - segStart;
+                if (segLen == 2 && entryName.charAt(segStart) == '.' && entryName.charAt(segStart + 1) == '.') {
+                    return false;
+                }
+                segStart = i + 1;
             }
         }
         return true;
@@ -145,7 +153,43 @@ public final class ArchiveSafetyGuard {
         if (is == null || maxBytes <= 0) {
             return new byte[0];
         }
-        int initCap = (sizeHint > 0 && sizeHint <= maxBytes) ? sizeHint : Math.min(32768, maxBytes);
+        if (sizeHint > 0 && sizeHint <= maxBytes) {
+            byte[] direct = new byte[sizeHint];
+            int total = 0;
+            while (total < sizeHint) {
+                int n = is.read(direct, total, sizeHint - total);
+                if (n <= 0) {
+                    if (total == 0) {
+                        return new byte[0];
+                    }
+                    return Arrays.copyOf(direct, total);
+                }
+                total += n;
+            }
+            // Check if stream has extra bytes beyond declared sizeHint
+            int extraByte = is.read();
+            if (extraByte < 0) {
+                return direct;
+            }
+            if (sizeHint >= maxBytes) {
+                throw new IOException("Stream exceeded safe byte cap (" + maxBytes + " bytes)");
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(maxBytes, sizeHint + 8192));
+            baos.write(direct, 0, sizeHint);
+            baos.write(extraByte);
+            total = sizeHint + 1;
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                if (total + n > maxBytes) {
+                    throw new IOException("Stream exceeded safe byte cap (" + maxBytes + " bytes)");
+                }
+                baos.write(buf, 0, n);
+                total += n;
+            }
+            return baos.toByteArray();
+        }
+        int initCap = Math.min(32768, maxBytes);
         ByteArrayOutputStream baos = new ByteArrayOutputStream(initCap);
         byte[] buf = new byte[16384];
         int total = 0;
@@ -220,6 +264,10 @@ public final class ArchiveSafetyGuard {
                         String cand = m.group(1);
                         if (cand != null) {
                             String trimmed = cand.trim();
+                            if ("UTF-8".equalsIgnoreCase(trimmed) || "UTF8".equalsIgnoreCase(trimmed)) {
+                                charset = "UTF-8";
+                                break;
+                            }
                             try {
                                 if (java.nio.charset.Charset.isSupported(trimmed)) {
                                     charset = trimmed;
@@ -234,7 +282,7 @@ public final class ArchiveSafetyGuard {
             }
         }
         try {
-            String text = "UTF-8".equals(charset)
+            String text = "UTF-8".equalsIgnoreCase(charset)
                     ? new String(data, offset, data.length - offset, UTF_8)
                     : new String(data, offset, data.length - offset, charset);
             return text.startsWith("\uFEFF") ? text.substring(1) : text;

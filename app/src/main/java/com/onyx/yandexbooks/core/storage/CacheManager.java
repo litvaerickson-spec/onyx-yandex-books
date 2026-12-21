@@ -68,8 +68,43 @@ public class CacheManager {
     private static final java.util.concurrent.ConcurrentHashMap<String, Object> bookFileLocks = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong> bookDeleteEpochs = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> bgUpgradeInFlight = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> extrasInFlight = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> tocRefreshInFlight = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, ExtrasReadyListener> extrasListeners = new java.util.concurrent.ConcurrentHashMap<>();
     private static final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private android.os.PowerManager.WakeLock acquirePrepWakeLock() {
+        try {
+            Object svc = context.getSystemService(Context.POWER_SERVICE);
+            if (svc instanceof android.os.PowerManager) {
+                android.os.PowerManager pm = (android.os.PowerManager) svc;
+                android.os.PowerManager.WakeLock wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ybooks:book_prep");
+                wl.setReferenceCounted(false);
+                wl.acquire(60000L);
+                return wl;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void releasePrepWakeLock(android.os.PowerManager.WakeLock wl) {
+        if (wl == null) return;
+        try {
+            if (wl.isHeld()) {
+                wl.release();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean isMainThread() {
+        try {
+            android.os.Looper my = android.os.Looper.myLooper();
+            android.os.Looper main = android.os.Looper.getMainLooper();
+            return my != null && my == main;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     public interface ExtrasReadyListener {
         void onExtrasReady(Map<String, String> footnotes, Map<String, String> epubFonts);
@@ -406,19 +441,33 @@ public class CacheManager {
      * или открытых сразу после быстрой Фазы 1 разбора.
      */
     public Map<String, String> ensureFootnotesExtractedSync(String bookUuid) {
-        synchronized (getBookLock(bookUuid != null ? bookUuid : "_null_")) {
-            File fnFile = getFootnotesFile(bookUuid);
+        if (bookUuid == null || bookUuid.isEmpty()) {
+            return new HashMap<>();
+        }
+        File fnFile = getFootnotesFile(bookUuid);
+        if (fnFile.exists() && fnFile.length() > 0) {
+            return loadFootnotes(bookUuid);
+        }
+        // Если Фаза 2 уже запущена для этой книги — не блокируемся и не дублируем парсинг; сноски придут в ExtrasReadyListener
+        if (Boolean.TRUE.equals(extrasInFlight.get(bookUuid))) {
+            return new HashMap<>();
+        }
+        synchronized (getBookLock(bookUuid)) {
+            fnFile = getFootnotesFile(bookUuid);
             if (fnFile.exists() && fnFile.length() > 0) {
                 return loadFootnotes(bookUuid);
+            }
+            if (Boolean.TRUE.equals(extrasInFlight.get(bookUuid))) {
+                return new HashMap<>();
             }
             Map<String, String> map = new HashMap<>();
             File epub = getEpubFile(bookUuid);
             if (epub != null && epub.exists() && epub.length() > 0) {
                 try {
-                    EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub);
-                    if (parsed != null && parsed.footnotes != null) {
-                        saveFootnotes(bookUuid, parsed.footnotes);
-                        return parsed.footnotes;
+                    Map<String, String> extracted = EpubParser.extractFootnotesOnlyFromEpub(epub, null);
+                    if (extracted != null) {
+                        saveFootnotes(bookUuid, extracted);
+                        return extracted;
                     }
                 } catch (Throwable ignored) {}
             }
@@ -451,19 +500,46 @@ public class CacheManager {
             File file = getTocFile(bookUuid);
             if (!file.exists()) return null;
             if (!isTocCacheCurrent(bookUuid)) {
-                File epub = getEpubFile(bookUuid);
-                if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
-                    try {
-                        List<Chapter> cachedChapters = dbHelper.getChapters(bookUuid);
-                        EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
-                        if (parsed != null && parsed.tocTree != null && !parsed.tocTree.isEmpty()
-                                && parsed.chapters != null && cachedChapters != null
-                                && parsed.chapters.size() == cachedChapters.size()) {
-                            saveTocTree(bookUuid, parsed.tocTree);
-                            return parsed.tocTree;
+                if (isMainThread()) {
+                    if (bookUuid != null && tocRefreshInFlight.putIfAbsent(bookUuid, Boolean.TRUE) == null) {
+                        final String refreshUuid = bookUuid;
+                        backgroundMaintExecutor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    File epubBg = getEpubFile(refreshUuid);
+                                    if (epubBg != null && epubBg.exists() && epubBg.length() > 500 && EpubParser.isSupportedBookFile(epubBg)) {
+                                        List<Chapter> cachedChapters = dbHelper.getChapters(refreshUuid);
+                                        EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epubBg, null, null, false);
+                                        if (parsed != null && parsed.tocTree != null && !parsed.tocTree.isEmpty()
+                                                && parsed.chapters != null && cachedChapters != null
+                                                && parsed.chapters.size() == cachedChapters.size()) {
+                                            saveTocTree(refreshUuid, parsed.tocTree);
+                                        }
+                                    }
+                                } catch (Throwable t) {
+                                    Log.w(TAG, "Async TOC offset auto-refresh skipped: " + t.getMessage());
+                                } finally {
+                                    tocRefreshInFlight.remove(refreshUuid);
+                                }
+                            }
+                        });
+                    }
+                } else {
+                    File epub = getEpubFile(bookUuid);
+                    if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
+                        try {
+                            List<Chapter> cachedChapters = dbHelper.getChapters(bookUuid);
+                            EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
+                            if (parsed != null && parsed.tocTree != null && !parsed.tocTree.isEmpty()
+                                    && parsed.chapters != null && cachedChapters != null
+                                    && parsed.chapters.size() == cachedChapters.size()) {
+                                saveTocTree(bookUuid, parsed.tocTree);
+                                return parsed.tocTree;
+                            }
+                        } catch (Throwable t) {
+                            Log.w(TAG, "TOC offset auto-refresh skipped: " + t.getMessage());
                         }
-                    } catch (Throwable t) {
-                        Log.w(TAG, "TOC offset auto-refresh skipped: " + t.getMessage());
                     }
                 }
             }
@@ -640,6 +716,7 @@ public class CacheManager {
     public void cancelBookPrep(String bookUuid) {
         if (bookUuid == null || bookUuid.trim().isEmpty()) return;
         nextPrepGeneration(bookUuid);
+        extrasInFlight.remove(bookUuid);
         java.util.concurrent.atomic.AtomicBoolean flag = prepCancelFlags.remove(bookUuid);
         if (flag != null) {
             flag.set(true);
@@ -834,11 +911,8 @@ public class CacheManager {
                     chIndex = Integer.parseInt(cleanId);
                 } catch (Exception ignored) {}
 
-                EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, getEpubFontsDir(bookUuid));
+                EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
                 if (getDeleteEpoch(bookUuid) != startEpoch) return null;
-                if (parsed != null && parsed.epubFonts != null && !parsed.epubFonts.isEmpty()) {
-                    saveBookEpubFonts(bookUuid, parsed.epubFonts);
-                }
                 if (parsed == null || parsed.chapters == null || parsed.chapters.isEmpty()) return null;
 
                 EpubParser.ChapterData targetCd = null;
@@ -878,6 +952,7 @@ public class CacheManager {
         bumpDeleteEpoch(bookUuid);
         cancelBookPrep(bookUuid);
         bgUpgradeInFlight.remove(bookUuid);
+        extrasInFlight.remove(bookUuid);
         List<String> deletedPublicPaths = new ArrayList<>();
         synchronized (getBookLock(bookUuid)) {
             try {
@@ -1053,41 +1128,50 @@ public class CacheManager {
             stub.rawHtmlEndOffset = cd.rawHtmlEndOffset;
             lightChapters.add(stub);
         }
-        backgroundMaintExecutor.execute(new Runnable() {
-            @Override
-            public void run() {
-                if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) || !epubFile.exists()) {
-                    return;
-                }
-                final Map<String, String> notes = new HashMap<>();
-                final Map<String, String> fonts = new HashMap<>();
-                EpubParser.extractExtrasFromEpubFile(
-                        epubFile, lightChapters, getEpubFontsDir(bookUuid), notes, fonts, cancelFlag);
-                if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
-                    return;
-                }
-                synchronized (getBookLock(bookUuid)) {
-                    if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) || !epubFile.exists()) {
-                        return;
-                    }
-                    saveFootnotes(bookUuid, notes);
-                    if (!fonts.isEmpty()) {
-                        saveBookEpubFonts(bookUuid, fonts);
-                    }
-                }
-                final ExtrasReadyListener listener = extrasListeners.get(bookUuid);
-                if (listener != null) {
-                    mainHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                listener.onExtrasReady(notes, fonts);
-                            } catch (Throwable ignored) {}
+        extrasInFlight.put(bookUuid, Boolean.TRUE);
+        try {
+            backgroundMaintExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) || !epubFile.exists()) {
+                            return;
                         }
-                    });
+                        final Map<String, String> notes = new HashMap<>();
+                        final Map<String, String> fonts = new HashMap<>();
+                        EpubParser.extractExtrasFromEpubFile(
+                                epubFile, lightChapters, getEpubFontsDir(bookUuid), notes, fonts, cancelFlag);
+                        if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag)) {
+                            return;
+                        }
+                        synchronized (getBookLock(bookUuid)) {
+                            if (!isPrepActive(bookUuid, myGen, startEpoch, cancelFlag) || !epubFile.exists()) {
+                                return;
+                            }
+                            saveFootnotes(bookUuid, notes);
+                            if (!fonts.isEmpty()) {
+                                saveBookEpubFonts(bookUuid, fonts);
+                            }
+                        }
+                        final ExtrasReadyListener listener = extrasListeners.get(bookUuid);
+                        if (listener != null) {
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        listener.onExtrasReady(notes, fonts);
+                                    } catch (Throwable ignored) {}
+                                }
+                            });
+                        }
+                    } finally {
+                        extrasInFlight.remove(bookUuid);
+                    }
                 }
-            }
-        });
+            });
+        } catch (Throwable execErr) {
+            extrasInFlight.remove(bookUuid);
+        }
     }
 
     /**
@@ -1214,6 +1298,7 @@ public class CacheManager {
                         EpubParser.ParseResult parsedRef = null;
                         final String[] parseErrorMsg = new String[]{null};
                         long t0 = System.currentTimeMillis();
+                        android.os.PowerManager.WakeLock prepWakeLock = acquirePrepWakeLock();
                         try {
                             // Фаза 1: быстрый разбор глав и оглавления без блокирующих сносок/шрифтов
                             EpubParser.ParseResult parsed = EpubParser.parseEpubFull(downloadedFile, null, cancelFlag, false);
@@ -1264,6 +1349,8 @@ public class CacheManager {
                                     dbHelper.updateBookDownloaded(bookUuid, false);
                                 }
                             }
+                        } finally {
+                            releasePrepWakeLock(prepWakeLock);
                         }
 
                         final List<Chapter> finalChapters = parsedChapters;
@@ -1619,6 +1706,7 @@ public class CacheManager {
                     final String[] parseErrorMsg = new String[]{null};
                     final boolean[] parseDrmBlocked = new boolean[]{false};
                     long t0 = System.currentTimeMillis();
+                    android.os.PowerManager.WakeLock prepWakeLock = acquirePrepWakeLock();
                     try {
                         // Фаза 1: быстрый разбор глав и оглавления без блокирующих сносок/шрифтов
                         EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, cancelFlag, false);
@@ -1669,6 +1757,8 @@ public class CacheManager {
                                 dbHelper.updateBookDownloaded(bookUuid, false);
                             }
                         }
+                    } finally {
+                        releasePrepWakeLock(prepWakeLock);
                     }
 
                     final List<Chapter> res = parsedChapters;

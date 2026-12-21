@@ -4042,17 +4042,16 @@ public class ReaderActivity extends Activity {
 
         final boolean looksLikeFootnoteLabel = rawLabel != null
                 && rawLabel.trim().matches("^\\s*[\\[\\(]?[0-9\\*†‡§]+[\\]\\)]?\\s*$");
-        if (!looksLikeFootnoteLabel && cacheManager != null && bookUuid != null
-                && chapters != null && !chapters.isEmpty() && !lower.contains("note") && !lower.contains("fn")) {
+        final boolean checkTocInBackground = !looksLikeFootnoteLabel && cacheManager != null && bookUuid != null
+                && chapters != null && !chapters.isEmpty() && !lower.contains("note") && !lower.contains("fn");
+        if (checkTocInBackground) {
             List<EpubParser.TocNode> tocNodes = cachedTocTree;
-            if (tocNodes == null || tocNodes.isEmpty()) {
-                tocNodes = cacheManager.loadTocTree(bookUuid);
-                cachedTocTree = tocNodes;
-            }
-            EpubParser.TocNode directNode = findTocNodeByTargetHref(tocNodes, target);
-            if (directNode != null && directNode.spineIndex >= 0 && directNode.spineIndex < chapters.size()) {
-                openTocNode(directNode);
-                return;
+            if (tocNodes != null && !tocNodes.isEmpty()) {
+                EpubParser.TocNode directNode = findTocNodeByTargetHref(tocNodes, target);
+                if (directNode != null && directNode.spineIndex >= 0 && directNode.spineIndex < chapters.size()) {
+                    openTocNode(directNode);
+                    return;
+                }
             }
         }
 
@@ -4062,6 +4061,26 @@ public class ReaderActivity extends Activity {
         submitExecutorTask(prepaginationExecutor, new Runnable() {
             @Override
             public void run() {
+                if (checkTocInBackground && (cachedTocTree == null || cachedTocTree.isEmpty()) && cacheManager != null && bookUuid != null) {
+                    try {
+                        List<EpubParser.TocNode> loadedToc = cacheManager.loadTocTree(bookUuid);
+                        if (loadedToc != null && !loadedToc.isEmpty()) {
+                            cachedTocTree = loadedToc;
+                            final EpubParser.TocNode directNode = findTocNodeByTargetHref(loadedToc, target);
+                            if (directNode != null && directNode.spineIndex >= 0 && chapters != null && directNode.spineIndex < chapters.size()) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (!isFinishing()) {
+                                            openTocNode(directNode);
+                                        }
+                                    }
+                                });
+                                return;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
                 String[] preview = null;
                 try {
                     File epubFile = (cacheManager != null && bookUuid != null)
@@ -4311,7 +4330,6 @@ public class ReaderActivity extends Activity {
                     }
                     hideLoadingOverlay();
                     chapters = loadedChapters;
-                    cachedTocTree = cacheManager.loadTocTree(bookUuid);
                     if (readerCanvas != null) {
                         readerCanvas.setEpubFontPaths(cacheManager.loadBookEpubFonts(bookUuid));
                         readerCanvas.setTypographyConfig(typographyConfig);
@@ -4320,6 +4338,7 @@ public class ReaderActivity extends Activity {
                         @Override
                         public void run() {
                             try {
+                                cachedTocTree = cacheManager.loadTocTree(bookUuid);
                                 cacheManager.warmupImageDimensionsFromEpub(bookUuid);
                             } catch (Throwable ignored) {}
                         }
@@ -4345,7 +4364,14 @@ public class ReaderActivity extends Activity {
                     }
                     hideLoadingOverlay();
                     chapters = dbHelper.getChapters(bookUuid);
-                    cachedTocTree = cacheManager.loadTocTree(bookUuid);
+                    submitExecutorTask(prepaginationExecutor, new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                cachedTocTree = cacheManager.loadTocTree(bookUuid);
+                            } catch (Throwable ignored) {}
+                        }
+                    });
                     if (chapters != null && !chapters.isEmpty()) {
                         resolveInitialPositionAndOpen();
                         ReadingProgress queued = pendingCloudProgress;
