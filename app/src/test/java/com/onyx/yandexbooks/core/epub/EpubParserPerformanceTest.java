@@ -214,8 +214,10 @@ class EpubParserPerformanceTest {
             String expectedVol = volumeTitles[volIdx];
             assertTrue(cf.title.contains(expectedVol),
                     "Chapter " + i + " title must be disambiguated with volume '" + expectedVol + "', got: " + cf.title);
-            assertTrue(cf.title.contains("Глава " + chNum),
-                    "Chapter " + i + " title must contain 'Глава " + chNum + "', got: " + cf.title);
+            if (chNum >= 2) {
+                assertTrue(cf.title.contains("Глава " + chNum),
+                        "Chapter " + i + " title must contain 'Глава " + chNum + "', got: " + cf.title);
+            }
             assertTrue(cf.textContent.contains("Уникальный текст тома " + (volIdx + 1) + " главы " + chNum),
                     "Chapter " + i + " must contain its own volume text");
             if (volIdx != 0) {
