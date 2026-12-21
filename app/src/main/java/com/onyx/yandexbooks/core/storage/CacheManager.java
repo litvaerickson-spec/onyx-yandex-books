@@ -54,6 +54,10 @@ public class CacheManager {
     // Общие на процесс пулы и синхронизаторы подготовки книг: исключают гонки между MainActivity, ReaderActivity и recreate()
     private static final java.util.concurrent.ExecutorService bookPrepExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().epubPrep();
     private static final java.util.concurrent.ExecutorService backgroundMaintExecutor = com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io();
+    static {
+        EpubParser.setWorkerThreadFactory(
+                com.onyx.yandexbooks.core.concurrency.AppExecutors.namedDaemonFactory("ybooks-epub-par", -4));
+    }
     private static final class InFlightPrepEntry {
         final List<BookReadyCallback> waiters = new ArrayList<>();
         boolean completed = false;
