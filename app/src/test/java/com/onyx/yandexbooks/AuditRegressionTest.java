@@ -598,4 +598,77 @@ class AuditRegressionTest {
                             + resolvedPage + " text=[" + pageText + "]");
         }
     }
+
+    @Test
+    void extractCleanCoverUrlRejectsNullAndJsonObjectsAndFallsBack() throws Exception {
+        org.json.JSONObject withNullMedium = new org.json.JSONObject(
+                "{\"cover\":{\"medium\":null,\"large\":\"https://cdn.example/large.jpg\"}}");
+        assertEquals("https://cdn.example/large.jpg",
+                com.onyx.yandexbooks.core.api.YandexBooksApiClient.extractCleanCoverUrl(withNullMedium));
+
+        org.json.JSONObject withRatioOnly = new org.json.JSONObject(
+                "{\"cover\":{\"ratio\":0.67}}");
+        assertEquals("",
+                com.onyx.yandexbooks.core.api.YandexBooksApiClient.extractCleanCoverUrl(withRatioOnly));
+
+        org.json.JSONObject withStringCover = new org.json.JSONObject(
+                "{\"cover\":\"https://cdn.example/direct.jpg\"}");
+        assertEquals("https://cdn.example/direct.jpg",
+                com.onyx.yandexbooks.core.api.YandexBooksApiClient.extractCleanCoverUrl(withStringCover));
+
+        org.json.JSONObject withNullString = new org.json.JSONObject(
+                "{\"cover\":\"null\",\"cover_url\":\"https://cdn.example/fallback.jpg\"}");
+        assertEquals("https://cdn.example/fallback.jpg",
+                com.onyx.yandexbooks.core.api.YandexBooksApiClient.extractCleanCoverUrl(withNullString));
+    }
+
+    @Test
+    void consumeStatsAlignedTimespentMsPreservesOverflowAboveThirtyMinutes() {
+        ProgressOutboxController ctrl = new ProgressOutboxController();
+        ctrl.onReaderResumeAt(1000L);
+        long first = ctrl.consumeStatsAlignedTimespentMsAt(1000L + 2_500_450L);
+        assertEquals(1_800_000L, first, "First aligned flush must cap at 30 minutes");
+        assertEquals(700_450L, ctrl.getPendingTimespentMsAt(1000L + 2_500_450L),
+                "Remaining time above 30 minutes must stay accumulated instead of being discarded");
+        long second = ctrl.consumeStatsAlignedTimespentMsAt(1000L + 2_500_450L);
+        assertEquals(700_000L, second);
+        assertEquals(450L, ctrl.getPendingTimespentMsAt(1000L + 2_500_450L));
+    }
+
+    @Test
+    void textPaginatorWhitespaceOnlyParagraphPreservesCharOffsets() {
+        String wsPara = "   \t  ";
+        String target = "Конец главы";
+        String text = "Начало\n" + wsPara + "\n" + target;
+        int expectedTargetOffset = text.indexOf(target);
+
+        TypographyConfig cfg = new TypographyConfig();
+        cfg.setFontSizeSp(16f);
+        cfg.setHyphenationEnabled(false);
+        TextPaginator.TextMeasurer measurer = new TextPaginator.TextMeasurer() {
+            @Override public void prepare(int styleFlags, float sizeScale) {}
+            @Override public float measure(String s) { return s.length() * 8f; }
+            @Override public float measureWord(TextPaginator.WordToken token, float sizeScale) {
+                return token.getPlainText().length() * 8f;
+            }
+            @Override public float getLineHeightPx() { return 20f; }
+            @Override public float getSpaceWidthPx() { return 6f; }
+        };
+
+        TextPaginator paginator = new TextPaginator();
+        List<TextPaginator.Page> pages = paginator.paginate(text, 400, 40, null, measurer, cfg);
+        int foundStart = -1;
+        for (TextPaginator.Page p : pages) {
+            StringBuilder sb = new StringBuilder();
+            for (TextPaginator.Line line : p.lines) {
+                sb.append(line.text);
+            }
+            if (sb.toString().contains(target)) {
+                foundStart = p.startCharOffset;
+                break;
+            }
+        }
+        assertEquals(expectedTargetOffset, foundStart,
+                "Whitespace-only paragraph length must be accounted for in globalCharOffset");
+    }
 }

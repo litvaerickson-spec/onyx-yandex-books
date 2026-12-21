@@ -345,6 +345,8 @@
             android:text="Действие"
             android:textSize="10.5sp"
             android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
             android:textColor="@color/btn_eink_text_color"
             android:background="@drawable/btn_eink"
             android:paddingLeft="8dp"

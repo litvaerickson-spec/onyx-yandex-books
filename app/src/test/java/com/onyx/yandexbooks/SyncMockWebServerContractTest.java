@@ -436,6 +436,51 @@ class SyncMockWebServerContractTest {
         assertTrue(callbackSuccess.get(), "Inline sync-thread dispatch must succeed promptly without deadlocking sync()");
     }
 
+    @Test
+    void scenario17_sendReadingProgressWithFinishedShelfFailsWhenStateMutationRejected() throws Exception {
+        // PUT card fails (500)
+        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+        // Recreate/fallback POST card fails (500)
+        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+        // GraphQL ProgressUpdated succeeds (position accepted, shelf NOT changed)
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"progressUpdated\":{\"value\":true}}}"));
+        // Fallback bulk PATCH fails (500)
+        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+        // Fallback /books/{uuid}/progress returns 200 (still no shelf state confirmation)
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"ok\":true}"));
+        // Final async fallback chain: POST /profile/library_cards, PATCH, PUT
+        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+
+        ReadingProgress prog = new ReadingProgress("book-sync-17", 100.0, 5, 10, 0, 1700000400000L);
+        prog.setDocumentUuid("doc-sync-17");
+        prog.setLibraryCardId("card-sync-17");
+        prog.setCfi("/6/12!/4/20/1:0");
+
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean succeeded = new java.util.concurrent.atomic.AtomicBoolean(false);
+        client.sendReadingProgressOnSyncThread(prog, "finished",
+                new YandexBooksApiClient.ApiCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        succeeded.set(Boolean.TRUE.equals(result));
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(String errorMessage) {
+                        succeeded.set(false);
+                        latch.countDown();
+                    }
+                });
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS), "Callback must fire");
+        assertFalse(succeeded.get(),
+                "Explicit finished shelf transition must NOT report success when server card state mutation failed");
+    }
+
     static final class InMemorySyncStore implements SyncLibraryStore {
         final Map<String, Book> books = new HashMap<>();
         final Map<String, ReadingProgress> progressMap = new HashMap<>();

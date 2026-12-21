@@ -429,70 +429,73 @@ public class CacheManager {
 
     public void saveTocTree(String bookUuid, List<EpubParser.TocNode> tocTree) {
         if (tocTree == null) return;
-        try {
-            JSONArray arr = new JSONArray();
-            for (EpubParser.TocNode node : tocTree) {
-                arr.put(tocNodeToJson(node));
+        synchronized (getBookLock(bookUuid != null ? bookUuid : "_null_")) {
+            try {
+                JSONArray arr = new JSONArray();
+                for (EpubParser.TocNode node : tocTree) {
+                    arr.put(tocNodeToJson(node));
+                }
+                if (!AtomicFileCompat.writeUtf8(getTocFile(bookUuid), arr.toString(), false)) {
+                    Log.e(TAG, "Error saving TOC tree atomically");
+                } else {
+                    markTocCacheCurrent(bookUuid);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error saving TOC tree", e);
             }
-            if (!AtomicFileCompat.writeUtf8(getTocFile(bookUuid), arr.toString(), false)) {
-                Log.e(TAG, "Error saving TOC tree atomically");
-            } else {
-                markTocCacheCurrent(bookUuid);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error saving TOC tree", e);
         }
     }
 
     public List<EpubParser.TocNode> loadTocTree(String bookUuid) {
-        File file = getTocFile(bookUuid);
-        if (!file.exists()) return null;
-        if (!isTocCacheCurrent(bookUuid)) {
-            File epub = getEpubFile(bookUuid);
-            if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
-                try {
-                    List<Chapter> cachedChapters = dbHelper.getChapters(bookUuid);
-                    EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
-                    if (parsed != null && parsed.tocTree != null && !parsed.tocTree.isEmpty()
-                            && parsed.chapters != null && cachedChapters != null
-                            && parsed.chapters.size() == cachedChapters.size()) {
-                        saveTocTree(bookUuid, parsed.tocTree);
-                        return parsed.tocTree;
+        synchronized (getBookLock(bookUuid != null ? bookUuid : "_null_")) {
+            File file = getTocFile(bookUuid);
+            if (!file.exists()) return null;
+            if (!isTocCacheCurrent(bookUuid)) {
+                File epub = getEpubFile(bookUuid);
+                if (epub != null && epub.exists() && epub.length() > 500 && EpubParser.isSupportedBookFile(epub)) {
+                    try {
+                        List<Chapter> cachedChapters = dbHelper.getChapters(bookUuid);
+                        EpubParser.ParseResult parsed = EpubParser.parseEpubFull(epub, null, null, false);
+                        if (parsed != null && parsed.tocTree != null && !parsed.tocTree.isEmpty()
+                                && parsed.chapters != null && cachedChapters != null
+                                && parsed.chapters.size() == cachedChapters.size()) {
+                            saveTocTree(bookUuid, parsed.tocTree);
+                            return parsed.tocTree;
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "TOC offset auto-refresh skipped: " + t.getMessage());
                     }
-                } catch (Throwable t) {
-                    Log.w(TAG, "TOC offset auto-refresh skipped: " + t.getMessage());
                 }
             }
-            markTocCacheCurrent(bookUuid);
-        }
-        FileInputStream fis = null;
-        BufferedReader reader = null;
-        try {
-            fis = new FileInputStream(file);
-            reader = new BufferedReader(new InputStreamReader(fis, "UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
-            }
-            JSONArray arr = new JSONArray(sb.toString());
-            List<EpubParser.TocNode> list = new ArrayList<>();
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject obj = arr.optJSONObject(i);
-                if (obj != null) {
-                    list.add(tocNodeFromJson(obj));
+            FileInputStream fis = null;
+            BufferedReader reader = null;
+            try {
+                fis = new FileInputStream(file);
+                reader = new BufferedReader(new InputStreamReader(fis, "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
                 }
-            }
-            return list;
-        } catch (Exception e) {
-            Log.e(TAG, "Error loading TOC tree", e);
-            return null;
-        } finally {
-            if (reader != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(reader);
-            }
-            if (fis != null) {
-                com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
+                JSONArray arr = new JSONArray(sb.toString());
+                List<EpubParser.TocNode> list = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.optJSONObject(i);
+                    if (obj != null) {
+                        list.add(tocNodeFromJson(obj));
+                    }
+                }
+                return list;
+            } catch (Exception e) {
+                Log.e(TAG, "Error loading TOC tree", e);
+                return null;
+            } finally {
+                if (reader != null) {
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(reader);
+                }
+                if (fis != null) {
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(fis);
+                }
             }
         }
     }

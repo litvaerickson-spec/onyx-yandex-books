@@ -54,8 +54,17 @@ public class CoverLoader {
     private final AtomicBoolean prefetchRunning = new AtomicBoolean(false);
     private final AtomicBoolean prefetchRescan = new AtomicBoolean(false);
     private volatile @org.jspecify.annotations.Nullable List<Book> pendingPrefetchBooks = null;
-    private final java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>> inFlightTargets =
-            new java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>>();
+    private static final class InFlightCoverTask {
+        final java.util.List<WeakReference<ImageView>> waiters = new java.util.ArrayList<WeakReference<ImageView>>();
+        volatile @org.jspecify.annotations.Nullable String urlHint;
+        InFlightCoverTask(WeakReference<ImageView> initialTarget, @org.jspecify.annotations.Nullable String urlHint) {
+            this.waiters.add(initialTarget);
+            this.urlHint = urlHint;
+        }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, InFlightCoverTask> inFlightTargets =
+            new java.util.concurrent.ConcurrentHashMap<String, InFlightCoverTask>();
     private final java.util.concurrent.ConcurrentHashMap<String, Object> bookLocks =
             new java.util.concurrent.ConcurrentHashMap<String, Object>();
 
@@ -215,7 +224,7 @@ public class CoverLoader {
         if (books == null || books.isEmpty()) return;
         if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) return;
         final long startEpoch = cacheEpoch.get();
-        pendingPrefetchBooks = books;
+        pendingPrefetchBooks = new java.util.ArrayList<Book>(books);
         prefetchRescan.set(true);
         if (!prefetchRunning.compareAndSet(false, true)) {
             return;
@@ -229,7 +238,7 @@ public class CoverLoader {
                         List<Book> batch = pendingPrefetchBooks;
                         if (batch == null || batch.isEmpty()) continue;
                         if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) break;
-                        int limit = Math.min(batch.size(), 500);
+                        int limit = Math.min(batch.size(), 2000);
                         for (int i = 0; i < limit; i++) {
                             if (cacheEpoch.get() != startEpoch) break;
                             if (!com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) break;
@@ -328,15 +337,16 @@ public class CoverLoader {
             }
             String normUrl = normalizeCoverUrl(coverUrl);
             if (normUrl != null && com.onyx.yandexbooks.core.sync.SyncOrchestrator.isNetworkConnected(appContext)) {
-                Bitmap downloaded = downloadBitmap(normUrl, diskFile);
-                if (downloaded != null && !downloaded.isRecycled()) {
-                    copyFileAtomic(diskFile, persistentFile);
-                    copyFileAtomic(diskFile, libFile);
+                if (downloadCoverBytesValidated(normUrl, libFile)) {
+                    copyFileAtomic(libFile, persistentFile);
+                    memoryCache.remove(bookUuid);
                     return;
                 }
             }
-            com.onyx.yandexbooks.core.storage.CacheManager.extractEmbeddedCoverToFile(
-                    appContext, bookUuid, persistentFile);
+            if (com.onyx.yandexbooks.core.storage.CacheManager.extractEmbeddedCoverToFile(
+                    appContext, bookUuid, persistentFile)) {
+                memoryCache.remove(bookUuid);
+            }
         }
     }
 
@@ -360,19 +370,28 @@ public class CoverLoader {
 
         final WeakReference<ImageView> imageViewRef = new WeakReference<ImageView>(imageView);
         final String normalizedUrl = normalizeCoverUrl(coverUrl);
-        final boolean hasNetworkCoverUrl = normalizedUrl != null;
 
-        final java.util.List<WeakReference<ImageView>> newWaiters = new java.util.ArrayList<WeakReference<ImageView>>();
-        newWaiters.add(imageViewRef);
-        java.util.List<WeakReference<ImageView>> existingWaiters = inFlightTargets.putIfAbsent(bookUuid, newWaiters);
-        if (existingWaiters != null) {
-            synchronized (existingWaiters) {
-                if (inFlightTargets.get(bookUuid) == existingWaiters) {
-                    existingWaiters.add(imageViewRef);
-                    return;
+        final long reqEpoch = cacheEpoch.get();
+        final InFlightCoverTask myTask;
+        while (true) {
+            InFlightCoverTask existing = inFlightTargets.get(bookUuid);
+            if (existing != null) {
+                synchronized (existing.waiters) {
+                    if (inFlightTargets.get(bookUuid) == existing) {
+                        existing.waiters.add(imageViewRef);
+                        if (normalizedUrl != null && (existing.urlHint == null || existing.urlHint.isEmpty())) {
+                            existing.urlHint = normalizedUrl;
+                        }
+                        return;
+                    }
                 }
+                continue;
             }
-            inFlightTargets.put(bookUuid, newWaiters);
+            InFlightCoverTask fresh = new InFlightCoverTask(imageViewRef, normalizedUrl);
+            if (inFlightTargets.putIfAbsent(bookUuid, fresh) == null) {
+                myTask = fresh;
+                break;
+            }
         }
 
         // 2. Фоновая загрузка с диска или сети (дедуплицирована по bookUuid)
@@ -383,6 +402,9 @@ public class CoverLoader {
                 boolean isRealCover = false;
                 try {
                     synchronized (getBookLock(bookUuid)) {
+                        if (cacheEpoch.get() != reqEpoch) {
+                            return;
+                        }
                         Bitmap memAgain = memoryCache.get(bookUuid);
                         if (memAgain != null && !memAgain.isRecycled()) {
                             bitmap = memAgain;
@@ -395,7 +417,7 @@ public class CoverLoader {
                             boolean bookCachedLocally = bookDir != null && bookDir.exists() && bookDir.isDirectory();
                             if (persistentFile.exists() && persistentFile.length() > 0) {
                                 bitmap = decodeSampledBitmap(persistentFile.getAbsolutePath(), 140, 200);
-                                if (bitmap == null) {
+                                if (bitmap == null && isCorruptImageFile(persistentFile)) {
                                     com.onyx.yandexbooks.core.util.IoQuietly.delete(persistentFile);
                                 }
                             }
@@ -404,9 +426,9 @@ public class CoverLoader {
                             File libCoverFile = resolvePersistentLibraryCoverFile(bookUuid);
                             if (bitmap == null && libCoverFile.exists() && libCoverFile.length() > 0) {
                                 bitmap = decodeSampledBitmap(libCoverFile.getAbsolutePath(), 140, 200);
-                                if (bitmap == null) {
+                                if (bitmap == null && isCorruptImageFile(libCoverFile)) {
                                     com.onyx.yandexbooks.core.util.IoQuietly.delete(libCoverFile);
-                                } else if (bookCachedLocally && (!persistentFile.exists() || persistentFile.length() == 0)) {
+                                } else if (bitmap != null && bookCachedLocally && (!persistentFile.exists() || persistentFile.length() == 0)) {
                                     copyFileAtomic(libCoverFile, persistentFile);
                                 }
                             }
@@ -415,9 +437,9 @@ public class CoverLoader {
                             File diskFile = new File(diskCacheDir, safeCoverFileName(bookUuid));
                             if (bitmap == null && diskFile.exists() && diskFile.length() > 0) {
                                 bitmap = decodeSampledBitmap(diskFile.getAbsolutePath(), 140, 200);
-                                if (bitmap == null) {
+                                if (bitmap == null && isCorruptImageFile(diskFile)) {
                                     com.onyx.yandexbooks.core.util.IoQuietly.delete(diskFile);
-                                } else {
+                                } else if (bitmap != null) {
                                     if (!libCoverFile.exists() || libCoverFile.length() == 0) {
                                         copyFileAtomic(diskFile, libCoverFile);
                                     }
@@ -437,15 +459,16 @@ public class CoverLoader {
                             }
 
                             // 4. Загрузка из сети (если есть сеть), при сбое — повторный фолбэк на локальный EPUB / FB2
-                            if (bitmap == null && normalizedUrl != null && online) {
-                                bitmap = downloadBitmap(normalizedUrl, libCoverFile);
+                            String effectiveUrl = normalizeCoverUrl(myTask.urlHint != null ? myTask.urlHint : normalizedUrl);
+                            if (bitmap == null && effectiveUrl != null && online && cacheEpoch.get() == reqEpoch) {
+                                bitmap = downloadBitmap(effectiveUrl, libCoverFile);
                                 if (bitmap != null && !bitmap.isRecycled()) {
-                                    if (bookCachedLocally) {
+                                    if (bookCachedLocally && cacheEpoch.get() == reqEpoch) {
                                         copyFileAtomic(libCoverFile, persistentFile);
                                     }
                                 }
                             }
-                            if (bitmap == null && bookCachedLocally) {
+                            if (bitmap == null && bookCachedLocally && cacheEpoch.get() == reqEpoch) {
                                 if (com.onyx.yandexbooks.core.storage.CacheManager.extractEmbeddedCoverToFile(
                                         appContext, bookUuid, persistentFile)) {
                                     bitmap = decodeSampledBitmap(persistentFile.getAbsolutePath(), 140, 200);
@@ -465,18 +488,15 @@ public class CoverLoader {
                                 bitmap = getOrCreatePlaceholder(title);
                             }
 
-                            if (bitmap != null && !bitmap.isRecycled()) {
-                                // Не кэшируем текстовую заглушку в памяти при наличии URL или локального файла,
-                                // чтобы после включения Wi-Fi или докачки книги отобразилась реальная обложка
-                                if (isRealCover || (!hasNetworkCoverUrl && !bookCachedLocally)) {
-                                    memoryCache.put(bookUuid, bitmap);
-                                }
+                            if (isRealCover && bitmap != null && !bitmap.isRecycled() && cacheEpoch.get() == reqEpoch) {
+                                // Кэшируем в memoryCache ТОЛЬКО реальные обложки (заглушки хранятся в placeholderCache)
+                                memoryCache.put(bookUuid, bitmap);
                             }
                         }
                     }
                 } finally {
                     final java.util.List<WeakReference<ImageView>> targetsSnap =
-                            drainCoverWaiters(inFlightTargets, bookUuid, newWaiters);
+                            drainCoverWaiters(inFlightTargets, bookUuid, myTask);
                     final Bitmap finalBmp = bitmap;
                     if (finalBmp != null && !finalBmp.isRecycled()) {
                         mainHandler.post(new Runnable() {
@@ -497,14 +517,26 @@ public class CoverLoader {
         });
     }
 
+    private static boolean isCorruptImageFile(File file) {
+        if (file == null || !file.exists() || file.length() == 0) return true;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+            return bounds.outWidth <= 0 || bounds.outHeight <= 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static java.util.List<WeakReference<ImageView>> drainCoverWaiters(
-            java.util.concurrent.ConcurrentHashMap<String, java.util.List<WeakReference<ImageView>>> map,
+            java.util.concurrent.ConcurrentHashMap<String, InFlightCoverTask> map,
             String bookUuid,
-            java.util.List<WeakReference<ImageView>> waiters) {
-        synchronized (waiters) {
-            map.remove(bookUuid, waiters);
-            java.util.List<WeakReference<ImageView>> copy = new java.util.ArrayList<WeakReference<ImageView>>(waiters);
-            waiters.clear();
+            InFlightCoverTask task) {
+        synchronized (task.waiters) {
+            map.remove(bookUuid, task);
+            java.util.List<WeakReference<ImageView>> copy = new java.util.ArrayList<WeakReference<ImageView>>(task.waiters);
+            task.waiters.clear();
             return copy;
         }
     }
@@ -525,10 +557,22 @@ public class CoverLoader {
         FileOutputStream out = null;
         File tmpFile = new File(parent, destFile.getName() + ".tmp." + Thread.currentThread().getId());
         try {
-            Request request = new Request.Builder()
+            Request.Builder reqBuilder = new Request.Builder()
                     .url(url)
                     .header("User-Agent", "okhttp/3.12.13")
-                    .build();
+                    .header("Accept", "image/jpeg, image/png, image/webp, */*");
+            if (com.onyx.yandexbooks.core.api.YandexBooksApiClient.isYandexOrBookmateHost(url)) {
+                com.onyx.yandexbooks.core.auth.TokenStorage ts =
+                        new com.onyx.yandexbooks.core.auth.TokenStorage(appContext);
+                if (ts.isAuthorized()) {
+                    String token = ts.getAccessToken();
+                    if (token != null && !token.isEmpty()) {
+                        reqBuilder.header("Auth-Token", token);
+                        reqBuilder.header("Authorization", "OAuth " + token);
+                    }
+                }
+            }
+            Request request = reqBuilder.build();
             response = httpClient.newCall(request).execute();
             if (response.isSuccessful() && response.body() != null) {
                 in = response.body().byteStream();

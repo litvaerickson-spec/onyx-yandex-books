@@ -799,7 +799,7 @@ public class YandexBooksApiClient {
                                 + ", cards=" + totalRaw + ", text=" + accumulated.size()
                                 + ", skippedNonText=" + skippedNonText);
                         if (isCompleteSnapshot != null) {
-                            isCompleteSnapshot.set(true);
+                            isCompleteSnapshot.set(!(hasMoreByMeta || hasMoreByNewItems));
                         }
                         postSuccessIfEpoch(callback, accumulated, requestEpoch);
                     }
@@ -931,6 +931,38 @@ public class YandexBooksApiClient {
             }
         }
         return "";
+    }
+
+    public static String extractCleanCoverUrl(@Nullable JSONObject bObj) {
+        if (bObj == null) return "";
+        String coverUrl = "";
+        JSONObject coverObj = bObj.optJSONObject("cover");
+        if (coverObj != null) {
+            String[] keys = new String[]{"medium", "large", "small", "thumbnail", "url"};
+            for (String k : keys) {
+                String candidate = optCleanString(coverObj, k);
+                if (!candidate.isEmpty() && !candidate.startsWith("{")) {
+                    coverUrl = candidate;
+                    break;
+                }
+            }
+        }
+        if (coverUrl.isEmpty()) {
+            String direct = optCleanString(bObj, "cover_url");
+            if (!direct.isEmpty() && !direct.startsWith("{")) {
+                coverUrl = direct;
+            }
+        }
+        if (coverUrl.isEmpty()) {
+            Object rawCover = bObj.opt("cover");
+            if (rawCover instanceof String) {
+                String s = ((String) rawCover).trim();
+                if (!s.isEmpty() && !"null".equalsIgnoreCase(s) && !s.startsWith("{")) {
+                    coverUrl = s;
+                }
+            }
+        }
+        return coverUrl;
     }
 
     private static @Nullable String optCleanNullableUrl(JSONObject obj, String... keys) {
@@ -1377,17 +1409,8 @@ public class YandexBooksApiClient {
         // Комплексный парсинг полного ФИО авторов
         String authorText = parseAuthorString(bObj, card);
 
-        // Корректный парсинг обложки
-        String coverUrl = "";
-        JSONObject coverObj = bObj.optJSONObject("cover");
-        if (coverObj != null) {
-            coverUrl = coverObj.optString("medium", coverObj.optString("large",
-                    coverObj.optString("small", coverObj.optString("thumbnail",
-                            coverObj.optString("url", "")))));
-        }
-        if (coverUrl.isEmpty()) {
-            coverUrl = bObj.optString("cover_url", bObj.optString("cover", ""));
-        }
+        // Корректный парсинг обложки (без преобразования JSONObject.NULL в "null" или объекта в "{...}")
+        String coverUrl = extractCleanCoverUrl(bObj);
 
         // Комплексный парсинг прогресса и позиции чтения из всех возможных полей Bookmate
         ParsedProgress pr = extractProgress(card, bObj);
@@ -2095,6 +2118,13 @@ public class YandexBooksApiClient {
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean lastUserUploadsComplete =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    public boolean wasLastUserUploadsComplete() {
+        return lastUserUploadsComplete.get();
+    }
+
     /**
      * Загрузка списка пользовательских загруженных файлов (Модуль 8: User Uploads).
      * Последовательно опрашивает реальные эндпоинты Bookmate v5:
@@ -2102,6 +2132,7 @@ public class YandexBooksApiClient {
      */
     public void fetchUserUploadedBooks(final ApiCallback<List<Book>> callback) {
         final long requestEpoch = currentAuthEpoch();
+        lastUserUploadsComplete.set(false);
         if (!com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().tryExecuteNetwork(new Runnable() {
             @Override
             public void run() {
@@ -2119,6 +2150,7 @@ public class YandexBooksApiClient {
                         postErrorIfEpoch(callback, "auth_epoch_changed", requestEpoch);
                         return;
                     }
+                    lastUserUploadsComplete.set(uploadsOk);
                     boolean anyEndpointWorked = uploadsOk;
 
                     // 2. Всегда добираем личные загрузки из /profile/books (даже если /profile/uploads непустой)
@@ -2681,7 +2713,7 @@ public class YandexBooksApiClient {
                         attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false, deadlineMs);
                         return;
                     }
-                    saveResponseBodyToFile(bookUuid, response, destFile, callback, new Runnable() {
+                    saveResponseBodyToFile(bookUuid, call, response, destFile, callback, new Runnable() {
                         @Override
                         public void run() {
                             attemptDownloadBookEpub(bookUuid, isUserBook, destFile, callback, false, deadlineMs);
@@ -2733,7 +2765,7 @@ public class YandexBooksApiClient {
                     return;
                 }
 
-                saveResponseBodyToFile(bookUuid, response, destFile, callback, new Runnable() {
+                saveResponseBodyToFile(bookUuid, call, response, destFile, callback, new Runnable() {
                     @Override
                     public void run() {
                         downloadBookEpubFallback(bookUuid, isUserBook, destFile, callback, "v4 вернул некорректный файл", isRetryAfterAdd, deadlineMs);
@@ -2847,7 +2879,7 @@ public class YandexBooksApiClient {
                     tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> HTTP " + code, deadlineMs);
                     return;
                 }
-                saveResponseBodyToFile(bookUuid, response, destFile, callback, new Runnable() {
+                saveResponseBodyToFile(bookUuid, call, response, destFile, callback, new Runnable() {
                     @Override
                     public void run() {
                         tryFileEndpoint(bookUuid, isUserBook, destFile, callback, initialError + " -> content non-epub", deadlineMs);
@@ -2912,7 +2944,7 @@ public class YandexBooksApiClient {
                         tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> file non-epub", 0, deadlineMs);
                     }
                 } : null;
-                saveResponseBodyToFile(bookUuid, response, destFile, callback, nextFallback, 0);
+                saveResponseBodyToFile(bookUuid, call, response, destFile, callback, nextFallback, 0);
             }
         });
     }
@@ -2962,13 +2994,17 @@ public class YandexBooksApiClient {
                         tryUploadEndpoints(bookUuid, destFile, callback, initialError + " -> upload non-book", step + 1, deadlineMs);
                     }
                 } : null;
-                saveResponseBodyToFile(bookUuid, response, destFile, callback, next, 0);
+                saveResponseBodyToFile(bookUuid, call, response, destFile, callback, next, 0);
             }
         });
     }
 
-    private void saveResponseBodyToFile(final String bookUuid, Response response, final File destFile, final ApiCallback<File> callback, final Runnable onFallback, final int redirectDepth) {
+    private void saveResponseBodyToFile(final String bookUuid, final @Nullable Call activeCall, Response response, final File destFile, final ApiCallback<File> callback, final Runnable onFallback, final int redirectDepth) {
         try {
+            if (activeCall != null && activeCall.isCanceled()) {
+                postError(callback, "Загрузка отменена");
+                return;
+            }
             String contentType = response.header("Content-Type", "");
             if (contentType != null && (contentType.contains("json") || contentType.contains("html"))) {
                 String bodyStr = response.body().string();
@@ -3023,7 +3059,7 @@ public class YandexBooksApiClient {
                                     }
                                     return;
                                 }
-                                saveResponseBodyToFile(bookUuid, redirResp, destFile, callback, onFallback, redirectDepth + 1);
+                                saveResponseBodyToFile(bookUuid, call, redirResp, destFile, callback, onFallback, redirectDepth + 1);
                             }
                         });
                         return;
@@ -3065,6 +3101,11 @@ public class YandexBooksApiClient {
                     }
                 }
 
+                if (activeCall != null && activeCall.isCanceled()) {
+                    if (tempFile.exists()) tempFile.delete();
+                    postError(callback, "Загрузка отменена");
+                    return;
+                }
                 if (tempFile.exists() && tempFile.length() > 500) {
                     if (!com.onyx.yandexbooks.core.epub.EpubParser.isSupportedBookFile(tempFile)) {
                         com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Downloaded non-book payload (" + tempFile.length() + " B)");
@@ -3106,6 +3147,10 @@ public class YandexBooksApiClient {
                 }
             }
         } catch (Exception e) {
+            if (activeCall != null && activeCall.isCanceled()) {
+                postError(callback, "Загрузка отменена");
+                return;
+            }
             if (onFallback != null) {
                 onFallback.run();
             } else {
@@ -3676,6 +3721,7 @@ public class YandexBooksApiClient {
                                 String brb = bulkResp.body() != null ? bulkResp.body().string() : "";
                                 if (brb.trim().isEmpty() || isCardProgressAndStateMatchingResponse(brb, targetState, progress.getPercent())) {
                                     anySuccess = true;
+                                    stateConfirmed = true;
                                 }
                             }
                         } catch (Exception ignored) {
@@ -3714,7 +3760,11 @@ public class YandexBooksApiClient {
                             + " cardId=" + cardId + " docUuid=" + docUuid
                             + " gql=" + gqlConfirmed + " stateConfirmed=" + stateConfirmed + " anySuccess=" + anySuccess);
 
-                    if (gqlConfirmed || stateConfirmed || (anySuccess && !explicitRejectByServer)) {
+                    boolean requiresStateChange = (desiredShelfState != null && !desiredShelfState.trim().isEmpty());
+                    boolean ok = requiresStateChange
+                            ? stateConfirmed
+                            : (gqlConfirmed || stateConfirmed || (anySuccess && !explicitRejectByServer));
+                    if (ok) {
                         postSuccess(callback, true);
                     } else {
                         sendReadingProgressFallbackPost(progress, cardObj, callback);
@@ -4359,7 +4409,7 @@ public class YandexBooksApiClient {
                                     String sUuid = item.optString("uuid", "").trim();
                                     String sName = item.optString("name", "").trim();
                                     JSONObject coverObj = item.optJSONObject("cover");
-                                    String coverUrl = coverObj != null ? coverObj.optString("url", "") : "";
+                                    String coverUrl = coverObj != null ? optCleanString(coverObj, "url") : "";
                                     double coverRatio = coverObj != null ? coverObj.optDouble("ratio", 0.0) : 0.0;
                                     String lowerCover = coverUrl.toLowerCase(Locale.US);
                                     boolean isNonTextSeries = lowerCover.contains("audiobooks-covers")
@@ -4413,7 +4463,7 @@ public class YandexBooksApiClient {
                                         personEntry.setSeriesTotal(worksCount);
                                         JSONObject avatarObj = item.optJSONObject("avatar");
                                         if (avatarObj != null) {
-                                            personEntry.setCoverUrl(avatarObj.optString("url", ""));
+                                            personEntry.setCoverUrl(optCleanString(avatarObj, "url"));
                                         }
                                         personEntry.setShelfType("search");
                                         extraEntities.add(personEntry);
@@ -4440,7 +4490,7 @@ public class YandexBooksApiClient {
                                     String coverUrl = "";
                                     JSONObject coverObj = bObj.optJSONObject("cover");
                                     if (coverObj != null) {
-                                        coverUrl = coverObj.optString("url", "");
+                                        coverUrl = optCleanString(coverObj, "url");
                                     }
 
                                     String rawAnn = bObj.optString("annotation", bObj.optString("editorAnnotation", ""));

@@ -2605,9 +2605,36 @@ public class ReaderActivity extends Activity {
     }
 
     private void showTableOfContentsDialog() {
+        showTableOfContentsDialog(false);
+    }
+
+    private void showTableOfContentsDialog(final boolean afterAsyncLoad) {
         try {
+            if (isFinishing() || isActivityDestroyedCompat()) return;
             if (chapters == null || chapters.isEmpty()) {
                 EinkNotice.show(this, "Оглавление", "Оглавление недоступно для этой книги.");
+                return;
+            }
+            if (!afterAsyncLoad && (cachedTocTree == null || cachedTocTree.isEmpty()) && cacheManager != null && bookUuid != null) {
+                submitExecutorTask(prepaginationExecutor, new Runnable() {
+                    @Override
+                    public void run() {
+                        List<EpubParser.TocNode> loaded = null;
+                        try {
+                            loaded = cacheManager.loadTocTree(bookUuid);
+                        } catch (Throwable ignored) {}
+                        if (loaded != null && !loaded.isEmpty()) {
+                            cachedTocTree = loaded;
+                        }
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing() || isActivityDestroyedCompat()) return;
+                                showTableOfContentsDialog(true);
+                            }
+                        });
+                    }
+                });
                 return;
             }
 
@@ -2648,7 +2675,7 @@ public class ReaderActivity extends Activity {
         tabsLayout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density)));
         tabsLayout.setGravity(Gravity.CENTER);
 
-        List<EpubParser.TocNode> rawTree = cacheManager.loadTocTree(bookUuid);
+        List<EpubParser.TocNode> rawTree = cachedTocTree;
         if (rawTree == null || rawTree.isEmpty()) {
             rawTree = new ArrayList<>();
             for (int i = 0; i < chapters.size(); i++) {
@@ -4204,16 +4231,36 @@ public class ReaderActivity extends Activity {
             if (needsBackgroundFormatUpgrade) {
                 cacheManager.reparseInBackgroundIfStale(bookUuid, bookTitle, new CacheManager.BookReadyCallback() {
                     @Override
-                    public void onReady(List<Chapter> upgradedChapters) {
-                        if (isFinishing() || upgradedChapters == null || upgradedChapters.isEmpty()) return;
+                    public void onReady(final List<Chapter> upgradedChapters) {
+                        if (isFinishing() || isActivityDestroyedCompat() || upgradedChapters == null || upgradedChapters.isEmpty()) return;
+                        final int savedCharOffset = (currentPages != null && currentPageIndex >= 0 && currentPageIndex < currentPages.size())
+                                ? Math.max(0, currentPages.get(currentPageIndex).startCharOffset) : 0;
+                        final int targetIdx = Math.max(0, Math.min(currentChapterIndex, upgradedChapters.size() - 1));
                         chapters = upgradedChapters;
-                        cachedTocTree = cacheManager.loadTocTree(bookUuid);
-                        if (readerCanvas != null) {
-                            readerCanvas.setFootnotes(cacheManager.loadFootnotes(bookUuid));
-                        }
-                        if (currentChapterIndex >= 0 && currentChapterIndex < chapters.size()) {
-                            loadChapter(currentChapterIndex, currentPageIndex);
-                        }
+                        chapterPagesMemoryCache.clear();
+                        chapterTextMemoryCache.clear();
+                        chapterDomBlocksMemoryCache.clear();
+                        calculateChapterLengths();
+                        submitExecutorTask(prepaginationExecutor, new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    final List<EpubParser.TocNode> tree = cacheManager.loadTocTree(bookUuid);
+                                    final java.util.Map<String, String> fns = cacheManager.loadFootnotes(bookUuid);
+                                    cachedTocTree = tree;
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (isFinishing() || isActivityDestroyedCompat()) return;
+                                            if (readerCanvas != null && fns != null) {
+                                                readerCanvas.setFootnotes(fns);
+                                            }
+                                        }
+                                    });
+                                } catch (Throwable ignored) {}
+                            }
+                        });
+                        loadChapterAtCharOffset(targetIdx, savedCharOffset);
                     }
 
                     @Override
@@ -6038,9 +6085,7 @@ public class ReaderActivity extends Activity {
                                 final List<TextPaginator.Page> pages = paginator.paginateCancellable(
                                         text, snapW, snapH, paintSnapshot, measurerSnapshot, cfgSnapshot, paginationTaskId, preloadTaskId);
                                 if (pages != null && !pages.isEmpty() && preloadTaskId == paginationTaskId.get()) {
-                                    chapterPagesMemoryCache.put(targetIdx, pages);
-                                    chapterTextMemoryCache.put(targetIdx, text);
-                                    if (!chapterDomBlocksMemoryCache.containsKey(targetIdx)) {
+                                    if (!chapterDomBlocksMemoryCache.containsKey(targetIdx) && preloadTaskId == paginationTaskId.get()) {
                                         try {
                                             File epubFile = cacheManager.getEpubFile(bookUuid);
                                             if (epubFile != null && epubFile.exists() && epubFile.length() > 0) {
@@ -6051,6 +6096,10 @@ public class ReaderActivity extends Activity {
                                                 }
                                             }
                                         } catch (Throwable ignored) {}
+                                    }
+                                    if (preloadTaskId == paginationTaskId.get()) {
+                                        chapterTextMemoryCache.put(targetIdx, text);
+                                        chapterPagesMemoryCache.put(targetIdx, pages);
                                     }
                                     runOnUiThread(new Runnable() {
                                         @Override

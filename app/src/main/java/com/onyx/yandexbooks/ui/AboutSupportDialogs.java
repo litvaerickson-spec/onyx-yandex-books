@@ -114,6 +114,7 @@ public final class AboutSupportDialogs {
     }
 
     private static void installDialogKeyAndRefresh(final Activity activity, final Dialog dialog,
+                                                   final DialogRegistry registry,
                                                    final View root, final EinkScrollView scroll) {
         dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
             @Override
@@ -138,6 +139,9 @@ public final class AboutSupportDialogs {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
+                if (registry != null) {
+                    registry.onDialogDismissed(dialog);
+                }
                 EpdController.requestFullRefresh(activity, null);
             }
         });
@@ -163,6 +167,7 @@ public final class AboutSupportDialogs {
             btnLeft.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    sLastDialogOpenElapsedMs = 0L;
                     dialog.dismiss();
                     onLeftClick.run();
                 }
@@ -439,6 +444,7 @@ public final class AboutSupportDialogs {
         btnReport.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                sLastDialogOpenElapsedMs = 0L;
                 dialog.dismiss();
                 showBugReportDialog(activity, registry, new Runnable() {
                     @Override
@@ -475,7 +481,7 @@ public final class AboutSupportDialogs {
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
-        installDialogKeyAndRefresh(activity, dialog, root, scrollView);
+        installDialogKeyAndRefresh(activity, dialog, registry, root, scrollView);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, targetH);
@@ -1203,13 +1209,13 @@ public final class AboutSupportDialogs {
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
+                                if (!isActivityAlive(activity) || !dialog.isShowing()) return;
                                 btnSendCrash.setText("Отправка...");
                                 BugReportClient.sendReportAsync(activity, payload, new BugReportClient.SendCallback() {
                                     @Override
                                     public void onSuccess(String reportId) {
                                         CrashHandler.clearPendingCrash(activity);
-                                        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
+                                        if (!isActivityAlive(activity)) return;
                                         com.onyx.yandexbooks.core.util.IoQuietly.dismiss(dialog);
                                         EinkNotice.show(activity, "Спасибо, отчёт отправлен",
                                                 "Анонимный отчёт о сбое " + reportId + " доставлен разработчику.\nЛичные данные не передавались.");
@@ -1217,7 +1223,7 @@ public final class AboutSupportDialogs {
 
                                     @Override
                                     public void onError(String message) {
-                                        if (!isActivityAlive(activity) || !canOpenDialogNow()) return;
+                                        if (!isActivityAlive(activity) || !dialog.isShowing()) return;
                                         btnSendCrash.setEnabled(true);
                                         btnSkip.setEnabled(true);
                                         btnSendCrash.setText("Отправить");
@@ -1260,7 +1266,7 @@ public final class AboutSupportDialogs {
 
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        installDialogKeyAndRefresh(activity, dialog, root, null);
+        installDialogKeyAndRefresh(activity, dialog, registry, root, null);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);

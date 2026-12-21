@@ -1441,7 +1441,7 @@ public class EpubParser {
                                 String rawFilePart = hash >= 0 ? src.substring(0, hash).trim() : src.trim();
                                 String anchorPart = hash >= 0 ? src.substring(hash + 1).trim() : null;
                                 if (anchorPart != null) {
-                                    try { anchorPart = URLDecoder.decode(anchorPart, "UTF-8"); } catch (Exception ignored) {}
+                                    try { anchorPart = URLDecoder.decode(anchorPart.replace("+", "%2B"), "UTF-8"); } catch (Exception ignored) {}
                                 }
                                 String resolvedFile = resolveZipPath(ncxBaseDir, rawFilePart);
                                 TocNode top = stack.peek();
@@ -3579,6 +3579,9 @@ public class EpubParser {
                 } else {
                     String txt = parser.getText();
                     if (txt != null && !txt.isEmpty()) {
+                        if (txt.indexOf('\u00AD') >= 0) {
+                            txt = txt.replace("\u00AD", "");
+                        }
                         if (inNotesBody && currentNoteSectionId != null && inParagraph) {
                             curParaText.append(txt);
                         } else if (inBody && inParagraph) {

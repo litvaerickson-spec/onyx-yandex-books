@@ -407,6 +407,7 @@ public final class MainAppearanceController {
                         boolean next = !appSettings.isDitherCoversEnabled();
                         appSettings.setDitherCoversEnabled(next);
                         CoverLoader.getInstance(activity).clearMemoryCache();
+                        com.onyx.yandexbooks.core.storage.CacheManager.trimMemoryCaches(true);
                         dialog.dismiss();
                         host.refreshBooksAfterVisualChange();
                     }

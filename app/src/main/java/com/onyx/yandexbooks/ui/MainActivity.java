@@ -123,7 +123,9 @@ public class MainActivity extends Activity {
                     if (activeSyncDialog != null && activeSyncDialog.isShowing()) {
                         return;
                     }
-                    if (loadingTextView != null && loadingTextView.getVisibility() == View.VISIBLE) {
+                    boolean isLocalShelf = !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
+                            && !"custom_shelf".equals(currentShelf) && !"user_books".equals(currentShelf);
+                    if (isLocalShelf && loadingTextView != null && loadingTextView.getVisibility() == View.VISIBLE) {
                         loadingTextView.setVisibility(View.GONE);
                     }
                     if (libraryChanged || progressChanged || "FULL".equals(mode)) {
@@ -134,8 +136,11 @@ public class MainActivity extends Activity {
                             adapter.notifyDataSetChanged();
                             updateEmptyState();
                             updateShelfFooter();
+                            postShelfFooterRefresh();
                         } else if ("my_books".equals(currentShelf)) {
                             updateMyBooksHubCounts();
+                        } else if (adapter != null) {
+                            adapter.notifyDataSetChanged();
                         }
                         if ("all".equals(currentShelf)) {
                             updateAllFilterButtons();
@@ -294,7 +299,7 @@ public class MainActivity extends Activity {
                                 @Override
                                 public void onSuccess(List<Book> userBooks) {
                                     if (!isActivityAlive() || userBooks == null) return;
-                                    dbHelper.reconcileUserUploadedBooks(userBooks);
+                                    dbHelper.reconcileUserUploadedBooks(userBooks, apiClient.wasLastUserUploadsComplete());
                                     if ("user_books".equals(currentShelf)) {
                                         refreshBooksFromLocalCache(currentShelf);
                                     }
@@ -703,7 +708,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onSuccess(List<Book> userBooks) {
                         if (!isActivityAlive() || userBooks == null) return;
-                        dbHelper.reconcileUserUploadedBooks(userBooks);
+                        dbHelper.reconcileUserUploadedBooks(userBooks, apiClient.wasLastUserUploadsComplete());
                         updateTabBadges();
                         if ("my_books".equals(currentShelf)) {
                             updateMyBooksHubCounts();
@@ -1217,6 +1222,10 @@ public class MainActivity extends Activity {
 
         @Override
         public void refreshBooksAfterVisualChange() {
+            if ("catalog".equals(currentShelf) || "search".equals(currentShelf) || "custom_shelf".equals(currentShelf)) {
+                if (adapter != null) adapter.notifyDataSetChanged();
+                return;
+            }
             refreshBooksFromLocalCache(currentShelf);
         }
 
@@ -2244,6 +2253,7 @@ public class MainActivity extends Activity {
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
+                postShelfFooterRefresh();
                 EpdController.requestFullRefresh(MainActivity.this, booksListView);
             }
 
@@ -2301,6 +2311,8 @@ public class MainActivity extends Activity {
         if (currentBooks.isEmpty()) {
             loadingTextView.setText("Загрузка личных файлов...");
             loadingTextView.setVisibility(View.VISIBLE);
+        } else {
+            loadingTextView.setVisibility(View.GONE);
         }
 
         apiClient.fetchUserUploadedBooks(new YandexBooksApiClient.ApiCallback<List<Book>>() {
@@ -2308,7 +2320,7 @@ public class MainActivity extends Activity {
             public void onSuccess(List<Book> books) {
                 if (!isActivityAlive()) return;
                 if (books != null) {
-                    dbHelper.reconcileUserUploadedBooks(books);
+                    dbHelper.reconcileUserUploadedBooks(books, apiClient.wasLastUserUploadsComplete());
                 }
                 if (reqSeq != loadBooksSeqId.get() || !"user_books".equals(currentShelf)) {
                     updateTabBadges();
@@ -2805,6 +2817,18 @@ public class MainActivity extends Activity {
         return result;
     }
 
+    private void postShelfFooterRefresh() {
+        if (booksListView == null) return;
+        booksListView.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isActivityAlive()) {
+                    updateShelfFooter();
+                }
+            }
+        });
+    }
+
     private void refreshBooksFromLocalCache(final String shelf) {
         loadBooksSeqId.incrementAndGet();
         final String dbQueryKey = "all".equals(shelf) ? allShelfFilter : shelf;
@@ -2815,6 +2839,7 @@ public class MainActivity extends Activity {
             updateTabStyles();
             updateEmptyState();
             updateShelfFooter();
+            postShelfFooterRefresh();
             loadingTextView.setVisibility(View.GONE);
         } else {
             updateTabBadges();
@@ -2878,7 +2903,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onSuccess(List<Book> userBooks) {
                         if (!isActivityAlive() || userBooks == null) return;
-                        int removed = dbHelper.reconcileUserUploadedBooks(userBooks);
+                        int removed = dbHelper.reconcileUserUploadedBooks(userBooks, apiClient.wasLastUserUploadsComplete());
                         if (removed > 0 && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)
                                 && !"user_books".equals(currentShelf) && !"my_books".equals(currentShelf)
                                 && !"custom_shelf".equals(currentShelf)) {
@@ -2974,6 +2999,8 @@ public class MainActivity extends Activity {
             if (!skipDuplicateAuthLoad) {
                 // Сначала дожидаемся завершения активных и отложенных отправок прогресса в облако,
                 // и только затем подтягиваем полки с сервера, чтобы исключить гонку старого процента
+                final long resumeSeq = loadBooksSeqId.get();
+                final String resumeShelf = currentShelf;
                 SyncOrchestrator.getInstance(MainActivity.this).runWhenIdle(new Runnable() {
                     @Override
                     public void run() {
@@ -2987,7 +3014,10 @@ public class MainActivity extends Activity {
                                         mainUiHandler.postDelayed(new Runnable() {
                                             @Override
                                             public void run() {
-                                                if (isActivityAlive() && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)) {
+                                                if (isActivityAlive()
+                                                        && loadBooksSeqId.get() == resumeSeq
+                                                        && resumeShelf.equals(currentShelf)
+                                                        && !"catalog".equals(currentShelf) && !"search".equals(currentShelf)) {
                                                     if ("user_books".equals(currentShelf)) {
                                                         loadUserUploadedBooks();
                                                     } else if ("custom_shelf".equals(currentShelf) && activeCustomShelfUuid != null) {
@@ -5184,6 +5214,7 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         updateEmptyState();
         updateShelfFooter();
+        postShelfFooterRefresh();
     }
 
     private void updateAllFilterButtons() {
@@ -5935,6 +5966,7 @@ public class MainActivity extends Activity {
                 adapter.notifyDataSetChanged();
                 updateEmptyState();
                 updateShelfFooter();
+                postShelfFooterRefresh();
                 EpdController.requestFullRefresh(MainActivity.this, booksListView);
             }
             @Override

@@ -637,8 +637,14 @@ public final class ReaderCanvasView extends View {
         if (isImagePage && imgPath != null) {
             float availW = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
             float availH = getHeight() - config.getPaddingTopPx() - config.getHeaderReservedHeightPx() - config.getPaddingBottomPx() - config.getFooterReservedHeightPx();
-            boolean isCoverImage = (currentChapterIndex == 0 && globalPageIndex <= 1)
-                    || imgPath.toLowerCase(java.util.Locale.US).contains("cover");
+            String lowerImg = imgPath.toLowerCase(java.util.Locale.US);
+            int lastSlash = lowerImg.lastIndexOf('/');
+            String baseName = (lastSlash >= 0 && lastSlash + 1 < lowerImg.length()) ? lowerImg.substring(lastSlash + 1) : lowerImg;
+            boolean coverFileName = "cover".equals(baseName)
+                    || baseName.startsWith("cover.")
+                    || baseName.startsWith("cover_")
+                    || baseName.startsWith("cover-");
+            boolean isCoverImage = (currentChapterIndex == 0 && globalPageIndex <= 1) || coverFileName;
             Bitmap bmp = null;
             if (imageLoader != null) {
                 if (isCoverImage) {

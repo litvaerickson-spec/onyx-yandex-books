@@ -424,12 +424,22 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         }
     }
 
+    private static boolean isValidCoverUrl(String url) {
+        if (url == null) return false;
+        String trimmed = url.trim();
+        return !trimmed.isEmpty() && !"null".equalsIgnoreCase(trimmed) && !trimmed.startsWith("{");
+    }
+
     /**
      * Сверка локальных личных загрузок (is_user_book=1 / shelf_type='user_books') с актуальным
      * ответом /profile/uploads: удаляет файлы, убранные пользователем на другом устройстве,
      * и сохраняет актуальные записи.
      */
     public synchronized int reconcileUserUploadedBooks(List<Book> cloudUserBooks) {
+        return reconcileUserUploadedBooks(cloudUserBooks, true);
+    }
+
+    public synchronized int reconcileUserUploadedBooks(List<Book> cloudUserBooks, boolean allowPrune) {
         int removedCount = 0;
         java.util.Set<String> serverUuids = new java.util.HashSet<>();
         if (cloudUserBooks != null) {
@@ -446,59 +456,61 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             ensurePendingShelfMovesTable(db);
             ensureBookResetOverridesTable(db);
             ensureQuotesTable(db);
-            Cursor c = null;
-            java.util.List<String[]> localUserMarked = new java.util.ArrayList<>();
-            try {
-                c = db.rawQuery(
-                        "SELECT uuid, shelf_type, file_url FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND uuid != 'local_only_book'",
-                        null
-                );
-                while (c != null && c.moveToNext()) {
-                    String u = c.getString(0);
-                    String st = c.getString(1);
-                    String fu = c.getString(2);
-                    if (u != null && !serverUuids.contains(u)) {
-                        localUserMarked.add(new String[]{u, st != null ? st : "", fu != null ? fu : ""});
+            if (allowPrune) {
+                Cursor c = null;
+                java.util.List<String[]> localUserMarked = new java.util.ArrayList<>();
+                try {
+                    c = db.rawQuery(
+                            "SELECT uuid, shelf_type, file_url FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND uuid != 'local_only_book'",
+                            null
+                    );
+                    while (c != null && c.moveToNext()) {
+                        String u = c.getString(0);
+                        String st = c.getString(1);
+                        String fu = c.getString(2);
+                        if (u != null && !serverUuids.contains(u)) {
+                            localUserMarked.add(new String[]{u, st != null ? st : "", fu != null ? fu : ""});
+                        }
                     }
+                } finally {
+                    if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
                 }
-            } finally {
-                if (c != null) com.onyx.yandexbooks.core.util.IoQuietly.close(c);
-            }
-            for (String[] row : localUserMarked) {
-                String staleUuid = row[0];
-                String st = row[1];
-                String fu = row[2];
-                // Ошибочно помеченные в старой версии каталожные книги (пустой file_url и не 'user_books')
-                // исцеляем снятием флага is_user_book=0 вместо удаления из библиотеки.
-                if (!"user_books".equals(st) && fu.isEmpty()) {
-                    ContentValues heal = new ContentValues();
-                    heal.put("is_user_book", 0);
-                    db.update("books", heal, "uuid = ?", new String[]{staleUuid});
-                    continue;
-                }
-                removedCount += db.delete("books", "uuid = ?", new String[]{staleUuid});
-                db.delete("chapters", "book_uuid = ?", new String[]{staleUuid});
-                db.delete("progress", "book_uuid = ?", new String[]{staleUuid});
-                db.delete("bookmarks", "book_uuid = ?", new String[]{staleUuid});
-                db.delete("quotes", "book_uuid = ?", new String[]{staleUuid});
-                db.delete("sync_queue", "book_uuid = ?", new String[]{staleUuid});
-                db.delete("pending_shelf_moves", "uuid = ?", new String[]{staleUuid});
-                db.delete("book_reset_overrides", "uuid = ?", new String[]{staleUuid});
-            }
-            java.util.Set<String> hiddenUserUuids = loadSyncMetaSetInternal("hidden_user_book_uuids");
-            if (!hiddenUserUuids.isEmpty()) {
-                boolean hiddenUserChanged = false;
-                java.util.Iterator<String> hit = hiddenUserUuids.iterator();
-                while (hit.hasNext()) {
-                    String hu = hit.next();
-                    if (!serverUuids.contains(hu)) {
-                        db.delete("hidden_books", "uuid = ?", new String[]{hu});
-                        hit.remove();
-                        hiddenUserChanged = true;
+                for (String[] row : localUserMarked) {
+                    String staleUuid = row[0];
+                    String st = row[1];
+                    String fu = row[2];
+                    // Ошибочно помеченные в старой версии каталожные книги (пустой file_url и не 'user_books')
+                    // исцеляем снятием флага is_user_book=0 вместо удаления из библиотеки.
+                    if (!"user_books".equals(st) && fu.isEmpty()) {
+                        ContentValues heal = new ContentValues();
+                        heal.put("is_user_book", 0);
+                        db.update("books", heal, "uuid = ?", new String[]{staleUuid});
+                        continue;
                     }
+                    removedCount += db.delete("books", "uuid = ?", new String[]{staleUuid});
+                    db.delete("chapters", "book_uuid = ?", new String[]{staleUuid});
+                    db.delete("progress", "book_uuid = ?", new String[]{staleUuid});
+                    db.delete("bookmarks", "book_uuid = ?", new String[]{staleUuid});
+                    db.delete("quotes", "book_uuid = ?", new String[]{staleUuid});
+                    db.delete("sync_queue", "book_uuid = ?", new String[]{staleUuid});
+                    db.delete("pending_shelf_moves", "uuid = ?", new String[]{staleUuid});
+                    db.delete("book_reset_overrides", "uuid = ?", new String[]{staleUuid});
                 }
-                if (hiddenUserChanged) {
-                    saveSyncMetaSetInternal("hidden_user_book_uuids", hiddenUserUuids);
+                java.util.Set<String> hiddenUserUuids = loadSyncMetaSetInternal("hidden_user_book_uuids");
+                if (!hiddenUserUuids.isEmpty()) {
+                    boolean hiddenUserChanged = false;
+                    java.util.Iterator<String> hit = hiddenUserUuids.iterator();
+                    while (hit.hasNext()) {
+                        String hu = hit.next();
+                        if (!serverUuids.contains(hu)) {
+                            db.delete("hidden_books", "uuid = ?", new String[]{hu});
+                            hit.remove();
+                            hiddenUserChanged = true;
+                        }
+                    }
+                    if (hiddenUserChanged) {
+                        saveSyncMetaSetInternal("hidden_user_book_uuids", hiddenUserUuids);
+                    }
                 }
             }
             if (cloudUserBooks != null) {
@@ -679,13 +691,14 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         String localAuthor = null;
         String localAnnotation = null;
         String localCoverUrl = null;
+        int localTotalChapters = 0;
         int bestLocalPage = 0;
 
         try {
             // 1. Проверяем локальную запись в таблице books
             Cursor c = null;
             try {
-                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book, series_uuid, series_title, series_order, series_order_label, series_total, author_uuids, local_cover_path, manually_removed_download, local_status, changes_count, updated_at, added_at, title, author, annotation, cover_url FROM books WHERE uuid = ?", new String[]{book.getUuid()});
+                c = db.rawQuery("SELECT percent, is_downloaded, last_read_timestamp, current_chapter, current_paragraph, shelf_type, card_id, file_url, document_uuid, cfi, linked_audio_uuid, audio_percent, audio_updated_at, is_user_book, series_uuid, series_title, series_order, series_order_label, series_total, author_uuids, local_cover_path, manually_removed_download, local_status, changes_count, updated_at, added_at, title, author, annotation, cover_url, total_chapters FROM books WHERE uuid = ?", new String[]{book.getUuid()});
                 if (c != null && c.moveToFirst()) {
                     hasLocalRecord = true;
                     double localPercent = c.getDouble(0);
@@ -742,6 +755,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     if (annIdx >= 0) localAnnotation = c.getString(annIdx);
                     int covIdx = c.getColumnIndex("cover_url");
                     if (covIdx >= 0) localCoverUrl = c.getString(covIdx);
+                    int totChIdx = c.getColumnIndex("total_chapters");
+                    if (totChIdx >= 0 && !c.isNull(totChIdx)) localTotalChapters = c.getInt(totChIdx);
 
                     if (localDown == 1) {
                         effectiveDownloaded = true;
@@ -1120,13 +1135,18 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             String effAnnotation = (book.getAnnotation() != null && !book.getAnnotation().trim().isEmpty())
                     ? book.getAnnotation()
                     : (localAnnotation != null ? localAnnotation : book.getAnnotation());
-            String effCoverUrl = (book.getCoverUrl() != null && !book.getCoverUrl().trim().isEmpty())
-                    ? book.getCoverUrl()
-                    : (localCoverUrl != null ? localCoverUrl : book.getCoverUrl());
+            String effCoverUrl = isValidCoverUrl(book.getCoverUrl())
+                    ? book.getCoverUrl().trim()
+                    : (isValidCoverUrl(localCoverUrl) ? localCoverUrl.trim() : null);
             cv.put("title", effTitle);
             cv.put("author", effAuthor);
             cv.put("annotation", effAnnotation);
-            cv.put("cover_url", effCoverUrl);
+            if (effCoverUrl != null) {
+                cv.put("cover_url", effCoverUrl);
+            }
+            if (localTotalChapters > 0) {
+                cv.put("total_chapters", localTotalChapters);
+            }
             if (effTitle != null) book.setTitle(effTitle);
             if (effAuthor != null) book.setAuthor(effAuthor);
             if (effAnnotation != null) book.setAnnotation(effAnnotation);
@@ -2638,7 +2658,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 }
                 if (remoteBook.getTitle() != null && !remoteBook.getTitle().isEmpty()) cv.put("title", remoteBook.getTitle());
                 if (remoteBook.getAuthor() != null && !remoteBook.getAuthor().isEmpty()) cv.put("author", remoteBook.getAuthor());
-                if (remoteBook.getCoverUrl() != null && !remoteBook.getCoverUrl().isEmpty()) cv.put("cover_url", remoteBook.getCoverUrl());
+                if (remoteBook.getCoverUrl() != null && isValidCoverUrl(remoteBook.getCoverUrl())) cv.put("cover_url", remoteBook.getCoverUrl().trim());
                 if (remoteBook.getDocumentUuid() != null && !remoteBook.getDocumentUuid().isEmpty()) cv.put("document_uuid", remoteBook.getDocumentUuid());
                 if (remoteBook.getSeriesUuid() != null && !remoteBook.getSeriesUuid().isEmpty()) cv.put("series_uuid", remoteBook.getSeriesUuid());
                 if (remoteBook.getSeriesTitle() != null && !remoteBook.getSeriesTitle().isEmpty()) cv.put("series_title", remoteBook.getSeriesTitle());
@@ -2755,8 +2775,11 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                                 && !"done".equals(remoteBook.getShelfType()));
                         boolean applyProgressFields = !corruptedPercent && remoteTsFresherOrEqual;
                         ContentValues cv = new ContentValues();
+                        boolean isProtectedUserBook = local.isUserBook() || "user_books".equals(local.getShelfType());
                         if (!corruptedPercent) {
-                            cv.put("shelf_type", remoteBook.getShelfType());
+                            if (!isProtectedUserBook) {
+                                cv.put("shelf_type", remoteBook.getShelfType());
+                            }
                             if (applyProgressFields) {
                                 int saveCh = preserveExactPage ? locProg.getChapterIndex() : parsedCh;
                                 int savePar = preserveExactPage ? locProg.getParagraphIndex() : parsedPar;
@@ -2781,7 +2804,7 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         cv.put("changes_count", remoteBook.getChangesCount());
                         if (remoteBook.getTitle() != null && !remoteBook.getTitle().isEmpty()) cv.put("title", remoteBook.getTitle());
                         if (remoteBook.getAuthor() != null && !remoteBook.getAuthor().isEmpty()) cv.put("author", remoteBook.getAuthor());
-                        if (remoteBook.getCoverUrl() != null && !remoteBook.getCoverUrl().isEmpty()) cv.put("cover_url", remoteBook.getCoverUrl());
+                        if (remoteBook.getCoverUrl() != null && isValidCoverUrl(remoteBook.getCoverUrl())) cv.put("cover_url", remoteBook.getCoverUrl().trim());
                         if (remoteBook.getDocumentUuid() != null && !remoteBook.getDocumentUuid().isEmpty()) cv.put("document_uuid", remoteBook.getDocumentUuid());
                         if (remoteBook.getSeriesUuid() != null && !remoteBook.getSeriesUuid().isEmpty()) cv.put("series_uuid", remoteBook.getSeriesUuid());
                         if (remoteBook.getSeriesTitle() != null && !remoteBook.getSeriesTitle().isEmpty()) cv.put("series_title", remoteBook.getSeriesTitle());

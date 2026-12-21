@@ -1308,14 +1308,12 @@ public class EpubFormatting {
                     String idVal = extractAttr(attrs, "id");
                     if (idVal != null && !idVal.trim().isEmpty()) {
                         String key = idVal.trim().toLowerCase(Locale.US);
-                        Integer prev = map.get(key);
-                        if (prev == null || lt > prev) map.put(key, lt);
+                        if (!map.containsKey(key)) map.put(key, lt);
                     }
                     String nameVal = extractAttr(attrs, "name");
                     if (nameVal != null && !nameVal.trim().isEmpty()) {
                         String key = nameVal.trim().toLowerCase(Locale.US);
-                        Integer prev = map.get(key);
-                        if (prev == null || lt > prev) map.put(key, lt);
+                        if (!map.containsKey(key)) map.put(key, lt);
                     }
                 }
             }

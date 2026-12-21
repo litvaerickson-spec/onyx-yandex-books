@@ -621,7 +621,7 @@ public class TextPaginator {
 
             if (trimmedRaw.isEmpty()) {
                 if (currentLines.isEmpty() || lastWasEmptyLine) {
-                    globalCharOffset += 1;
+                    globalCharOffset += rawParagraph.length() + 1;
                     continue;
                 }
                 float emptyH = baseLineHeight * 0.65f;
@@ -631,13 +631,13 @@ public class TextPaginator {
                     currentLines.clear();
                     usedHeight = 0f;
                     pageStartCharOffset = globalCharOffset;
-                    globalCharOffset += 1;
+                    globalCharOffset += rawParagraph.length() + 1;
                     lastWasEmptyLine = false;
                     continue;
                 }
                 currentLines.add(new Line("", true, true, 0f, ALIGN_LEFT, 0.65f, 0f, 0f, false, 0f, 0f, null));
                 usedHeight += emptyH;
-                globalCharOffset += 1;
+                globalCharOffset += rawParagraph.length() + 1;
                 lastWasEmptyLine = true;
                 continue;
             }
@@ -819,8 +819,15 @@ public class TextPaginator {
                             usedHeight += ascentShift + topGap + thisLineHeight;
                             isFirstLineOfParagraph = false;
                             lineWords.clear();
-                            lineWords.add(splitRest);
-                            currentLineWidth = measurer.measureWord(splitRest, fontScale);
+                            float restW = measurer.measureWord(splitRest, fontScale);
+                            if (restW > effectiveAvailableWidth && splitRest.getPlainText().length() < token.getPlainText().length()) {
+                                words.set(w, splitRest);
+                                w--;
+                                currentLineWidth = 0f;
+                            } else {
+                                lineWords.add(splitRest);
+                                currentLineWidth = restW;
+                            }
                         } else if (canForceCharSplit(token) && token.getPlainText().length() > 1) {
                             // Принудительный посимвольный перенос сверхдлинного слова/URL без оставления одиноких букв
                             WordPiece firstPiece = token.pieces.get(0);

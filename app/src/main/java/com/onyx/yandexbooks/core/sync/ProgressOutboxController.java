@@ -170,8 +170,9 @@ public class ProgressOutboxController {
             }
             long rem = total % 1_000L;
             long wholeMs = total - rem;
-            accumulatedOutboxMs = rem;
-            return Math.min(wholeMs, 1_800_000L);
+            long capped = Math.min(wholeMs, 1_800_000L);
+            accumulatedOutboxMs = total - capped;
+            return capped;
         }
     }
 

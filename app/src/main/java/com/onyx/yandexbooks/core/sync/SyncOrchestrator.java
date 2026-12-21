@@ -637,7 +637,7 @@ public class SyncOrchestrator {
                                 dbHelper.clearPendingShelfMoveIfMatches(moveBook.getUuid(), moveBook.getShelfType());
                                 syncedCount.incrementAndGet();
                             }
-                            if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                            if (processedCount.incrementAndGet() >= total) {
                                 notifyDoneOnce.run();
                             }
                         } finally {
@@ -648,7 +648,7 @@ public class SyncOrchestrator {
                     @Override
                     public void onError(String errorMessage) {
                         try {
-                            if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                            if (processedCount.incrementAndGet() >= total) {
                                 notifyDoneOnce.run();
                             }
                         } finally {
@@ -660,7 +660,7 @@ public class SyncOrchestrator {
             } finally {
                 if (!dispatchedMove) {
                     onCloudSyncFinished();
-                    if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                    if (processedCount.incrementAndGet() >= total) {
                         notifyDoneOnce.run();
                     }
                 }
@@ -734,9 +734,7 @@ public class SyncOrchestrator {
 
                     private void checkDone() {
                         if (processedCount.incrementAndGet() >= total) {
-                            if (TokenStorage.getCurrentAuthEpoch() == authEpoch) {
-                                notifyDoneOnce.run();
-                            }
+                            notifyDoneOnce.run();
                         }
                     }
                 };
@@ -749,7 +747,7 @@ public class SyncOrchestrator {
             } finally {
                 if (!dispatchedProg) {
                     onCloudSyncFinished();
-                    if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                    if (processedCount.incrementAndGet() >= total) {
                         notifyDoneOnce.run();
                     }
                 }
@@ -778,7 +776,7 @@ public class SyncOrchestrator {
                                 dbHelper.markCloudResetSynced(resetBook.getUuid());
                                 syncedCount.incrementAndGet();
                             }
-                            if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                            if (processedCount.incrementAndGet() >= total) {
                                 notifyDoneOnce.run();
                             }
                         } finally {
@@ -789,7 +787,7 @@ public class SyncOrchestrator {
                     @Override
                     public void onError(String errorMessage) {
                         try {
-                            if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                            if (processedCount.incrementAndGet() >= total) {
                                 notifyDoneOnce.run();
                             }
                         } finally {
@@ -806,7 +804,7 @@ public class SyncOrchestrator {
             } finally {
                 if (!dispatchedReset) {
                     onCloudSyncFinished();
-                    if (processedCount.incrementAndGet() >= total && TokenStorage.getCurrentAuthEpoch() == authEpoch) {
+                    if (processedCount.incrementAndGet() >= total) {
                         notifyDoneOnce.run();
                     }
                 }
@@ -909,8 +907,12 @@ public class SyncOrchestrator {
                     if (!removedBookUuids.isEmpty() && TokenStorage.getCurrentAuthEpoch() == startEpoch) {
                         com.onyx.yandexbooks.core.storage.CacheManager cm =
                                 new com.onyx.yandexbooks.core.storage.CacheManager(appContext, api);
+                        com.onyx.yandexbooks.core.ui.CoverLoader coverLoader =
+                                com.onyx.yandexbooks.core.ui.CoverLoader.getInstance(appContext);
                         for (int r = 0; r < removedBookUuids.size(); r++) {
-                            cm.deleteBookCache(removedBookUuids.get(r), null);
+                            String removedUuid = removedBookUuids.get(r);
+                            cm.deleteBookCache(removedUuid, null);
+                            coverLoader.deletePersistentLibraryCover(removedUuid);
                         }
                     }
                     if (TokenStorage.getCurrentAuthEpoch() != startEpoch) {
@@ -950,6 +952,11 @@ public class SyncOrchestrator {
                         com.onyx.yandexbooks.core.ui.CoverLoader.getInstance(appContext)
                                 .prefetchLibraryCovers(db.getBooksByShelf("all"));
                     }
+                } else if (doFlush && libAppliedCount.get() > 0
+                        && TokenStorage.getCurrentAuthEpoch() == startEpoch
+                        && isNetworkConnected(appContext)) {
+                    com.onyx.yandexbooks.core.ui.CoverLoader.getInstance(appContext)
+                            .prefetchLibraryCovers(db.getBooksByShelf("all"));
                 }
 
                 if (doForceFull && !pendingForceFull.get()) {
