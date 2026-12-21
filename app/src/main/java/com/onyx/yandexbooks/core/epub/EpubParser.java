@@ -360,77 +360,28 @@ public class EpubParser {
 
                 if (spineCount >= 4 && Runtime.getRuntime().availableProcessors() >= 2) {
                     parallelWorkers = 2;
-                    final Object zipLock = new Object();
-                    final java.util.concurrent.atomic.AtomicInteger nextIdx = new java.util.concurrent.atomic.AtomicInteger(0);
-                    final java.util.concurrent.atomic.AtomicReference<Throwable> workerError = new java.util.concurrent.atomic.AtomicReference<Throwable>(null);
+                    final ParallelChapterWorker worker = new ParallelChapterWorker(
+                            finalZip,
+                            zipEntryIndex,
+                            finalChapterHrefs,
+                            finalSpineItems,
+                            finalTocFileTitleMap,
+                            finalRawHtmlCache,
+                            finalCssFileCache,
+                            finalParsedCssSheetCache,
+                            expectedAnchorsByFile,
+                            finalIncludeHeavyExtras,
+                            cancelFlag,
+                            parsedSlots,
+                            rawAccumMs,
+                            cssAccumMs,
+                            htmlAccumMs);
 
-                    final Runnable parseLoop = new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                while (true) {
-                                    if ((cancelFlag != null && cancelFlag.get()) || workerError.get() != null) {
-                                        return;
-                                    }
-                                    int s = nextIdx.getAndIncrement();
-                                    if (s >= spineCount) {
-                                        return;
-                                    }
-                                    String href = finalChapterHrefs.get(s);
-                                    String rawHtml;
-                                    EpubFormatting.CssSheet cssSheet;
-                                    long ct0 = System.currentTimeMillis();
-                                    long ct1;
-                                    long ct2;
-                                    synchronized (zipLock) {
-                                        if ((cancelFlag != null && cancelFlag.get()) || workerError.get() != null) {
-                                            return;
-                                        }
-                                        rawHtml = readEntryRawHtml(finalZip, href, zipEntryIndex);
-                                        if (rawHtml == null) rawHtml = "";
-                                        ct1 = System.currentTimeMillis();
-                                        cssSheet = EpubFormatting.buildCssSheet(finalZip, rawHtml, href, finalCssFileCache, finalParsedCssSheetCache, zipEntryIndex);
-                                        ct2 = System.currentTimeMillis();
-                                    }
-                                    rawAccumMs.addAndGet(ct1 - ct0);
-                                    cssAccumMs.addAndGet(ct2 - ct1);
-
-                                    Map<String, Integer> chAnchors = new HashMap<>();
-                                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag, chAnchors);
-                                    long ct3 = System.currentTimeMillis();
-                                    htmlAccumMs.addAndGet(ct3 - ct2);
-                                    if (cancelFlag != null && cancelFlag.get()) {
-                                        return;
-                                    }
-
-                                    String normHref = resolveZipPath("", href);
-                                    if (shouldCacheRawHtml(finalIncludeHeavyExtras, normHref, chAnchors, expectedAnchorsByFile)) {
-                                        synchronized (finalRawHtmlCache) {
-                                            finalRawHtmlCache.put(s, rawHtml);
-                                        }
-                                    }
-
-                                    parsedSlots[s] = buildChapterData(s, href, normHref, rawHtml, richText, chAnchors, finalSpineItems, finalTocFileTitleMap);
-                                }
-                            } catch (Throwable t) {
-                                workerError.compareAndSet(null, t);
-                            }
-                        }
-                    };
-
-                    Thread helper = new Thread(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                android.os.Process.setThreadPriority(-4);
-                            } catch (Throwable ignored) {}
-                            parseLoop.run();
-                        }
-                    }, "ybooks-epub-par");
+                    Thread helper = new Thread(new ParallelPriorityRunnable(worker), "ybooks-epub-par");
                     helper.setDaemon(true);
                     helper.start();
                     try {
-                        parseLoop.run();
+                        worker.run();
                     } finally {
                         boolean interrupted = false;
                         while (true) {
@@ -445,7 +396,7 @@ public class EpubParser {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    Throwable err = workerError.get();
+                    Throwable err = worker.workerError.get();
                     if (err != null) {
                         if (err instanceof RuntimeException) throw (RuntimeException) err;
                         if (err instanceof Error) throw (Error) err;
@@ -1276,6 +1227,130 @@ public class EpubParser {
             }
         }
         return false;
+    }
+
+    private static final class ParallelPriorityRunnable implements Runnable {
+        private final Runnable delegate;
+
+        ParallelPriorityRunnable(Runnable delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void run() {
+            try {
+                android.os.Process.setThreadPriority(-4);
+            } catch (Throwable ignored) {}
+            delegate.run();
+        }
+    }
+
+    private static final class ParallelChapterWorker implements Runnable {
+        private final Object zipLock = new Object();
+        private final java.util.concurrent.atomic.AtomicInteger nextIdx = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicReference<Throwable> workerError = new java.util.concurrent.atomic.AtomicReference<Throwable>(null);
+
+        private final ZipFile zip;
+        private final Map<String, ZipEntry> zipEntryIndex;
+        private final List<String> chapterHrefs;
+        private final List<SpineItem> spineItems;
+        private final Map<String, String> tocFileTitleMap;
+        private final Map<Integer, String> rawHtmlCache;
+        private final Map<String, String> cssFileCache;
+        private final Map<String, EpubFormatting.CssSheet> parsedCssSheetCache;
+        private final Map<String, Set<String>> expectedAnchorsByFile;
+        private final boolean includeHeavyExtras;
+        private final java.util.concurrent.atomic.AtomicBoolean cancelFlag;
+        private final ChapterData[] parsedSlots;
+        private final java.util.concurrent.atomic.AtomicLong rawAccumMs;
+        private final java.util.concurrent.atomic.AtomicLong cssAccumMs;
+        private final java.util.concurrent.atomic.AtomicLong htmlAccumMs;
+
+        ParallelChapterWorker(
+                ZipFile zip,
+                Map<String, ZipEntry> zipEntryIndex,
+                List<String> chapterHrefs,
+                List<SpineItem> spineItems,
+                Map<String, String> tocFileTitleMap,
+                Map<Integer, String> rawHtmlCache,
+                Map<String, String> cssFileCache,
+                Map<String, EpubFormatting.CssSheet> parsedCssSheetCache,
+                Map<String, Set<String>> expectedAnchorsByFile,
+                boolean includeHeavyExtras,
+                java.util.concurrent.atomic.AtomicBoolean cancelFlag,
+                ChapterData[] parsedSlots,
+                java.util.concurrent.atomic.AtomicLong rawAccumMs,
+                java.util.concurrent.atomic.AtomicLong cssAccumMs,
+                java.util.concurrent.atomic.AtomicLong htmlAccumMs) {
+            this.zip = zip;
+            this.zipEntryIndex = zipEntryIndex;
+            this.chapterHrefs = chapterHrefs;
+            this.spineItems = spineItems;
+            this.tocFileTitleMap = tocFileTitleMap;
+            this.rawHtmlCache = rawHtmlCache;
+            this.cssFileCache = cssFileCache;
+            this.parsedCssSheetCache = parsedCssSheetCache;
+            this.expectedAnchorsByFile = expectedAnchorsByFile;
+            this.includeHeavyExtras = includeHeavyExtras;
+            this.cancelFlag = cancelFlag;
+            this.parsedSlots = parsedSlots;
+            this.rawAccumMs = rawAccumMs;
+            this.cssAccumMs = cssAccumMs;
+            this.htmlAccumMs = htmlAccumMs;
+        }
+
+        @Override
+        public void run() {
+            final int spineCount = chapterHrefs.size();
+            try {
+                while (true) {
+                    if ((cancelFlag != null && cancelFlag.get()) || workerError.get() != null) {
+                        return;
+                    }
+                    int s = nextIdx.getAndIncrement();
+                    if (s >= spineCount) {
+                        return;
+                    }
+                    String href = chapterHrefs.get(s);
+                    String rawHtml;
+                    EpubFormatting.CssSheet cssSheet;
+                    long ct0 = System.currentTimeMillis();
+                    long ct1;
+                    long ct2;
+                    synchronized (zipLock) {
+                        if ((cancelFlag != null && cancelFlag.get()) || workerError.get() != null) {
+                            return;
+                        }
+                        rawHtml = readEntryRawHtml(zip, href, zipEntryIndex);
+                        if (rawHtml == null) rawHtml = "";
+                        ct1 = System.currentTimeMillis();
+                        cssSheet = EpubFormatting.buildCssSheet(zip, rawHtml, href, cssFileCache, parsedCssSheetCache, zipEntryIndex);
+                        ct2 = System.currentTimeMillis();
+                    }
+                    rawAccumMs.addAndGet(ct1 - ct0);
+                    cssAccumMs.addAndGet(ct2 - ct1);
+
+                    Map<String, Integer> chAnchors = new HashMap<>();
+                    String richText = EpubFormatting.extractRichHtmlText(rawHtml, href, cssSheet, cancelFlag, chAnchors);
+                    long ct3 = System.currentTimeMillis();
+                    htmlAccumMs.addAndGet(ct3 - ct2);
+                    if (cancelFlag != null && cancelFlag.get()) {
+                        return;
+                    }
+
+                    String normHref = resolveZipPath("", href);
+                    if (shouldCacheRawHtml(includeHeavyExtras, normHref, chAnchors, expectedAnchorsByFile)) {
+                        synchronized (rawHtmlCache) {
+                            rawHtmlCache.put(s, rawHtml);
+                        }
+                    }
+
+                    parsedSlots[s] = buildChapterData(s, href, normHref, rawHtml, richText, chAnchors, spineItems, tocFileTitleMap);
+                }
+            } catch (Throwable t) {
+                workerError.compareAndSet(null, t);
+            }
+        }
     }
 
     private static ChapterData buildChapterData(
