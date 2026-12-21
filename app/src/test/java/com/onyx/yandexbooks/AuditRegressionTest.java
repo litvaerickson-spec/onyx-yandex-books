@@ -624,8 +624,9 @@ class AuditRegressionTest {
 
     @Test
     void consumeStatsAlignedTimespentMsPreservesOverflowAboveThirtyMinutes() {
-        ProgressOutboxController ctrl = new ProgressOutboxController();
-        ctrl.onReaderResumeAt(1000L);
+        ProgressOutboxController ctrl = ProgressOutboxController.getInstance();
+        ctrl.resetBookSessionCounters();
+        ctrl.resumeTrackingAt(1000L);
         long first = ctrl.consumeStatsAlignedTimespentMsAt(1000L + 2_500_450L);
         assertEquals(1_800_000L, first, "First aligned flush must cap at 30 minutes");
         assertEquals(700_450L, ctrl.getPendingTimespentMsAt(1000L + 2_500_450L),
@@ -633,6 +634,7 @@ class AuditRegressionTest {
         long second = ctrl.consumeStatsAlignedTimespentMsAt(1000L + 2_500_450L);
         assertEquals(700_000L, second);
         assertEquals(450L, ctrl.getPendingTimespentMsAt(1000L + 2_500_450L));
+        ctrl.resetBookSessionCounters();
     }
 
     @Test
@@ -643,20 +645,19 @@ class AuditRegressionTest {
         int expectedTargetOffset = text.indexOf(target);
 
         TypographyConfig cfg = new TypographyConfig();
-        cfg.setFontSizeSp(16f);
+        cfg.setFontSizeSp(16);
         cfg.setHyphenationEnabled(false);
-        TextPaginator.TextMeasurer measurer = new TextPaginator.TextMeasurer() {
-            @Override public void prepare(int styleFlags, float sizeScale) {}
-            @Override public float measure(String s) { return s.length() * 8f; }
-            @Override public float measureWord(TextPaginator.WordToken token, float sizeScale) {
-                return token.getPlainText().length() * 8f;
-            }
-            @Override public float getLineHeightPx() { return 20f; }
-            @Override public float getSpaceWidthPx() { return 6f; }
-        };
+        cfg.setPaddingLeftPx(10);
+        cfg.setPaddingRightPx(10);
+        cfg.setPaddingTopPx(10);
+        cfg.setPaddingBottomPx(10);
+        cfg.setHeaderReservedHeightPx(0);
+        cfg.setFooterReservedHeightPx(0);
+        FixedWidthMeasurer measurer = new FixedWidthMeasurer();
 
         TextPaginator paginator = new TextPaginator();
-        List<TextPaginator.Page> pages = paginator.paginate(text, 400, 40, null, measurer, cfg);
+        List<TextPaginator.Page> pages = paginator.paginateCancellable(
+                text, 400, 60, null, measurer, cfg, null, 0L);
         int foundStart = -1;
         for (TextPaginator.Page p : pages) {
             StringBuilder sb = new StringBuilder();
