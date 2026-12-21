@@ -152,6 +152,12 @@ public class EpubParser {
         public String errorDetail = null;
     }
 
+    private static volatile java.util.concurrent.ThreadFactory workerThreadFactory;
+
+    public static void setWorkerThreadFactory(java.util.concurrent.ThreadFactory factory) {
+        workerThreadFactory = factory;
+    }
+
     public static List<ChapterData> parseEpub(File epubFile) {
         ParseResult result = parseEpubFull(epubFile, null);
         return result.chapters;
@@ -377,9 +383,15 @@ public class EpubParser {
                             cssAccumMs,
                             htmlAccumMs);
 
-                    Thread helper = com.onyx.yandexbooks.core.concurrency.AppExecutors
-                            .namedDaemonFactory("ybooks-epub-par", -4)
-                            .newThread(worker);
+                    java.util.concurrent.ThreadFactory tf = workerThreadFactory;
+                    Thread helper;
+                    if (tf != null) {
+                        helper = tf.newThread(worker);
+                    } else {
+                        helper = java.util.concurrent.Executors.defaultThreadFactory().newThread(worker);
+                        helper.setName("ybooks-epub-par");
+                        helper.setDaemon(true);
+                    }
                     helper.start();
                     try {
                         worker.run();
