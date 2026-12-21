@@ -126,10 +126,13 @@ class EpubParserPerformanceTest {
 
             EpubFormatting.CssSheet s1After = EpubFormatting.buildCssSheet(zip, htmlPlain, "OEBPS/ch4.xhtml", cssCache, sheetCache, entryIdx);
             assertSame(s1, s1After);
-            assertEquals('C', s1After.resolveElement("p", null, "lead", null, null).align);
-            assertTrue(s1After.resolveElement("p", null, "lead", null, null).italic == null,
-                    "Cached shared CssSheet must not be mutated by inline styles of another chapter");
-            assertEquals(Boolean.TRUE, sInline.resolveElement("p", null, "lead", null, null).italic);
+            EpubFormatting.ParsedBlockHeader plainHdr = EpubFormatting.parseBlockHeader(
+                    EpubFormatting.extractRichHtmlText(htmlPlain, "OEBPS/ch4.xhtml", s1After));
+            EpubFormatting.ParsedBlockHeader inlineHdr = EpubFormatting.parseBlockHeader(
+                    EpubFormatting.extractRichHtmlText(htmlInline, "OEBPS/ch3.xhtml", sInline));
+            assertEquals('C', plainHdr.align, "Cached CSS should preserve center alignment");
+            assertFalse(plainHdr.blockItalic, "Cached shared CssSheet must not be mutated by inline styles of another chapter");
+            assertTrue(inlineHdr.blockItalic, "Inline style should render italic");
 
             EpubFormatting.CssSheet sMissing = EpubFormatting.buildCssSheet(zip, htmlMissingCss, "OEBPS/ch5.xhtml", cssCache, sheetCache, entryIdx);
             assertSame(s1, sMissing);
