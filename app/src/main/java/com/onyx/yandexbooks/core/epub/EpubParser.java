@@ -742,54 +742,84 @@ public class EpubParser {
             node.charOffset = 0;
 
             if (node.anchor != null && !node.anchor.isEmpty()) {
-                int spineFileIndex = lookup.findSpineIdx(node.fileHref);
-                String rawHtml = (spineFileIndex >= 0) ? rawHtmlCache.get(spineFileIndex) : null;
-                if (rawHtml != null) {
-                    Map<String, Integer> anchorMap = anchorMapsBySpineFile.get(spineFileIndex);
-                    if (anchorMap == null) {
-                        anchorMap = EpubFormatting.buildAnchorOffsetMap(rawHtml);
-                        anchorMapsBySpineFile.put(spineFileIndex, anchorMap);
-                    }
-                    String cleanAnchor = node.anchor.trim();
-                    if (cleanAnchor.startsWith("#")) cleanAnchor = cleanAnchor.substring(1).trim();
-                    Integer mappedStart = !cleanAnchor.isEmpty()
-                            ? anchorMap.get(cleanAnchor.toLowerCase(java.util.Locale.US))
-                            : null;
-                    int anchorTagStart = (mappedStart != null) ? mappedStart : findAnchorOffset(rawHtml, node.anchor);
-                    if (anchorTagStart >= 0 && anchorTagStart < rawHtml.length()) {
-                        // Если один HTML-файл разбит по заголовкам h1/h2 на несколько глав — находим точный фрагмент!
-                        if (candidates != null && candidates.size() > 1) {
-                            for (int cIdx : candidates) {
-                                ChapterData cd = chapters.get(cIdx);
-                                int end = (cd.rawHtmlEndOffset > cd.rawHtmlStartOffset) ? cd.rawHtmlEndOffset : rawHtml.length();
-                                if (anchorTagStart >= cd.rawHtmlStartOffset && anchorTagStart < end) {
+                String cleanAnchor = node.anchor.trim();
+                if (cleanAnchor.startsWith("#")) cleanAnchor = cleanAnchor.substring(1).trim();
+                String cleanAnchorLower = cleanAnchor.toLowerCase(java.util.Locale.US);
+                boolean resolvedFromDirectAnchors = false;
+                if (!cleanAnchorLower.isEmpty()) {
+                    if (candidates != null && candidates.size() > 1) {
+                        for (int cIdx : candidates) {
+                            ChapterData cd = chapters.get(cIdx);
+                            if (cd != null && cd.anchorCharOffsets != null) {
+                                Integer exactOff = cd.anchorCharOffsets.get(cleanAnchorLower);
+                                if (exactOff != null && exactOff >= 0) {
                                     matchedChapter = cIdx;
-                                    node.spineIndex = matchedChapter;
+                                    node.spineIndex = cIdx;
+                                    node.charOffset = exactOff;
+                                    resolvedFromDirectAnchors = true;
                                     break;
                                 }
                             }
                         }
-                        ChapterData cdMatched = (matchedChapter >= 0 && matchedChapter < chapters.size())
-                                ? chapters.get(matchedChapter) : null;
-                        Integer exactAnchorOff = (cdMatched != null && cdMatched.anchorCharOffsets != null && !cleanAnchor.isEmpty())
-                                ? cdMatched.anchorCharOffsets.get(cleanAnchor.toLowerCase(java.util.Locale.US))
+                    } else if (matchedChapter >= 0 && matchedChapter < chapters.size()) {
+                        ChapterData cdMatched = chapters.get(matchedChapter);
+                        Integer exactOff = (cdMatched != null && cdMatched.anchorCharOffsets != null)
+                                ? cdMatched.anchorCharOffsets.get(cleanAnchorLower)
                                 : null;
-                        if (exactAnchorOff != null && exactAnchorOff >= 0) {
-                            node.charOffset = exactAnchorOff;
-                        } else {
-                            int sliceStart = (cdMatched != null) ? cdMatched.rawHtmlStartOffset : 0;
-                            int sliceEnd = (cdMatched != null && cdMatched.rawHtmlEndOffset > sliceStart)
-                                    ? Math.min(cdMatched.rawHtmlEndOffset, rawHtml.length()) : rawHtml.length();
-                            int localAnchorStart = anchorTagStart - sliceStart;
-                            if (localAnchorStart > 0 && sliceStart < sliceEnd) {
-                                String chText = cdMatched != null ? cdMatched.textContent : null;
-                                String bucketKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
-                                SliceAnchorBucket bucket = buckets.get(bucketKey);
-                                if (bucket == null) {
-                                    bucket = new SliceAnchorBucket(rawHtml, sliceStart, sliceEnd);
-                                    buckets.put(bucketKey, bucket);
+                        if (exactOff != null && exactOff >= 0) {
+                            node.charOffset = exactOff;
+                            resolvedFromDirectAnchors = true;
+                        }
+                    }
+                }
+                if (!resolvedFromDirectAnchors) {
+                    int spineFileIndex = lookup.findSpineIdx(node.fileHref);
+                    String rawHtml = (spineFileIndex >= 0) ? rawHtmlCache.get(spineFileIndex) : null;
+                    if (rawHtml != null) {
+                        Map<String, Integer> anchorMap = anchorMapsBySpineFile.get(spineFileIndex);
+                        if (anchorMap == null) {
+                            anchorMap = EpubFormatting.buildAnchorOffsetMap(rawHtml);
+                            anchorMapsBySpineFile.put(spineFileIndex, anchorMap);
+                        }
+                        Integer mappedStart = !cleanAnchorLower.isEmpty()
+                                ? anchorMap.get(cleanAnchorLower)
+                                : null;
+                        int anchorTagStart = (mappedStart != null) ? mappedStart : findAnchorOffset(rawHtml, node.anchor);
+                        if (anchorTagStart >= 0 && anchorTagStart < rawHtml.length()) {
+                            // Если один HTML-файл разбит по заголовкам h1/h2 на несколько глав — находим точный фрагмент!
+                            if (candidates != null && candidates.size() > 1) {
+                                for (int cIdx : candidates) {
+                                    ChapterData cd = chapters.get(cIdx);
+                                    int end = (cd.rawHtmlEndOffset > cd.rawHtmlStartOffset) ? cd.rawHtmlEndOffset : rawHtml.length();
+                                    if (anchorTagStart >= cd.rawHtmlStartOffset && anchorTagStart < end) {
+                                        matchedChapter = cIdx;
+                                        node.spineIndex = matchedChapter;
+                                        break;
+                                    }
                                 }
-                                bucket.targets.add(new AnchoredTocTarget(node, anchorTagStart, chText));
+                            }
+                            ChapterData cdMatched = (matchedChapter >= 0 && matchedChapter < chapters.size())
+                                    ? chapters.get(matchedChapter) : null;
+                            Integer exactAnchorOff = (cdMatched != null && cdMatched.anchorCharOffsets != null && !cleanAnchorLower.isEmpty())
+                                    ? cdMatched.anchorCharOffsets.get(cleanAnchorLower)
+                                    : null;
+                            if (exactAnchorOff != null && exactAnchorOff >= 0) {
+                                node.charOffset = exactAnchorOff;
+                            } else {
+                                int sliceStart = (cdMatched != null) ? cdMatched.rawHtmlStartOffset : 0;
+                                int sliceEnd = (cdMatched != null && cdMatched.rawHtmlEndOffset > sliceStart)
+                                        ? Math.min(cdMatched.rawHtmlEndOffset, rawHtml.length()) : rawHtml.length();
+                                int localAnchorStart = anchorTagStart - sliceStart;
+                                if (localAnchorStart > 0 && sliceStart < sliceEnd) {
+                                    String chText = cdMatched != null ? cdMatched.textContent : null;
+                                    String bucketKey = spineFileIndex + ":" + sliceStart + ":" + sliceEnd;
+                                    SliceAnchorBucket bucket = buckets.get(bucketKey);
+                                    if (bucket == null) {
+                                        bucket = new SliceAnchorBucket(rawHtml, sliceStart, sliceEnd);
+                                        buckets.put(bucketKey, bucket);
+                                    }
+                                    bucket.targets.add(new AnchoredTocTarget(node, anchorTagStart, chText));
+                                }
                             }
                         }
                     }
