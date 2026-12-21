@@ -438,21 +438,21 @@ class SyncMockWebServerContractTest {
 
     @Test
     void scenario17_sendReadingProgressWithFinishedShelfFailsWhenStateMutationRejected() throws Exception {
-        // PUT card fails (500)
-        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
-        // Recreate/fallback POST card fails (500)
-        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
-        // GraphQL ProgressUpdated succeeds (position accepted, shelf NOT changed)
-        primaryServer.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"data\":{\"progressUpdated\":{\"value\":true}}}"));
-        // Fallback bulk PATCH fails (500)
-        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
-        // Fallback /books/{uuid}/progress returns 200 (still no shelf state confirmation)
-        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"ok\":true}"));
-        // Final async fallback chain: POST /profile/library_cards, PATCH, PUT
-        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
-        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
-        primaryServer.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}"));
+        primaryServer.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override
+            public okhttp3.mockwebserver.MockResponse dispatch(RecordedRequest request) {
+                String path = request.getPath() != null ? request.getPath() : "";
+                if (path.contains("/graphql")) {
+                    return new MockResponse().setResponseCode(200)
+                            .setBody("{\"data\":{\"progressUpdated\":{\"value\":true}}}");
+                }
+                if (path.contains("/books/") && path.contains("/progress")) {
+                    return new MockResponse().setResponseCode(200).setBody("{\"ok\":true}");
+                }
+                // All library_cards state mutations fail (500)
+                return new MockResponse().setResponseCode(500).setBody("{\"error\":\"server\"}");
+            }
+        });
 
         ReadingProgress prog = new ReadingProgress("book-sync-17", 100.0, 5, 10, 0, 1700000400000L);
         prog.setDocumentUuid("doc-sync-17");

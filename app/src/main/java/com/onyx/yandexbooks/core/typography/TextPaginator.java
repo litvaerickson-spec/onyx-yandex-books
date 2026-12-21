@@ -630,8 +630,8 @@ public class TextPaginator {
                     if (maxPages > 0 && pages.size() >= maxPages) return pages;
                     currentLines.clear();
                     usedHeight = 0f;
-                    pageStartCharOffset = globalCharOffset;
                     globalCharOffset += rawParagraph.length() + 1;
+                    pageStartCharOffset = globalCharOffset;
                     lastWasEmptyLine = false;
                     continue;
                 }
