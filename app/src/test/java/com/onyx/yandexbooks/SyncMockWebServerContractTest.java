@@ -141,9 +141,13 @@ class SyncMockWebServerContractTest {
                 .setBody("{\"library_cards\":[]}"));
         primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{}"));
         primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"library_cards\":[]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"audio_cards\":[]}"));
         primaryServer.enqueue(new MockResponse().setResponseCode(200)
                 .setBody("{\"data\":{\"user\":{\"library\":{\"libraryCards\":{\"cursor\":\"\",\"count\":0,\"page\":[]}}}}}"));
-        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"audio_cards\":[]}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"user\":{\"library\":{\"books\":{\"cursor\":\"\",\"page\":[]}}}}}"));
+        primaryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"data\":{\"user\":{\"library\":{\"books\":{\"cursor\":\"\",\"page\":[]}}}}}"));
         primaryServer.enqueue(new MockResponse().setResponseCode(200)
                 .setBody("{\"data\":{\"contentsFromTimestamp\":{\"cursor\":\"\",\"lastSyncServerTimestamp\":\"2026-01-01T00:00:00Z\",\"page\":[]}}}"));
 
@@ -479,6 +483,205 @@ class SyncMockWebServerContractTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS), "Callback must fire");
         assertFalse(succeeded.get(),
                 "Explicit finished shelf transition must NOT report success when server card state mutation failed");
+    }
+
+    @Test
+    void scenario18_audioCardsListeningPromotesDualAndLinkedOnlyWithoutDemotingActiveText() throws Exception {
+        // Dual book with own pending text card (0%) -> must be promoted to reading by audio state="listening"
+        Book dualPending = new Book("text-dual", "Dual Pending", "Author", "");
+        dualPending.setLibraryCardId("card-dual");
+        dualPending.setShelfType("to_read");
+        dualPending.setPercent(0.0);
+        dualPending.setChangesCount(10L);
+        dualPending.setUpdatedAtMs(1000L);
+        store.books.put("text-dual", dualPending);
+
+        // Active reading text book linked to pending audiobook -> must NOT be demoted to to_read
+        Book activeReading = new Book("text-active", "Active Reading", "Author", "");
+        activeReading.setLibraryCardId("card-active");
+        activeReading.setShelfType("reading");
+        activeReading.setPercent(45.0);
+        activeReading.setCfi("/6/8!/4/10/1:0");
+        activeReading.setChangesCount(12L);
+        activeReading.setUpdatedAtMs(5000L);
+        store.books.put("text-active", activeReading);
+
+        primaryServer.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getPath() != null ? request.getPath() : "";
+                if (path.contains("/audio_cards/full_sync")) {
+                    return new MockResponse().setResponseCode(200).setBody(
+                            "{\"audio_cards\":["
+                                    + "{\"uuid\":\"ac-1\",\"changes_count\":10,\"state\":\"listening\",\"progress\":37,\"accessed_at\":2000,\"audiobook\":{\"uuid\":\"ab-dual\",\"linked_book_uuids\":[\"text-dual\"]}},"
+                                    + "{\"uuid\":\"ac-2\",\"changes_count\":11,\"state\":\"pending\",\"progress\":0,\"accessed_at\":6000,\"audiobook\":{\"uuid\":\"ab-active\",\"linked_book_uuids\":[\"text-active\"]}},"
+                                    + "{\"uuid\":\"ac-3\",\"changes_count\":12,\"state\":\"listening\",\"progress\":62,\"accessed_at\":3000,\"audiobook\":{\"uuid\":\"ab-only-link\",\"linked_book_uuids\":[\"text-new\"]}}"
+                                    + "]}"
+                    );
+                }
+                if (path.endsWith("/books/text-new")) {
+                    return new MockResponse().setResponseCode(200).setBody(
+                            "{\"book\":{\"uuid\":\"text-new\",\"title\":\"Linked Text\",\"authors\":[\"A\"]}}"
+                    );
+                }
+                return new MockResponse().setResponseCode(404).setBody("{}");
+            }
+        });
+
+        java.util.Set<String> snapshot = new java.util.HashSet<>();
+        snapshot.add("text-dual");
+        snapshot.add("text-active");
+        int applied = client.syncAudioCardsDeltaSync(store, snapshot, new java.util.HashSet<>(), true);
+        assertTrue(applied >= 2);
+
+        Book resDual = store.getBookByUuid("text-dual");
+        assertNotNull(resDual);
+        assertEquals("reading", resDual.getShelfType());
+        assertEquals("ab-dual", resDual.getLinkedAudioUuid());
+        assertEquals(37.0, resDual.getAudioPercent(), 0.01);
+        assertEquals(0.0, resDual.getPercent(), 0.01);
+
+        Book resActive = store.getBookByUuid("text-active");
+        assertNotNull(resActive);
+        assertEquals("reading", resActive.getShelfType());
+        assertEquals(45.0, resActive.getPercent(), 0.01);
+        assertEquals("/6/8!/4/10/1:0", resActive.getCfi());
+
+        Book resNew = store.getBookByUuid("text-new");
+        assertNotNull(resNew);
+        assertEquals("reading", resNew.getShelfType());
+        assertEquals("ab-only-link", resNew.getLinkedAudioUuid());
+        assertEquals(62.0, resNew.getAudioPercent(), 0.01);
+        assertTrue(snapshot.contains("text-new"));
+    }
+
+    @Test
+    void scenario19_userLibraryFallbackRecoversOpenedTextBookSerialAndAudioBookWithoutWipingProgress() throws Exception {
+        // Existing reading book with progress & CFI must NOT be wiped by UserLibrary(OPENED) progress=0
+        Book existingRead = new Book("tb-existing", "Existing Read", "A", "");
+        existingRead.setLibraryCardId("card-ex");
+        existingRead.setShelfType("to_read");
+        existingRead.setPercent(33.5);
+        existingRead.setCfi("/6/6!/4/4/1:0");
+        existingRead.setChangesCount(5L);
+        store.books.put("tb-existing", existingRead);
+
+        java.util.concurrent.atomic.AtomicInteger openedCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicInteger allCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        primaryServer.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getPath() != null ? request.getPath() : "";
+                String body = request.getBody().clone().readUtf8();
+                if (path.contains("/library_cards/full_sync")) {
+                    return new MockResponse().setResponseCode(200).setBody("{\"library_cards\":[]}");
+                }
+                if (path.contains("/profile/counters")) {
+                    return new MockResponse().setResponseCode(200).setBody("{\"counters\":{\"total\":3,\"reading\":3}}");
+                }
+                if (path.contains("/profile/library_cards")) {
+                    return new MockResponse().setResponseCode(200).setBody("{\"library_cards\":[]}");
+                }
+                if (path.contains("/audio_cards/full_sync")) {
+                    return new MockResponse().setResponseCode(200).setBody("{\"audio_cards\":[]}");
+                }
+                if (path.endsWith("/audiobooks/ab-gql")) {
+                    return new MockResponse().setResponseCode(200).setBody(
+                            "{\"audiobook\":{\"uuid\":\"ab-gql\",\"linked_book_uuids\":[\"tb-from-audio\"]}}"
+                    );
+                }
+                if (path.endsWith("/books/tb-serial")) {
+                    return new MockResponse().setResponseCode(200).setBody(
+                            "{\"book\":{\"uuid\":\"tb-serial\",\"title\":\"Serial Title\",\"authors\":[\"S Author\"]}}"
+                    );
+                }
+                if (path.endsWith("/books/tb-from-audio")) {
+                    return new MockResponse().setResponseCode(200).setBody(
+                            "{\"book\":{\"uuid\":\"tb-from-audio\",\"title\":\"From Audio\",\"authors\":[\"A Author\"]}}"
+                    );
+                }
+                if (path.contains("/graphql")) {
+                    if (body.contains("\"UserLibraryCards\"")) {
+                        return new MockResponse().setResponseCode(200).setBody(
+                                "{\"data\":{\"user\":{\"library\":{\"libraryCards\":{\"cursor\":\"\",\"count\":0,\"page\":[]}}}}}"
+                        );
+                    }
+                    if (body.contains("\"UserLibrary\"") && body.contains("\"OPENED\"")) {
+                        openedCalls.incrementAndGet();
+                        return new MockResponse().setResponseCode(200).setBody(
+                                "{\"data\":{\"user\":{\"library\":{\"books\":{\"cursor\":\"\",\"page\":["
+                                        + "{\"__typename\":\"TextBook\",\"book\":{\"uuid\":\"tb-existing\",\"name\":\"Existing Read\",\"authors\":[]},\"progress\":{\"finished\":false,\"inLibrary\":true,\"progress\":0}},"
+                                        + "{\"__typename\":\"TextSerial\",\"book\":{\"uuid\":\"tb-serial\",\"name\":\"Serial Title\",\"authors\":[]}},"
+                                        + "{\"__typename\":\"AudioBook\",\"book\":{\"uuid\":\"ab-gql\",\"name\":\"Audio GQL\",\"authors\":[]},\"progress\":{\"finished\":false,\"inLibrary\":true,\"progress\":0.25}}"
+                                        + "]}}}}}"
+                        );
+                    }
+                    if (body.contains("\"UserLibrary\"") && body.contains("\"ALL\"")) {
+                        allCalls.incrementAndGet();
+                        return new MockResponse().setResponseCode(200).setBody(
+                                "{\"data\":{\"user\":{\"library\":{\"books\":{\"cursor\":\"\",\"page\":[]}}}}}"
+                        );
+                    }
+                    if (body.contains("\"GetContentsFromTimestamp\"")) {
+                        return new MockResponse().setResponseCode(200).setBody(
+                                "{\"data\":{\"contentsFromTimestamp\":{\"cursor\":\"\",\"lastSyncServerTimestamp\":\"2026-01-01T00:00:00Z\",\"page\":[]}}}"
+                        );
+                    }
+                }
+                return new MockResponse().setResponseCode(404).setBody("{}");
+            }
+        });
+
+        List<String> removed = new ArrayList<>();
+        boolean ok = client.fetchLibraryCardsDeltaSync(true, 0L, store, null, removed);
+        assertTrue(ok);
+        assertEquals(1, openedCalls.get());
+        assertEquals(1, allCalls.get());
+
+        Book resEx = store.getBookByUuid("tb-existing");
+        assertNotNull(resEx);
+        assertEquals("reading", resEx.getShelfType());
+        assertEquals(33.5, resEx.getPercent(), 0.01);
+        assertEquals("/6/6!/4/4/1:0", resEx.getCfi());
+
+        Book resSerial = store.getBookByUuid("tb-serial");
+        assertNotNull(resSerial);
+        assertEquals("reading", resSerial.getShelfType());
+
+        Book resFromAudio = store.getBookByUuid("tb-from-audio");
+        assertNotNull(resFromAudio);
+        assertEquals("reading", resFromAudio.getShelfType());
+        assertEquals("ab-gql", resFromAudio.getLinkedAudioUuid());
+        assertEquals(25.0, resFromAudio.getAudioPercent(), 0.01);
+    }
+
+    @Test
+    void scenario20_nestedBookLibraryCardIsParsedFromBookDetailEndpoint() throws Exception {
+        primaryServer.enqueue(new MockResponse().setResponseCode(200).setBody(
+                "{\"book\":{"
+                        + "\"uuid\":\"krmU14yI\","
+                        + "\"title\":\"Nested Card Book\","
+                        + "\"authors\":[\"Author N\"],"
+                        + "\"library_card\":{"
+                        + "\"uuid\":\"lc-nested-1\","
+                        + "\"state\":\"reading\","
+                        + "\"progress\":0.42,"
+                        + "\"cfi\":\"/6/4!/4/8/1:0\","
+                        + "\"changes_count\":587,"
+                        + "\"updated_at\":1700001000"
+                        + "}}}"
+        ));
+
+        Book parsed = client.getBookSeriesInfoSync("krmU14yI");
+        assertNotNull(parsed);
+        assertEquals("krmU14yI", parsed.getUuid());
+        assertEquals("lc-nested-1", parsed.getLibraryCardId());
+        assertEquals("reading", parsed.getShelfType());
+        assertEquals(42.0, parsed.getPercent(), 0.1);
+        assertEquals("/6/4!/4/8/1:0", parsed.getCfi());
+        assertEquals(587L, parsed.getChangesCount());
+        assertEquals(1700001000000L, parsed.getUpdatedAtMs());
     }
 
     static final class InMemorySyncStore implements SyncLibraryStore {

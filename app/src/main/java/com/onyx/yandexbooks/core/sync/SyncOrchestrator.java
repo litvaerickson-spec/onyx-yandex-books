@@ -1038,6 +1038,12 @@ public class SyncOrchestrator {
         return true;
     }
 
+    public static final String SYNC_RECONCILE_SCHEMA_VERSION = "2";
+
+    public static boolean needsReconcileSchemaUpgrade(@Nullable String storedVersion) {
+        return !SYNC_RECONCILE_SCHEMA_VERSION.equals(storedVersion != null ? storedVersion.trim() : "");
+    }
+
     /**
      * Определяет, нужно ли повысить REST-дельту до FULL_SYNC:
      * 1) при сжатии серверного курсора (serverChanges < localMax после удаления карточки на другом устройстве),
@@ -1082,7 +1088,12 @@ public class SyncOrchestrator {
                 ? SyncEngineFSM.DeltaAction.FULL_SYNC
                 : SyncEngineFSM.decideDeltaSync(lastSyncSec, st.fullSyncBefore, localMaxChanges, st.changesCount);
         String prevSig = db.getSyncMeta("last_counters_sig", "");
-        if (action == SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC
+        String storedReconcileVersion = db.getSyncMeta("sync_reconcile_version", "");
+        if (action != SyncEngineFSM.DeltaAction.FULL_SYNC && needsReconcileSchemaUpgrade(storedReconcileVersion)) {
+            DiagLogger.i(TAG, "Reconcile schema upgraded (" + storedReconcileVersion + " -> "
+                    + SYNC_RECONCILE_SCHEMA_VERSION + "); upgrading to FULL_SYNC");
+            action = SyncEngineFSM.DeltaAction.FULL_SYNC;
+        } else if (action == SyncEngineFSM.DeltaAction.INCREMENTAL_SYNC
                 && shouldUpgradeActionToFullSync(action, localMaxChanges, st.changesCount, prevSig, "")) {
             DiagLogger.i(TAG, "REST cursor shrank (" + localMaxChanges + " -> " + st.changesCount + "); upgrading to FULL_SYNC");
             action = SyncEngineFSM.DeltaAction.FULL_SYNC;
@@ -1097,6 +1108,7 @@ public class SyncOrchestrator {
         if (action == SyncEngineFSM.DeltaAction.FULL_SYNC) {
             if (api.fetchLibraryCardsDeltaSync(true, 0L, db, appliedOut, removedCacheUuidsOut)) {
                 pulled = true;
+                db.setSyncMeta("sync_reconcile_version", SYNC_RECONCILE_SCHEMA_VERSION);
                 if (st.changesCount > 0L) db.setSyncMeta("rest_max_changes_count", String.valueOf(st.changesCount));
                 if (st.currentTime > 0L) db.setSyncMeta("rest_last_sync_time", String.valueOf(st.currentTime));
                 String postSig = api.getLastCountersSignature();

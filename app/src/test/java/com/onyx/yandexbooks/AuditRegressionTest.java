@@ -1,5 +1,6 @@
 package com.onyx.yandexbooks;
 
+import com.onyx.yandexbooks.core.api.YandexBooksApiClient;
 import com.onyx.yandexbooks.core.api.models.Book;
 import com.onyx.yandexbooks.core.api.models.ReadingProgress;
 import com.onyx.yandexbooks.core.diag.DiagSanitizer;
@@ -381,6 +382,64 @@ class AuditRegressionTest {
                 SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "24|8|12|4|20|1|0|0|0", "24|8|12|4|20|1|0|0|0"));
         assertFalse(SyncOrchestrator.shouldUpgradeActionToFullSync(
                 SyncEngineFSM.DeltaAction.NOOP, 19770L, 19770L, "24|8|12|4|20|1|0|0|0", null));
+    }
+
+    @Test
+    void audioCardMappingAndReconcileSchemaUpgradeRulesHold() throws Exception {
+        // 1. Official AudioCardModel state mapping ("listening" -> "reading")
+        assertEquals("reading", YandexBooksApiClient.mapAudioCardStateToShelf("listening"));
+        assertEquals("reading", YandexBooksApiClient.mapAudioCardStateToShelf("LISTENING"));
+        assertEquals("reading", YandexBooksApiClient.mapAudioCardStateToShelf("reading"));
+        assertEquals("reading", YandexBooksApiClient.mapAudioCardStateToShelf("in_progress"));
+        assertEquals("done", YandexBooksApiClient.mapAudioCardStateToShelf("finished"));
+        assertEquals("done", YandexBooksApiClient.mapAudioCardStateToShelf("completed"));
+        assertEquals("to_read", YandexBooksApiClient.mapAudioCardStateToShelf("pending"));
+        assertEquals("to_read", YandexBooksApiClient.mapAudioCardStateToShelf(null));
+
+        // 2. Audio progress percent normalization
+        assertEquals(37.0, YandexBooksApiClient.extractAudioCardProgressPercent(
+                new org.json.JSONObject("{\"progress\":37}"), "reading"), 0.01);
+        assertEquals(25.0, YandexBooksApiClient.extractAudioCardProgressPercent(
+                new org.json.JSONObject("{\"progress\":0.25}"), "reading"), 0.01);
+        assertEquals(100.0, YandexBooksApiClient.extractAudioCardProgressPercent(
+                new org.json.JSONObject("{\"progress\":1}"), "done"), 0.01);
+        assertEquals(1.0, YandexBooksApiClient.extractAudioCardProgressPercent(
+                new org.json.JSONObject("{\"progress\":1}"), "reading"), 0.01);
+        assertEquals(0.0, YandexBooksApiClient.extractAudioCardProgressPercent(
+                new org.json.JSONObject("{}"), "reading"), 0.01);
+
+        // 3. Linked audio shelf resolution rules
+        Book pendingZero = new Book("b1", "T", "A", "");
+        pendingZero.setShelfType("to_read");
+        pendingZero.setPercent(0.0);
+        pendingZero.setUpdatedAtMs(5000L);
+        assertEquals("reading", YandexBooksApiClient.resolveShelfWithLinkedAudio(pendingZero, true, "reading", 30.0, 4000L));
+
+        Book pendingWithProgress = new Book("b2", "T", "A", "");
+        pendingWithProgress.setShelfType("to_read");
+        pendingWithProgress.setPercent(20.0);
+        pendingWithProgress.setUpdatedAtMs(5000L);
+        assertEquals("to_read", YandexBooksApiClient.resolveShelfWithLinkedAudio(pendingWithProgress, true, "reading", 30.0, 4000L));
+        assertEquals("reading", YandexBooksApiClient.resolveShelfWithLinkedAudio(pendingWithProgress, true, "reading", 30.0, 6000L));
+
+        Book activeReading = new Book("b3", "T", "A", "");
+        activeReading.setShelfType("reading");
+        assertEquals("reading", YandexBooksApiClient.resolveShelfWithLinkedAudio(activeReading, true, "to_read", 0.0, 9000L));
+
+        Book doneBook = new Book("b4", "T", "A", "");
+        doneBook.setShelfType("done");
+        assertEquals("done", YandexBooksApiClient.resolveShelfWithLinkedAudio(doneBook, true, "reading", 50.0, 9000L));
+
+        Book pendingLocal = new Book("b5", "T", "A", "");
+        pendingLocal.setShelfType("to_read");
+        pendingLocal.setLocalStatus("pending");
+        assertEquals("to_read", YandexBooksApiClient.resolveShelfWithLinkedAudio(pendingLocal, false, "reading", 50.0, 9000L));
+
+        // 4. One-time reconcile schema version upgrade
+        assertTrue(SyncOrchestrator.needsReconcileSchemaUpgrade(null));
+        assertTrue(SyncOrchestrator.needsReconcileSchemaUpgrade(""));
+        assertTrue(SyncOrchestrator.needsReconcileSchemaUpgrade("1"));
+        assertFalse(SyncOrchestrator.needsReconcileSchemaUpgrade(SyncOrchestrator.SYNC_RECONCILE_SCHEMA_VERSION));
     }
 
     @Test

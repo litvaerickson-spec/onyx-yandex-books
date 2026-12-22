@@ -30,6 +30,9 @@ public final class GraphQLQueries {
             "tTextSerialWithoutSubscriptionLevelsFragment on TextSerial { __typename book { __typename ...snippetBookWithoutSubscriptionLevelsFragment } availability { __typename ...subscriptionsFragment ...ageRestrictionFragment } ...textSerialFragment ...episodesTextSerialFragment }  fragment availabilitySnippetTextSerialWithoutSubscriptionLevelsFragment on TextSerial { __typename ...snippetTextSerialWithoutSubscriptionLevelsFragment availability { __typename ...availabilityFragment } }  fragment librarySnippetTextSerialFragment on TextSerial { __typename ...availabilitySnippetTextSerialWithoutSubscriptionLevelsFragment currentEpisode { uuid } }  fragment librarySnippetLibraryCardFragment on LibraryCard { __typename ...baseLibraryCardFragment items { __typename ... on AudioBook { __typename ...librarySnippetAudioBookFragment } ... on ComicBook { __typename ...librarySnippetComicBookFragment } ... o" +
             "n TextBook { __typename ...librarySnippetTextBookFragment } ... on TextSerial { __typename ...librarySnippetTextSerialFragment } } }  fragment librarySnippetLibraryCardsPageFragment on LibraryCardsPage { cursor count page { __typename ...librarySnippetLibraryCardFragment } }";
 
+    public static final String USER_LIBRARY =
+            "query UserLibrary($login: String!, $params: UserLibraryBooksParamsInput!) { user(login: $login) { library { books(params: $params) { cursor page { __typename ...availabilitySnippetTextBookFragment ...availabilitySnippetTextSerialFragment ...availabilitySnippetAudioBookFragment ...availabilitySnippetComicBookFragment } } } } }  fragment coverFragment on Cover { url ratio backgroundColorHex }  fragment personNameFragment on Person { name uuid }  fragment bookFragment on Book { name cover { __typename ...coverFragment } uuid initUuid authors { __typename ...personNameFragment } }  fragment subscriptionLevelsFragment on Book { subscriptionLevels }  fragment snippetBookFragment on Book { __typename ...bookFragment ...subscriptionLevelsFragment auditory { total } }  fragment subscriptionsFragment on Availability { subscriptions { types } }  fragment ageRestrictionFragment on Availability { ageRestriction { name value } }  fragment progressFragment on Progress { finished inLibrary progress isPublic }  fragment progressTextBookFragment on TextBook { progress { __typename ...progressFragment } }  fragment snippetTextBookFragment on TextBook { __typename book { __typename ...snippetBookFragment } availability { __typename ...subscriptionsFragment ...ageRestrictionFragment } ...progressTextBookFragment }  fragment availabilityFragment on Availability { ageRestriction { name value } state { __typename ... on Available { accessInfo { type } expiredAt availableUntilWithGracePeriod } ... on Unavailable { reason } } }  fragment availabilitySnippetTextBookFragment on TextBook { __typename ...snippetTextBookFragment availability { __typename ...availabilityFragment } }  fragment textSerialFragment on TextSerial { availability { __typename ...ageRestrictionFragment } book { __typename ...bookFragment } }  fragment episodesTextSerialFragment on TextSerial { episodes { total } }  fragment snippetTextSerialFragment on TextSerial { __typename book { __typename ...snippetBookFragment } availability { __typename ...subscriptionsFragment ...ageRestrictionFragment } ...textSerialFragment ...episodesTextSerialFragment }  fragment availabilitySnippetTextSerialFragment on TextSerial { __typename ...snippetTextSerialFragment availability { __typename ...availabilityFragment } }  fragment narratorsAudioBookFragment on AudioBook { narrators { __typename ...personNameFragment } }  fragment progressAudioBookFragment on AudioBook { progress { __typename ...progressFragment } }  fragment snippetAudioBookFragment on AudioBook { __typename book { __typename ...snippetBookFragment } ...narratorsAudioBookFragment ...progressAudioBookFragment availability { __typename ...subscriptionsFragment ...ageRestrictionFragment } }  fragment availabilitySnippetAudioBookFragment on AudioBook { __typename ...snippetAudioBookFragment availability { __typename ...availabilityFragment } }  fragment progressComicBookFragment on ComicBook { progress { __typename ...progressFragment } }  fragment snippetComicBookFragment on ComicBook { __typename book { __typename ...snippetBookFragment } ...progressComicBookFragment availability { __typename ...subscriptionsFragment ...ageRestrictionFragment } }  fragment availabilitySnippetComicBookFragment on ComicBook { __typename ...snippetComicBookFragment availability { __typename ...availabilityFragment } }";
+
     public static final String PROFILE_SUBS_COUNT_AGE_RESTRICTION =
             "query ProfileSubsCountAgeRestriction { profile { personSubscriptionsCount userAgeRestriction { name maxAge } } }";
 
@@ -116,6 +119,22 @@ public final class GraphQLQueries {
         JSONObject body = new JSONObject();
         body.put("operationName", "UserLibraryCards");
         body.put("query", USER_LIBRARY_CARDS);
+        body.put("variables", vars);
+        return body;
+    }
+
+    public static JSONObject buildUserLibraryBody(String login, String cursor, String state, int step) throws JSONException {
+        JSONObject params = new JSONObject();
+        params.put("cursor", cursor != null ? cursor : "");
+        params.put("state", (state != null && !state.trim().isEmpty()) ? state.trim() : "ALL");
+        params.put("step", step > 0 ? step : 50);
+
+        JSONObject vars = new JSONObject();
+        vars.put("login", login != null ? login : "");
+        vars.put("params", params);
+        JSONObject body = new JSONObject();
+        body.put("operationName", "UserLibrary");
+        body.put("query", USER_LIBRARY);
         body.put("variables", vars);
         return body;
     }

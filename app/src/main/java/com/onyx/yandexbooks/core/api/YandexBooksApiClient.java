@@ -1126,6 +1126,10 @@ public class YandexBooksApiClient {
 
         JSONObject lcObj = card.optJSONObject("library_card");
         if (lcObj == null) lcObj = card.optJSONObject("lc");
+        if (lcObj == null && bObj != null && bObj != card) {
+            lcObj = bObj.optJSONObject("library_card");
+            if (lcObj == null) lcObj = bObj.optJSONObject("lc");
+        }
 
         String state = card.optString("state", "");
         if ((state.isEmpty() || "null".equalsIgnoreCase(state)) && lcObj != null) {
@@ -1141,7 +1145,7 @@ public class YandexBooksApiClient {
         boolean hasPosObject = card.has("last_reading_position") || card.has("reading_position") || card.has("position")
                 || (lcObj != null && (lcObj.has("last_reading_position") || lcObj.has("reading_position") || lcObj.has("position")));
         boolean hasNestedBook = card.has("book") || card.has("audiobook") || card.has("comicbook") || card.has("text_book");
-        boolean isUserCard = hasLastRead || hasPosObject || card.has("library_card") || card.has("lc")
+        boolean isUserCard = hasLastRead || hasPosObject || lcObj != null
                 || (hasNestedBook && (hasUpdatedOrAdded || card.has("reading_progress") || card.has("progress")))
                 || (!state.isEmpty() && !"null".equalsIgnoreCase(state) && !"catalog".equalsIgnoreCase(state) && !"search".equalsIgnoreCase(state));
 
@@ -1175,7 +1179,7 @@ public class YandexBooksApiClient {
         boolean isPendingState = "pending".equalsIgnoreCase(state);
         boolean isPlannedOnly = ("to_read".equalsIgnoreCase(state) || "want_to_read".equalsIgnoreCase(state)
                 || "planned".equalsIgnoreCase(state) || isPendingState);
-        boolean allowCardPercentage = hasLastRead || hasPosObject || card.has("library_card") || card.has("lc");
+        boolean allowCardPercentage = hasLastRead || hasPosObject || lcObj != null;
         if (result.percent <= 0.0 && (!isPlannedOnly || hasPosObject || isPendingState)) {
             JSONObject[] cardCandidates = new JSONObject[] { lcObj, card };
             for (JSONObject cObj : cardCandidates) {
@@ -1415,11 +1419,19 @@ public class YandexBooksApiClient {
         // Комплексный парсинг прогресса и позиции чтения из всех возможных полей Bookmate
         ParsedProgress pr = extractProgress(card, bObj);
 
-        // Определение полки по состоянию Bookmate
-        String state = card.optString("state", "");
-        if (state.isEmpty() && card.has("library_card")) {
-            JSONObject lc = card.optJSONObject("library_card");
-            if (lc != null) state = lc.optString("state", "");
+        // Определение полки по состоянию Bookmate (учитываем вложенный bObj.library_card из GET /books/{uuid})
+        JSONObject lc = card.optJSONObject("library_card");
+        if (lc == null) lc = card.optJSONObject("lc");
+        if (lc == null && bObj != card) {
+            lc = bObj.optJSONObject("library_card");
+            if (lc == null) lc = bObj.optJSONObject("lc");
+        }
+        String state = optCleanString(card, "state");
+        if (state.isEmpty() && lc != null) {
+            state = optCleanString(lc, "state");
+        }
+        if (state.isEmpty() && bObj != card) {
+            state = optCleanString(bObj, "state");
         }
         String mappedShelf;
         if ("want_to_read".equalsIgnoreCase(state) || "to_read".equalsIgnoreCase(state)
@@ -1437,7 +1449,7 @@ public class YandexBooksApiClient {
         } else if ("finished".equalsIgnoreCase(state) || "read".equalsIgnoreCase(state) || "completed".equalsIgnoreCase(state) || "done".equalsIgnoreCase(state)) {
             mappedShelf = "done";
             if (pr.percent >= 99.0) pr.percent = 100.0;
-        } else if ("reading".equalsIgnoreCase(state)) {
+        } else if ("reading".equalsIgnoreCase(state) || "in_progress".equalsIgnoreCase(state) || "listening".equalsIgnoreCase(state)) {
             mappedShelf = "reading";
             if (pr.percent >= 99.5 && pr.chapterIndex == 0) {
                 pr.percent = 0.0;
@@ -1499,17 +1511,41 @@ public class YandexBooksApiClient {
         book.setCurrentParagraphIndex(pr.paragraphIndex);
         book.setShelfType(mappedShelf);
         book.setLastReadTimestamp(pr.timestamp);
-        if ("removed".equalsIgnoreCase(state) || card.optBoolean("removed", false)) {
+        if ("removed".equalsIgnoreCase(state)
+                || card.optBoolean("removed", false)
+                || (lc != null && lc.optBoolean("removed", false))) {
             book.setRemoved(true);
             book.setShelfType("removed");
         }
-        long changesCount = card.optLong("changes_count", bObj.optLong("changes_count", 0L));
+        long changesCount = card.optLong("changes_count", 0L);
+        if (changesCount <= 0L && lc != null) changesCount = lc.optLong("changes_count", 0L);
+        if (changesCount <= 0L && bObj != card) changesCount = bObj.optLong("changes_count", 0L);
         if (changesCount > 0L) book.setChangesCount(changesCount);
         long updatedMs = extractFieldTimestampMs(card, "updated_at");
+        if (updatedMs <= 0L) updatedMs = extractFieldTimestampMs(card, "accessed_at");
+        if (updatedMs <= 0L && lc != null) {
+            updatedMs = extractFieldTimestampMs(lc, "updated_at");
+            if (updatedMs <= 0L) updatedMs = extractFieldTimestampMs(lc, "accessed_at");
+        }
+        if (updatedMs <= 0L && bObj != card) {
+            updatedMs = extractFieldTimestampMs(bObj, "updated_at");
+            if (updatedMs <= 0L) updatedMs = extractFieldTimestampMs(bObj, "accessed_at");
+        }
         if (updatedMs <= 0L) updatedMs = pr.timestamp;
         book.setUpdatedAtMs(updatedMs);
         long addedMs = extractFieldTimestampMs(card, "created_at");
         if (addedMs <= 0L) addedMs = extractFieldTimestampMs(card, "added_at");
+        if (addedMs <= 0L) addedMs = extractFieldTimestampMs(card, "started_at");
+        if (addedMs <= 0L && lc != null) {
+            addedMs = extractFieldTimestampMs(lc, "created_at");
+            if (addedMs <= 0L) addedMs = extractFieldTimestampMs(lc, "added_at");
+            if (addedMs <= 0L) addedMs = extractFieldTimestampMs(lc, "started_at");
+        }
+        if (addedMs <= 0L && bObj != card) {
+            addedMs = extractFieldTimestampMs(bObj, "created_at");
+            if (addedMs <= 0L) addedMs = extractFieldTimestampMs(bObj, "added_at");
+            if (addedMs <= 0L) addedMs = extractFieldTimestampMs(bObj, "started_at");
+        }
         if (addedMs <= 0L) addedMs = updatedMs;
         book.setAddedAtMs(addedMs);
         extractSeriesAndAuthorMeta(card, bObj, book);
@@ -6848,6 +6884,196 @@ public class YandexBooksApiClient {
     }
 
     /**
+     * Нормализует статус аудиокарточки официального API (/audio_cards) в локальную полку.
+     * В официальном AudioCardModel активное прослушивание имеет значение "listening".
+     */
+    public static String mapAudioCardStateToShelf(@org.jspecify.annotations.Nullable String stateRaw) {
+        if (stateRaw == null) return "to_read";
+        String s = stateRaw.trim().toLowerCase(Locale.US);
+        if ("listening".equals(s) || "reading".equals(s) || "in_progress".equals(s)) {
+            return "reading";
+        }
+        if ("finished".equals(s) || "read".equals(s) || "completed".equals(s) || "done".equals(s)) {
+            return "done";
+        }
+        return "to_read";
+    }
+
+    /**
+     * Извлекает процент прослушивания из JSON-объекта аудиокарточки (int 0..100 или ratio 0..1).
+     */
+    public static double extractAudioCardProgressPercent(
+            @org.jspecify.annotations.Nullable JSONObject ac, String mappedShelf) {
+        if (ac == null || !ac.has("progress") || ac.isNull("progress")) {
+            return "done".equals(mappedShelf) ? 100.0 : 0.0;
+        }
+        double raw = ac.optDouble("progress", -1.0);
+        if (Double.isNaN(raw) || raw <= 0.0) {
+            return "done".equals(mappedShelf) ? 100.0 : 0.0;
+        }
+        if (raw < 1.0) return raw * 100.0;
+        if (raw == 1.0) return "done".equals(mappedShelf) ? 100.0 : 1.0;
+        return Math.min(100.0, raw);
+    }
+
+    /**
+     * Определяет итоговую полку текстовой книги с учётом статуса связанной аудиокниги.
+     * Никогда не понижает активные текстовые статусы ("reading"/"done") и не трогает pending/removed/user_books.
+     */
+    public static String resolveShelfWithLinkedAudio(
+            @org.jspecify.annotations.Nullable Book existingText,
+            boolean hasOwnTextCard,
+            @org.jspecify.annotations.Nullable String audioMappedShelf,
+            double audioPct,
+            long audioTsMs) {
+        String safeAudioShelf = (audioMappedShelf != null && !audioMappedShelf.isEmpty()) ? audioMappedShelf : "to_read";
+        if (existingText == null) return safeAudioShelf;
+        String curShelf = existingText.getShelfType() != null ? existingText.getShelfType() : "to_read";
+        if ("pending".equals(existingText.getLocalStatus()) || "removed".equals(curShelf) || "user_books".equals(curShelf)) {
+            return curShelf;
+        }
+        if (!hasOwnTextCard) {
+            return safeAudioShelf;
+        }
+        if ("reading".equals(curShelf) || "done".equals(curShelf)) {
+            return curShelf;
+        }
+        if ("reading".equals(safeAudioShelf)
+                && (existingText.getPercent() <= 0.01
+                    || (audioTsMs > 0L && audioTsMs > existingText.getUpdatedAtMs()))) {
+            return "reading";
+        }
+        return curShelf;
+    }
+
+    private static Book copyBookForDeltaUpdate(Book existing) {
+        Book copy = new Book(
+                existing.getUuid(),
+                existing.getTitle(),
+                existing.getAuthor(),
+                existing.getCoverUrl());
+        copy.setAnnotation(existing.getAnnotation());
+        copy.setLocalCoverPath(existing.getLocalCoverPath());
+        copy.setPercent(existing.getPercent());
+        copy.setTotalChapters(existing.getTotalChapters());
+        copy.setCurrentChapterIndex(existing.getCurrentChapterIndex());
+        copy.setCurrentParagraphIndex(existing.getCurrentParagraphIndex());
+        copy.setShelfType(existing.getShelfType());
+        copy.setDownloaded(existing.isDownloaded());
+        copy.setLastReadTimestamp(existing.getLastReadTimestamp());
+        copy.setLibraryCardId(existing.getLibraryCardId());
+        copy.setDocumentUuid(existing.getDocumentUuid());
+        copy.setCfi(existing.getCfi());
+        copy.setLinkedAudioUuid(existing.getLinkedAudioUuid());
+        copy.setAudioPercent(existing.getAudioPercent());
+        copy.setAudioUpdatedAt(existing.getAudioUpdatedAt());
+        copy.setFileUrl(existing.getFileUrl());
+        copy.setUserBook(existing.isUserBook());
+        copy.setSeriesUuid(existing.getSeriesUuid());
+        copy.setSeriesTitle(existing.getSeriesTitle());
+        copy.setSeriesOrder(existing.getSeriesOrder());
+        copy.setSeriesOrderLabel(existing.getSeriesOrderLabel());
+        copy.setSeriesTotal(existing.getSeriesTotal());
+        copy.setAuthorUuids(existing.getAuthorUuids());
+        copy.setChangesCount(existing.getChangesCount());
+        copy.setUpdatedAtMs(existing.getUpdatedAtMs());
+        copy.setAddedAtMs(existing.getAddedAtMs());
+        return copy;
+    }
+
+    /**
+     * Применяет статус связанной аудиокниги к текстовым изданиям (linked_book_uuids) в хранилище.
+     * Возвращает количество обновлённых записей, или -1 если достигнут лимит detailFetchLimit.
+     */
+    private int applyLinkedAudioBookToTextStoreSync(
+            com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
+            String abUuid,
+            @org.jspecify.annotations.Nullable JSONObject abInlineObj,
+            String audioMappedShelf,
+            double audioPct,
+            long audioTsMs,
+            java.util.@org.jspecify.annotations.Nullable Set<String> snapshotUuidsOut,
+            int[] detailFetchCountInOut,
+            int detailFetchLimit,
+            java.util.concurrent.atomic.@org.jspecify.annotations.Nullable AtomicInteger linkedAddedOut) {
+        if (detailFetchCountInOut[0] >= detailFetchLimit) return -1;
+        detailFetchCountInOut[0]++;
+        List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(abUuid, abInlineObj);
+        if (linked.isEmpty()) return 0;
+        int applied = 0;
+        for (int li = 0; li < linked.size(); li++) {
+            String textUuid = linked.get(li);
+            if (textUuid == null || textUuid.isEmpty()) continue;
+            if (snapshotUuidsOut != null) snapshotUuidsOut.add(textUuid);
+            Book existingText = db.getBookByUuid(textUuid);
+            if (existingText != null) {
+                boolean hasOwnTextCard = existingText.getLibraryCardId() != null
+                        && !existingText.getLibraryCardId().isEmpty()
+                        && !existingText.getLibraryCardId().equals(textUuid);
+                String resolvedShelf = resolveShelfWithLinkedAudio(
+                        existingText, hasOwnTextCard, audioMappedShelf, audioPct, audioTsMs);
+                boolean shelfChanged = !resolvedShelf.equals(existingText.getShelfType());
+                boolean audioMetaChanged = !abUuid.equals(existingText.getLinkedAudioUuid())
+                        || audioTsMs > existingText.getAudioUpdatedAt()
+                        || (audioPct > existingText.getAudioPercent() && audioTsMs >= existingText.getAudioUpdatedAt());
+                if (shelfChanged || audioMetaChanged) {
+                    Book deltaCopy = copyBookForDeltaUpdate(existingText);
+                    deltaCopy.setShelfType(resolvedShelf);
+                    if (!hasOwnTextCard && "done".equals(resolvedShelf) && deltaCopy.getPercent() < 100.0) {
+                        deltaCopy.setPercent(100.0);
+                    }
+                    deltaCopy.setLinkedAudioUuid(abUuid);
+                    if (audioPct > 0.0 || audioTsMs >= existingText.getAudioUpdatedAt()) {
+                        deltaCopy.setAudioPercent(Math.max(audioPct,
+                                audioTsMs > existingText.getAudioUpdatedAt() ? audioPct : existingText.getAudioPercent()));
+                    }
+                    long effAudioTs = Math.max(audioTsMs, existingText.getAudioUpdatedAt());
+                    if (effAudioTs > 0L) deltaCopy.setAudioUpdatedAt(effAudioTs);
+                    if (shelfChanged) {
+                        long effUpd = Math.max(audioTsMs, existingText.getUpdatedAtMs());
+                        if (effUpd > 0L) deltaCopy.setUpdatedAtMs(effUpd);
+                        long effLastRead = Math.max(audioTsMs, existingText.getLastReadTimestamp());
+                        if (effLastRead > 0L) deltaCopy.setLastReadTimestamp(effLastRead);
+                    }
+                    if (db.applyRemoteLibraryCardWithConflictRulesTracked(deltaCopy, false)) {
+                        applied++;
+                        if (shelfChanged && linkedAddedOut != null) {
+                            linkedAddedOut.incrementAndGet();
+                        }
+                    }
+                }
+                continue;
+            }
+            if (detailFetchCountInOut[0] >= detailFetchLimit) return -1;
+            detailFetchCountInOut[0]++;
+            BookLookupResult lr = fetchBookDetailsForRecoverySync(textUuid);
+            Book tb = lr.book;
+            if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
+            boolean hasOwnTextCard = tb.getLibraryCardId() != null
+                    && !tb.getLibraryCardId().isEmpty()
+                    && !tb.getLibraryCardId().equals(tb.getUuid());
+            String resolvedShelf = resolveShelfWithLinkedAudio(tb, hasOwnTextCard, audioMappedShelf, audioPct, audioTsMs);
+            tb.setShelfType(resolvedShelf);
+            if (!hasOwnTextCard && "done".equals(resolvedShelf) && tb.getPercent() < 100.0) {
+                tb.setPercent(100.0);
+            }
+            tb.setLinkedAudioUuid(abUuid);
+            if (audioPct > 0.0) tb.setAudioPercent(audioPct);
+            if (audioTsMs > 0L) {
+                tb.setAudioUpdatedAt(audioTsMs);
+                if (audioTsMs > tb.getUpdatedAtMs()) tb.setUpdatedAtMs(audioTsMs);
+                if (audioTsMs > tb.getLastReadTimestamp()) tb.setLastReadTimestamp(audioTsMs);
+            }
+            if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
+            if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
+                applied++;
+                if (linkedAddedOut != null) linkedAddedOut.incrementAndGet();
+            }
+        }
+        return applied;
+    }
+
+    /**
      * Дельта/полная сверка /audio_cards -> подтягивает связанные текстовые издания (linked_book_uuids)
      * при появлении новых аудиокарточек со смартфона даже без ручного FULL sync.
      */
@@ -6870,15 +7096,16 @@ public class YandexBooksApiClient {
         long audioCursor = useFull ? 0L : savedCursor;
         long maxAudioSeen = audioCursor;
         int audioRawTotal = 0;
-        int audioLinkedAdded = 0;
+        java.util.concurrent.atomic.AtomicInteger audioLinkedAdded = new java.util.concurrent.atomic.AtomicInteger(0);
         int audioOnlyCount = 0;
         int applied = 0;
-        int detailFetchCount = 0;
+        int[] detailFetchCount = new int[]{0};
+        final int detailFetchLimit = 60;
         java.util.Set<String> localChecked = checkedAudioUuidsOut != null
                 ? checkedAudioUuidsOut : new java.util.HashSet<String>();
         String path = useFull ? "/audio_cards/full_sync?changes_count=" : "/audio_cards/incremental_sync?changes_count=";
         for (int iter = 0; iter < 30; iter++) {
-            if (!isEpochActive(epoch) || detailFetchCount >= 60) break;
+            if (!isEpochActive(epoch) || detailFetchCount[0] >= detailFetchLimit) break;
             Response aResp = null;
             try {
                 aResp = httpClient.newCall(createAuthRequestBuilder(BASE_URL + path + audioCursor).get().build()).execute();
@@ -6909,71 +7136,22 @@ public class YandexBooksApiClient {
                         if (cc > maxAudioSeen) maxAudioSeen = cc;
                         continue;
                     }
-                    if (detailFetchCount >= 60) {
+                    String mappedShelf = mapAudioCardStateToShelf(stateRaw);
+                    double audioPct = extractAudioCardProgressPercent(ac, mappedShelf);
+                    long accessedSec = ac.optLong("accessed_at", ac.optLong("updated_at", 0L));
+                    long cardTsMs = accessedSec > 10_000_000_000L ? accessedSec : accessedSec * 1000L;
+                    int resCount = applyLinkedAudioBookToTextStoreSync(
+                            db, abUuid, abObj, mappedShelf, audioPct, cardTsMs,
+                            snapshotUuidsOut, detailFetchCount, detailFetchLimit, audioLinkedAdded);
+                    if (resCount < 0) {
                         hitAudioDetailCap = true;
                         break;
                     }
-                    detailFetchCount++;
-                    List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(abUuid, abObj);
-                    if (linked.isEmpty()) {
+                    if (resCount == 0) {
                         audioOnlyCount++;
-                        if (cc > maxAudioChanges) maxAudioChanges = cc;
-                        if (cc > maxAudioSeen) maxAudioSeen = cc;
-                        continue;
+                    } else {
+                        applied += resCount;
                     }
-                    String mappedShelf = "to_read";
-                    if ("reading".equals(stateRaw)) mappedShelf = "reading";
-                    else if ("finished".equals(stateRaw)) mappedShelf = "done";
-                    long accessedSec = ac.optLong("accessed_at", ac.optLong("updated_at", 0L));
-                    long cardTsMs = accessedSec > 10_000_000_000L ? accessedSec : accessedSec * 1000L;
-                    boolean cardCompleted = true;
-                    for (int li = 0; li < linked.size(); li++) {
-                        String textUuid = linked.get(li);
-                        if (textUuid == null || textUuid.isEmpty()) continue;
-                        if (snapshotUuidsOut != null && snapshotUuidsOut.contains(textUuid)) continue;
-                        Book existingText = db.getBookByUuid(textUuid);
-                        if (snapshotUuidsOut == null && existingText != null) {
-                            boolean hasOwnTextCard = existingText.getLibraryCardId() != null
-                                    && !existingText.getLibraryCardId().isEmpty()
-                                    && !existingText.getLibraryCardId().equals(textUuid);
-                            if (hasOwnTextCard && existingText.getUpdatedAtMs() >= cardTsMs) {
-                                continue;
-                            }
-                            if (!mappedShelf.equals(existingText.getShelfType()) || cardTsMs > existingText.getUpdatedAtMs()) {
-                                Book deltaCopy = new Book(
-                                        existingText.getUuid(),
-                                        existingText.getTitle(),
-                                        existingText.getAuthor(),
-                                        existingText.getCoverUrl());
-                                deltaCopy.setShelfType(mappedShelf);
-                                deltaCopy.setPercent("done".equals(mappedShelf) ? 100.0 : existingText.getPercent());
-                                deltaCopy.setUpdatedAtMs(Math.max(cardTsMs, existingText.getUpdatedAtMs()));
-                                if (db.applyRemoteLibraryCardWithConflictRulesTracked(deltaCopy, false)) {
-                                    applied++;
-                                }
-                            }
-                            continue;
-                        }
-                        if (detailFetchCount >= 60) {
-                            cardCompleted = false;
-                            hitAudioDetailCap = true;
-                            break;
-                        }
-                        detailFetchCount++;
-                        BookLookupResult lr = fetchBookDetailsForRecoverySync(textUuid);
-                        Book tb = lr.book;
-                        if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
-                        if (tb.getLibraryCardId() == null || tb.getLibraryCardId().isEmpty()) {
-                            tb.setShelfType(mappedShelf);
-                            if (cardTsMs > tb.getUpdatedAtMs()) tb.setUpdatedAtMs(cardTsMs);
-                        }
-                        if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
-                        if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
-                            applied++;
-                            audioLinkedAdded++;
-                        }
-                    }
-                    if (!cardCompleted) break;
                     if (cc > maxAudioChanges) maxAudioChanges = cc;
                     if (cc > maxAudioSeen) maxAudioSeen = cc;
                 }
@@ -6990,7 +7168,7 @@ public class YandexBooksApiClient {
         }
         if (audioRawTotal > 0 || useFull) {
             com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "reconcile /audio_cards raw=" + audioRawTotal
-                    + " linkedAdded=" + audioLinkedAdded + " audioOnly=" + audioOnlyCount);
+                    + " linkedAdded=" + audioLinkedAdded.get() + " audioOnly=" + audioOnlyCount);
         }
         return applied;
     }
@@ -7052,8 +7230,150 @@ public class YandexBooksApiClient {
         return null;
     }
 
+    private boolean reconcileUserLibraryByStateSync(
+            com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
+            String login,
+            String state,
+            java.util.Set<String> snapshotUuidsOut,
+            java.util.Set<String> checkedAudioUuids,
+            int[] detailFetchCountInOut,
+            int detailFetchLimit,
+            java.util.concurrent.atomic.AtomicInteger appliedOut) {
+        if (login == null || login.trim().isEmpty()) return false;
+        long epoch = currentAuthEpoch();
+        boolean isOpenedState = "OPENED".equalsIgnoreCase(state);
+        String cursor = "";
+        for (int pass = 0; pass < 40; pass++) {
+            if (!isEpochActive(epoch)) return false;
+            try {
+                JSONObject reqBody = GraphQLQueries.buildUserLibraryBody(login, cursor, state, 50);
+                String respStr = executeGraphQLWithFallbackSync(reqBody);
+                if (respStr == null || !respStr.trim().startsWith("{")) return false;
+                if (containsGraphQlTokenExpired(respStr)) {
+                    checkAuthExpired(401, respStr, epoch);
+                    return false;
+                }
+                JSONObject root = new JSONObject(respStr.trim());
+                JSONArray errs = root.optJSONArray("errors");
+                if (errs != null && errs.length() > 0) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "reconcile UserLibrary(" + state + ") GQL errs=" + errs.toString());
+                    return false;
+                }
+                JSONObject data = root.optJSONObject("data");
+                JSONObject user = data != null ? data.optJSONObject("user") : null;
+                JSONObject lib = user != null ? user.optJSONObject("library") : null;
+                JSONObject booksObj = lib != null ? lib.optJSONObject("books") : null;
+                if (booksObj == null) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "reconcile UserLibrary(" + state + ") booksObj=null");
+                    return false;
+                }
+                JSONArray pageArr = booksObj.optJSONArray("page");
+                com.onyx.yandexbooks.core.diag.DiagLogger.i(TAG, "reconcile UserLibrary(" + state + ") pass=" + pass
+                        + " pageLen=" + (pageArr != null ? pageArr.length() : -1));
+                if (pageArr == null || pageArr.length() == 0) {
+                    return true;
+                }
+                for (int i = 0; i < pageArr.length(); i++) {
+                    JSONObject item = pageArr.optJSONObject(i);
+                    if (item == null) continue;
+                    String tn = item.optString("__typename", "");
+                    if ("TextBook".equals(tn) || "TextSerial".equals(tn)) {
+                        Book parsed = parseGraphQlTextBookSnippet(item);
+                        if (parsed == null || parsed.getUuid() == null || parsed.getUuid().isEmpty()) continue;
+                        if (snapshotUuidsOut != null) snapshotUuidsOut.add(parsed.getUuid());
+                        Book existing = db.getBookByUuid(parsed.getUuid());
+                        if (existing != null) {
+                            String curShelf = existing.getShelfType() != null ? existing.getShelfType() : "to_read";
+                            if ("pending".equals(existing.getLocalStatus()) || "removed".equals(curShelf) || existing.isUserBook()) {
+                                continue;
+                            }
+                            String targetShelf = curShelf;
+                            if ("done".equals(parsed.getShelfType()) && !"done".equals(curShelf)) {
+                                targetShelf = "done";
+                            } else if (isOpenedState && "to_read".equals(curShelf)) {
+                                targetShelf = "reading";
+                            } else if ("reading".equals(parsed.getShelfType()) && "to_read".equals(curShelf)) {
+                                targetShelf = "reading";
+                            }
+                            boolean shelfChanged = !targetShelf.equals(curShelf);
+                            boolean pctHigher = parsed.getPercent() > existing.getPercent() + 0.01;
+                            if (shelfChanged || pctHigher) {
+                                Book deltaCopy = copyBookForDeltaUpdate(existing);
+                                deltaCopy.setShelfType(targetShelf);
+                                if ("done".equals(targetShelf)) {
+                                    deltaCopy.setPercent(100.0);
+                                } else if (pctHigher) {
+                                    deltaCopy.setPercent(parsed.getPercent());
+                                }
+                                if (db.applyRemoteLibraryCardWithConflictRulesTracked(deltaCopy, false)) {
+                                    appliedOut.incrementAndGet();
+                                }
+                            }
+                        } else {
+                            if (isOpenedState && !"done".equals(parsed.getShelfType())) {
+                                parsed.setShelfType("reading");
+                            } else if ("series".equals(parsed.getShelfType())) {
+                                parsed.setShelfType("to_read");
+                            }
+                            Book target = parsed;
+                            if (detailFetchCountInOut[0] < detailFetchLimit) {
+                                detailFetchCountInOut[0]++;
+                                BookLookupResult lr = fetchBookDetailsForRecoverySync(parsed.getUuid());
+                                if (lr.book != null && lr.book.getUuid() != null && !lr.book.getUuid().isEmpty()) {
+                                    target = lr.book;
+                                    boolean hasCard = target.getLibraryCardId() != null
+                                            && !target.getLibraryCardId().isEmpty()
+                                            && !target.getLibraryCardId().equals(target.getUuid());
+                                    if ("done".equals(parsed.getShelfType())) {
+                                        target.setShelfType("done");
+                                        target.setPercent(100.0);
+                                    } else if (isOpenedState && "to_read".equals(target.getShelfType())) {
+                                        target.setShelfType("reading");
+                                    } else if (!hasCard && "reading".equals(parsed.getShelfType())) {
+                                        target.setShelfType("reading");
+                                    }
+                                    if (parsed.getPercent() > target.getPercent()) {
+                                        target.setPercent(parsed.getPercent());
+                                    }
+                                }
+                            }
+                            if (db.applyRemoteLibraryCardWithConflictRulesTracked(target, false)) {
+                                appliedOut.incrementAndGet();
+                            }
+                        }
+                    } else if ("AudioBook".equals(tn)) {
+                        JSONObject bObj = item.optJSONObject("book");
+                        String abUuid = bObj != null ? optCleanString(bObj, "uuid") : "";
+                        if (!abUuid.isEmpty() && checkedAudioUuids.add(abUuid)) {
+                            JSONObject pr = item.optJSONObject("progress");
+                            boolean fin = pr != null && pr.optBoolean("finished", false);
+                            double audioPct = normalizeGraphQlProgressPercent(
+                                    pr != null ? pr.optDouble("progress", 0.0) : 0.0, fin);
+                            String audioShelf = fin ? "done" : ((isOpenedState || audioPct > 0.01) ? "reading" : "to_read");
+                            int resCount = applyLinkedAudioBookToTextStoreSync(
+                                    db, abUuid, null, audioShelf, audioPct, 0L,
+                                    snapshotUuidsOut, detailFetchCountInOut, detailFetchLimit, null);
+                            if (resCount > 0) {
+                                appliedOut.addAndGet(resCount);
+                            }
+                        }
+                    }
+                }
+                String nextCursor = optCleanString(booksObj, "cursor");
+                if (nextCursor.isEmpty() || nextCursor.equals(cursor)) {
+                    return true;
+                }
+                cursor = nextCursor;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
-     * Дополнительная сверка библиотеки через GraphQL UserLibraryCards (TextBook + TextSerial) и REST /profile/library_cards.
+     * Дополнительная сверка библиотеки через REST /profile/library_cards, /audio_cards,
+     * GraphQL UserLibraryCards (или fallback UserLibrary OPENED+ALL) и GetContentsFromTimestamp(1970).
      */
     private int reconcileLibraryFromProfileAndGraphQlSync(
             com.onyx.yandexbooks.core.sync.SyncLibraryStore db,
@@ -7064,7 +7384,7 @@ public class YandexBooksApiClient {
             return 0;
         }
         long epoch = currentAuthEpoch();
-        int applied = 0;
+        java.util.concurrent.atomic.AtomicInteger appliedCounter = new java.util.concurrent.atomic.AtomicInteger(0);
         boolean restCardsComplete = false;
         boolean gqlCardsComplete = false;
         // 0. Сверяем счётчики профиля /profile/counters (без ПДн — только числа)
@@ -7096,7 +7416,7 @@ public class YandexBooksApiClient {
                     if (b == null || b.getUuid() == null || b.getUuid().isEmpty()) continue;
                     if (snapshotUuidsOut != null) snapshotUuidsOut.add(b.getUuid());
                     if (db.applyRemoteLibraryCardWithConflictRulesTracked(b, false)) {
-                        applied++;
+                        appliedCounter.incrementAndGet();
                     }
                 }
                 if (stats[0] == 0 || (stats[1] == 0 && stats[3] == 0)) {
@@ -7110,8 +7430,15 @@ public class YandexBooksApiClient {
             }
         }
 
-        // 2. GraphQL UserLibraryCards (TextBook + TextSerial с витрины «Мои книги»)
+        // 2. REST /audio_cards -> сначала забираем авторитетные state="listening"/accessed_at/progress и заполняем checkedAudioUuids
+        java.util.Set<String> checkedAudioUuids = new java.util.HashSet<>();
+        int[] detailFetchCount = new int[]{0};
+        final int detailFetchLimit = 80;
+        appliedCounter.addAndGet(syncAudioCardsDeltaSync(db, snapshotUuidsOut, checkedAudioUuids, true));
+
+        // 3. GraphQL UserLibraryCards (TextBook + TextSerial + AudioBook с витрины «Мои книги»)
         String cursor = "";
+        int gqlV2CardsSeen = 0;
         for (int pass = 0; pass < 60; pass++) {
             if (!isEpochActive(epoch)) break;
             try {
@@ -7147,6 +7474,7 @@ public class YandexBooksApiClient {
                 for (int i = 0; i < pageArr.length(); i++) {
                     JSONObject card = pageArr.optJSONObject(i);
                     if (card == null) continue;
+                    gqlV2CardsSeen++;
                     String cardUuid = optCleanString(card, "uuid");
                     String status = optCleanString(card, "status").toUpperCase(Locale.US);
                     boolean isFinished = card.optBoolean("isFinished", false);
@@ -7158,6 +7486,19 @@ public class YandexBooksApiClient {
                         JSONObject item = items.optJSONObject(j);
                         if (item == null) continue;
                         String tn = item.optString("__typename", "");
+                        if ("AudioBook".equals(tn)) {
+                            JSONObject bObj = item.optJSONObject("book");
+                            String abUuid = bObj != null ? optCleanString(bObj, "uuid") : "";
+                            if (!abUuid.isEmpty() && checkedAudioUuids.add(abUuid)) {
+                                String audioShelf = (isFinished || "FINISHED".equals(status)) ? "done"
+                                        : ("IN_PROGRESS".equals(status) ? "reading" : "to_read");
+                                int resCount = applyLinkedAudioBookToTextStoreSync(
+                                        db, abUuid, null, audioShelf, cardPct, updatedMs,
+                                        snapshotUuidsOut, detailFetchCount, detailFetchLimit, null);
+                                if (resCount > 0) appliedCounter.addAndGet(resCount);
+                            }
+                            continue;
+                        }
                         if (!"TextBook".equals(tn) && !"TextSerial".equals(tn)) continue;
                         Book parsed = parseGraphQlTextBookSnippet(item);
                         if (parsed == null || parsed.getUuid() == null || parsed.getUuid().isEmpty()) continue;
@@ -7174,7 +7515,7 @@ public class YandexBooksApiClient {
                         }
                         if (snapshotUuidsOut != null) snapshotUuidsOut.add(parsed.getUuid());
                         if (db.applyRemoteLibraryCardWithConflictRulesTracked(parsed, false)) {
-                            applied++;
+                            appliedCounter.incrementAndGet();
                         }
                     }
                 }
@@ -7189,16 +7530,28 @@ public class YandexBooksApiClient {
             }
         }
 
-        // 3. REST /audio_cards -> подтягиваем текстовые издания (linked_book_uuids) для аудиокарточек пользователя
-        java.util.Set<String> checkedAudioUuids = new java.util.HashSet<>();
-        int detailFetchCount = 0;
-        applied += syncAudioCardsDeltaSync(db, snapshotUuidsOut, checkedAudioUuids, true);
+        // 3b. Рабочий fallback UserLibrary(OPENED, ALL), если сервер вернул пустой UserLibraryCards
+        if (gqlV2CardsSeen == 0 && isEpochActive(epoch)) {
+            String login = fetchProfileAndLoginSync(false);
+            if (login == null || login.trim().isEmpty()) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "reconcile UserLibrary skipped: login unavailable");
+                gqlCardsComplete = false;
+            } else {
+                boolean openedOk = reconcileUserLibraryByStateSync(
+                        db, login, "OPENED", snapshotUuidsOut, checkedAudioUuids,
+                        detailFetchCount, detailFetchLimit, appliedCounter);
+                boolean allOk = reconcileUserLibraryByStateSync(
+                        db, login, "ALL", snapshotUuidsOut, checkedAudioUuids,
+                        detailFetchCount, detailFetchLimit, appliedCounter);
+                gqlCardsComplete = openedOk && allOk;
+            }
+        }
 
         // 4. GraphQL GetContentsFromTimestamp(1970): добираем книги с progress.inLibrary=true, отсутствующие в REST
         String cftCursor = "";
         int cftAdded = 0;
         for (int pass = 0; pass < 30; pass++) {
-            if (!isEpochActive(epoch) || detailFetchCount >= 80) break;
+            if (!isEpochActive(epoch) || detailFetchCount[0] >= detailFetchLimit) break;
             try {
                 JSONObject cftReq = GraphQLQueries.buildGetContentsFromTimestampBody(cftCursor, "1970-01-01T00:00:00.000Z");
                 String cftStr = executeGraphQLWithFallbackSync(cftReq);
@@ -7223,42 +7576,47 @@ public class YandexBooksApiClient {
                     if (u.isEmpty()) continue;
                     if ("TextBook".equals(tn) || "TextSerial".equals(tn)) {
                         if (snapshotUuidsOut != null && snapshotUuidsOut.contains(u)) continue;
-                        if (detailFetchCount >= 80) break;
-                        detailFetchCount++;
+                        if (detailFetchCount[0] >= detailFetchLimit) break;
+                        detailFetchCount[0]++;
                         BookLookupResult lr = fetchBookDetailsForRecoverySync(u);
                         Book tb = lr.book;
                         if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
+                        JSONObject doc = "TextSerial".equals(tn)
+                                ? (it.optJSONObject("currentEpisode") != null ? it.optJSONObject("currentEpisode").optJSONObject("document") : it.optJSONObject("document"))
+                                : it.optJSONObject("document");
+                        JSONObject curPos = doc != null ? doc.optJSONObject("currentPosition") : null;
+                        long readAtMs = curPos != null ? ServerTimeClock.parseIso8601ToEpochMs(optCleanString(curPos, "readAt")) : 0L;
+                        if (readAtMs > tb.getUpdatedAtMs()) tb.setUpdatedAtMs(readAtMs);
+                        if (readAtMs > tb.getLastReadTimestamp()) tb.setLastReadTimestamp(readAtMs);
                         if (tb.getLibraryCardId() == null || tb.getLibraryCardId().isEmpty()) {
                             boolean fin = pr.optBoolean("finished", false);
-                            double pct = pr.optDouble("progress", 0.0);
+                            double pct = normalizeGraphQlProgressPercent(pr.optDouble("progress", 0.0), fin);
                             if (fin) {
                                 tb.setShelfType("done");
                                 tb.setPercent(100.0);
                             } else if (pct > 0.0) {
                                 tb.setShelfType("reading");
+                                if (pct > tb.getPercent()) tb.setPercent(pct);
                             }
                         }
                         if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
                         if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
-                            applied++;
+                            appliedCounter.incrementAndGet();
                             cftAdded++;
                         }
-                    } else if ("AudioBook".equals(tn) && checkedAudioUuids.add(u) && detailFetchCount < 80) {
-                        detailFetchCount++;
-                        List<String> linked = fetchLinkedTextBookUuidsForAudiobookSync(u, null);
-                        for (int li = 0; li < linked.size(); li++) {
-                            String lu = linked.get(li);
-                            if (lu == null || lu.isEmpty() || (snapshotUuidsOut != null && snapshotUuidsOut.contains(lu))) continue;
-                            if (detailFetchCount >= 80) break;
-                            detailFetchCount++;
-                            BookLookupResult lr = fetchBookDetailsForRecoverySync(lu);
-                            Book tb = lr.book;
-                            if (tb == null || tb.getUuid() == null || tb.getUuid().isEmpty()) continue;
-                            if (snapshotUuidsOut != null) snapshotUuidsOut.add(tb.getUuid());
-                            if (db.applyRemoteLibraryCardWithConflictRulesTracked(tb, false)) {
-                                applied++;
-                                cftAdded++;
-                            }
+                    } else if ("AudioBook".equals(tn) && checkedAudioUuids.add(u) && detailFetchCount[0] < detailFetchLimit) {
+                        boolean fin = pr.optBoolean("finished", false);
+                        double audioPct = normalizeGraphQlProgressPercent(pr.optDouble("progress", 0.0), fin);
+                        JSONObject doc = it.optJSONObject("document");
+                        JSONObject curPos = doc != null ? doc.optJSONObject("currentPosition") : null;
+                        long listenedAtMs = curPos != null ? ServerTimeClock.parseIso8601ToEpochMs(optCleanString(curPos, "listenedAt")) : 0L;
+                        String audioShelf = fin ? "done" : (audioPct > 0.01 ? "reading" : "to_read");
+                        int resCount = applyLinkedAudioBookToTextStoreSync(
+                                db, u, null, audioShelf, audioPct, listenedAtMs,
+                                snapshotUuidsOut, detailFetchCount, detailFetchLimit, null);
+                        if (resCount > 0) {
+                            appliedCounter.addAndGet(resCount);
+                            cftAdded += resCount;
                         }
                     }
                 }
@@ -7273,7 +7631,7 @@ public class YandexBooksApiClient {
         if (cleanOut != null && cleanOut.length > 0) {
             cleanOut[0] = restCardsComplete && gqlCardsComplete && isEpochActive(epoch);
         }
-        return applied;
+        return appliedCounter.get();
     }
 
     /**

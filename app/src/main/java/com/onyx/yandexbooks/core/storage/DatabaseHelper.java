@@ -2667,6 +2667,15 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 if (remoteBook.getSeriesTotal() > 0) cv.put("series_total", remoteBook.getSeriesTotal());
                 if (remoteBook.getAuthorUuids() != null && !remoteBook.getAuthorUuids().isEmpty()) cv.put("author_uuids", remoteBook.getAuthorUuids());
                 if (remoteBook.getAddedAtMs() > 0) cv.put("added_at", remoteBook.getAddedAtMs());
+                if (remoteBook.getLinkedAudioUuid() != null && !remoteBook.getLinkedAudioUuid().isEmpty()) {
+                    cv.put("linked_audio_uuid", remoteBook.getLinkedAudioUuid());
+                }
+                if (remoteBook.getAudioUpdatedAt() > local.getAudioUpdatedAt()
+                        || (remoteBook.getAudioPercent() > local.getAudioPercent()
+                            && remoteBook.getAudioUpdatedAt() >= local.getAudioUpdatedAt())) {
+                    cv.put("audio_percent", remoteBook.getAudioPercent());
+                    cv.put("audio_updated_at", Math.max(remoteBook.getAudioUpdatedAt(), local.getAudioUpdatedAt()));
+                }
                 if (remoteFurther) {
                     long winTs = Math.max(remoteBook.getUpdatedAtMs(), remoteBook.getLastReadTimestamp());
                     cv.put("shelf_type", remoteBook.getShelfType());
@@ -2729,12 +2738,18 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 }
                 boolean shelfMismatch = hasRemoteShelfMismatchRequiringReconcile(
                         local.getShelfType(), remoteBook.getShelfType());
+                boolean audioMetaUpdated = (remoteBook.getLinkedAudioUuid() != null && !remoteBook.getLinkedAudioUuid().isEmpty()
+                        && (local.getLinkedAudioUuid() == null || local.getLinkedAudioUuid().isEmpty()))
+                        || (remoteBook.getAudioUpdatedAt() > local.getAudioUpdatedAt())
+                        || (remoteBook.getAudioPercent() > local.getAudioPercent()
+                            && remoteBook.getAudioUpdatedAt() >= local.getAudioUpdatedAt());
                 if (hasUnsyncedLocal) {
                     saveOrUpdateBookInternal(db, remoteBook, null);
                     changed = true;
                 } else if (local.getChangesCount() != remoteBook.getChangesCount()
                         || remoteBook.getChangesCount() == 0L
-                        || shelfMismatch) {
+                        || shelfMismatch
+                        || audioMetaUpdated) {
                     remoteBook.setLocalStatus("updated");
                     long[] resetState = getBookResetOverrideStateInternal(db, remoteBook.getUuid());
                     long resetTs = resetState[0];
@@ -2773,7 +2788,12 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         boolean corruptedPercent = (remoteBook.getPercent() >= 99.0
                                 && parsedCh == 0
                                 && !"done".equals(remoteBook.getShelfType()));
-                        boolean applyProgressFields = !corruptedPercent && remoteTsFresherOrEqual;
+                        boolean remoteHasNoProgressOverLocal = "reading".equals(remoteBook.getShelfType())
+                                && !"done".equals(local.getShelfType())
+                                && remoteBook.getPercent() <= 0.01
+                                && (remoteBook.getCfi() == null || remoteBook.getCfi().isEmpty())
+                                && (local.getPercent() > 0.01 || (local.getCfi() != null && !local.getCfi().isEmpty()));
+                        boolean applyProgressFields = !corruptedPercent && remoteTsFresherOrEqual && !remoteHasNoProgressOverLocal;
                         ContentValues cv = new ContentValues();
                         boolean isProtectedUserBook = local.isUserBook() || "user_books".equals(local.getShelfType());
                         if (!corruptedPercent) {
@@ -2813,6 +2833,13 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                         if (remoteBook.getSeriesTotal() > 0) cv.put("series_total", remoteBook.getSeriesTotal());
                         if (remoteBook.getAuthorUuids() != null && !remoteBook.getAuthorUuids().isEmpty()) cv.put("author_uuids", remoteBook.getAuthorUuids());
                         if (remoteBook.getAddedAtMs() > 0) cv.put("added_at", remoteBook.getAddedAtMs());
+                        if (remoteBook.getLinkedAudioUuid() != null && !remoteBook.getLinkedAudioUuid().isEmpty()) {
+                            cv.put("linked_audio_uuid", remoteBook.getLinkedAudioUuid());
+                        }
+                        if (audioMetaUpdated) {
+                            cv.put("audio_percent", remoteBook.getAudioPercent());
+                            cv.put("audio_updated_at", Math.max(remoteBook.getAudioUpdatedAt(), local.getAudioUpdatedAt()));
+                        }
                         cv.put("local_status", "updated");
                         db.update("books", cv, "uuid = ?", new String[]{remoteBook.getUuid()});
 
@@ -2847,7 +2874,34 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                             bpCv.put("read_at_ms", progTs);
                             bpCv.put("source", "REMOTE_REST");
                             db.insertWithOnConflict("books_progress", null, bpCv, SQLiteDatabase.CONFLICT_REPLACE);
+                        } else if (audioMetaUpdated) {
+                            ContentValues aProgCv = new ContentValues();
+                            if (remoteBook.getLinkedAudioUuid() != null && !remoteBook.getLinkedAudioUuid().isEmpty()) {
+                                aProgCv.put("linked_audio_uuid", remoteBook.getLinkedAudioUuid());
+                            }
+                            aProgCv.put("audio_percent", remoteBook.getAudioPercent());
+                            aProgCv.put("audio_updated_at", Math.max(remoteBook.getAudioUpdatedAt(), local.getAudioUpdatedAt()));
+                            db.update("progress", aProgCv, "book_uuid = ?", new String[]{remoteBook.getUuid()});
                         }
+                    } else if (!resetPending && audioMetaUpdated && local.getChangesCount() > 0L
+                            && local.getChangesCount() == remoteBook.getChangesCount() && !shelfMismatch) {
+                        ContentValues aCv = new ContentValues();
+                        if (remoteBook.getLinkedAudioUuid() != null && !remoteBook.getLinkedAudioUuid().isEmpty()) {
+                            aCv.put("linked_audio_uuid", remoteBook.getLinkedAudioUuid());
+                        }
+                        aCv.put("audio_percent", remoteBook.getAudioPercent());
+                        aCv.put("audio_updated_at", Math.max(remoteBook.getAudioUpdatedAt(), local.getAudioUpdatedAt()));
+                        if (remoteBook.getUpdatedAtMs() > local.getUpdatedAtMs()) {
+                            aCv.put("updated_at", remoteBook.getUpdatedAtMs());
+                        }
+                        db.update("books", aCv, "uuid = ?", new String[]{remoteBook.getUuid()});
+                        ContentValues aProgCv = new ContentValues();
+                        if (remoteBook.getLinkedAudioUuid() != null && !remoteBook.getLinkedAudioUuid().isEmpty()) {
+                            aProgCv.put("linked_audio_uuid", remoteBook.getLinkedAudioUuid());
+                        }
+                        aProgCv.put("audio_percent", remoteBook.getAudioPercent());
+                        aProgCv.put("audio_updated_at", Math.max(remoteBook.getAudioUpdatedAt(), local.getAudioUpdatedAt()));
+                        db.update("progress", aProgCv, "book_uuid = ?", new String[]{remoteBook.getUuid()});
                     } else {
                         saveOrUpdateBookInternal(db, remoteBook, null);
                     }
@@ -3305,6 +3359,12 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 ContentValues bCv = new ContentValues();
                 if (finished && !"to_read".equals(curBook.getShelfType())) {
                     bCv.put("shelf_type", "done");
+                } else if (!finished && pct > 0.01
+                        && "to_read".equals(curBook.getShelfType())
+                        && !curBook.isUserBook()
+                        && resetOverrideTs <= 0L
+                        && (curBook.getUpdatedAtMs() <= 0L || remoteReadAtMs >= curBook.getUpdatedAtMs())) {
+                    bCv.put("shelf_type", "reading");
                 }
                 if (remoteReadAtMs > 0) bCv.put("updated_at", remoteReadAtMs);
                 if (bCv.size() > 0) db.update("books", bCv, "uuid = ?", new String[]{bookUuid});
