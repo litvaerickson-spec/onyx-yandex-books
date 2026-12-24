@@ -205,10 +205,10 @@ def render_code_block_epub(lang: str, code_lines: List[str], anchor_map: Dict[st
     joined = "\n".join(code_lines)
     if lang == "mermaid":
         items = [
-            ("Экран 1: Авторизация", "Вход на этом устройстве (встроенный браузер), облачный мост ntfy.sh с QR, локальный Wi-Fi (:8888), файл или ручной токен."),
-            ("Экран 2: Библиотека", "5 широких вкладок Читаю, В планах, Прочитано, Каталог и Поиск; кнопка «Меню» (включая «Мои файлы») и переключение режима чтения (Lite / NeoReader / AlReader / Выбор)."),
-            ("Диалоги библиотеки", "Окно «О книге», «Внешний вид и интерфейс ПО», «Скачать полку», «Архив версий», «О программе / Сообщить об ошибке» и встроенное «Руководство читателя (EPUB)»."),
-            ("Экран 3: Модуль чтения Lite", "Холст книги, центральное меню управления, вкладки «Содержание» (оглавление / закладки / цитаты), «Прогресс», «Формат» и конструктор сетки 3×3."),
+            ("1. Вход в аккаунт", "Встроенный браузер на самом ридере, QR-код через смартфон, локальный Wi-Fi, файл с ключом или ручной ввод."),
+            ("2. Главный экран библиотеки", "4 верхние вкладки: «Читаю», «Мои книги», «Каталог» и «Поиск»; кнопка «Меню» и выбор программы чтения (Lite / NeoReader / AlReader / Выбор)."),
+            ("3. Раздел «Мои книги» и окна меню", "10 разделов библиотеки, окно «О книге», «Статистика чтения», «Внешний вид и интерфейс ПО», «Скачать полку», «Архив версий и откат ПО», «О программе / Сообщить об ошибке» и встроенное руководство."),
+            ("4. Чтение книги", "Страница книги, центральное меню управления, «Содержание» (оглавление, закладки, цитаты), «Прогресс», «Формат» и сетка касаний 3×3."),
         ]
         out = ['<p class="block-label"><strong>Схема переходов между экранами:</strong></p>', "<ul>"]
         for title, desc in items:
@@ -218,29 +218,29 @@ def render_code_block_epub(lang: str, code_lines: List[str], anchor_map: Dict[st
 
     if "Вход в Яндекс Книги" in joined:
         return (
-            '<p class="block-label"><strong>Компоновка экрана входа (сверху вниз):</strong></p>'
+            '<p class="block-label"><strong>Как устроен экран входа (сверху вниз):</strong></p>'
             "<ul>"
             "<li><strong>Верхняя кнопка:</strong> <code>1. Войти на этом устройстве (Яндекс ID)</code>.</li>"
-            "<li><strong>Центр экрана:</strong> QR-код, статус локального Wi-Fi (<code>http://&lt;IP&gt;:8888</code>) и адрес облачного моста <code>ntfy.sh</code>.</li>"
+            "<li><strong>Центр экрана:</strong> QR-код, адрес для локального Wi-Fi (<code>http://&lt;IP&gt;:8888</code>) и ссылка для входа со смартфона.</li>"
             "<li><strong>Нижний ряд кнопок:</strong> <code>Из файла</code> · <code>Ввести токен</code> · <code>Повтор</code>.</li>"
             "</ul>"
         )
-    if "Читаю(N)" in joined:
+    if "Мои книги" in joined and "Каталог" in joined and "Поиск" in joined:
         return (
-            '<p class="block-label"><strong>Компоновка экрана библиотеки (сверху вниз):</strong></p>'
+            '<p class="block-label"><strong>Как устроен главный экран (сверху вниз):</strong></p>'
             "<ul>"
-            "<li><strong>Шапка:</strong> название <code>Яндекс Книги Lite</code>, переключатель режима чтения (<code>Lite</code>), кнопка <code>Обновить</code> (при выходе релиза) и кнопка <code>Меню</code>.</li>"
-            "<li><strong>Вкладки полок:</strong> <code>Читаю</code>, <code>В планах</code>, <code>Прочит.</code>, <code>Каталог</code>, <code>Поиск</code> (раздел <code>Мои файлы</code> доступен через <code>Меню</code>).</li>"
-            "<li><strong>Список карточек:</strong> обложка, название, автор, шкала прогресса и кнопки <code>Читать</code> / <code>О книге</code>.</li>"
-            "<li><strong>Нижняя строка:</strong> счётчик полки и версия слева, кнопки <code>&lt; Стр</code> / <code>Стр &gt;</code> справа.</li>"
+            "<li><strong>Верхняя строка:</strong> название <code>Яндекс Книги Lite</code>, выбор программы чтения (<code>Lite</code>), кнопка <code>Обновить</code> (появляется при выходе новой версии) и <code>Меню</code>.</li>"
+            "<li><strong>4 вкладки:</strong> <code>Читаю</code> · <code>Мои книги</code> · <code>Каталог</code> · <code>Поиск</code>.</li>"
+            "<li><strong>Список книг:</strong> обложка, название, автор, шкала прогресса и кнопки <code>Читать</code> / <code>О книге</code>.</li>"
+            "<li><strong>Нижняя строка:</strong> счётчик и версия слева, кнопки <code>&lt; Стр</code> и <code>Стр &gt;</code> справа.</li>"
             "</ul>"
         )
     if "Название читаемой книги" in joined:
         return (
-            '<p class="block-label"><strong>Компоновка панелей модуля чтения (по тапу в центр):</strong></p>'
+            '<p class="block-label"><strong>Как устроены панели при чтении (нажмите в центр страницы):</strong></p>'
             "<ul>"
-            "<li><strong>Верхняя панель:</strong> возврат в библиотеку <code>&lt;</code>, название книги, очистка экрана <code>Сброс</code> и кнопка скрытия меню <code>X</code>.</li>"
-            "<li><strong>Навигатор внизу:</strong> текущая глава с кнопками глав <code>&lt;&lt;</code> / <code>&gt;&gt;</code>, ползунок страниц с кнопками <code>&lt;</code> / <code>&gt;</code> и счётчиком.</li>"
+            "<li><strong>Верхняя строка:</strong> возврат в библиотеку <code>&lt;</code>, название книги, <code>Сброс</code> (очистка экрана) и <code>X</code> (скрыть меню).</li>"
+            "<li><strong>Навигация внизу:</strong> текущая глава с кнопками <code>&lt;&lt;</code> / <code>&gt;&gt;</code>, ползунок страниц с кнопками <code>&lt;</code> / <code>&gt;</code> и счётчиком.</li>"
             "<li><strong>Нижние вкладки:</strong> <code>Содержание</code> · <code>Прогресс</code> · <code>Формат</code>.</li>"
             "</ul>"
         )
@@ -252,17 +252,18 @@ def render_code_block_epub(lang: str, code_lines: List[str], anchor_map: Dict[st
 def render_code_block_pdf(lang: str, code_lines: List[str]) -> str:
     joined = "\n".join(code_lines)
     if lang == "mermaid":
+        ver = read_version()
         return (
             '<div class="diagram-card">'
-            '<div class="diagram-title">Схема экранов и навигации v2.0.8</div>'
+            f'<div class="diagram-title">Схема экранов и навигации v{html.escape(ver)}</div>'
             '<div class="flow-grid">'
-            '<div class="flow-node"><strong>1. Авторизация</strong><span>AuthActivity / AuthWebViewActivity</span></div>'
+            '<div class="flow-node"><strong>1. Вход в аккаунт</strong><span>На самом ридере, по QR-коду, Wi-Fi или из файла</span></div>'
             '<div class="flow-arrow">→</div>'
-            '<div class="flow-node"><strong>2. Библиотека</strong><span>MainActivity (6 вкладок + 10 пунктов Меню)</span></div>'
+            '<div class="flow-node"><strong>2. Библиотека</strong><span>4 вкладки, 10 разделов «Мои книги» и 9 пунктов «Меню»</span></div>'
             '<div class="flow-arrow">→</div>'
-            '<div class="flow-node"><strong>3. Модуль чтения</strong><span>ReaderActivity + Оглавление / Прогресс / Формат / 3×3</span></div>'
+            '<div class="flow-node"><strong>3. Чтение книги</strong><span>Содержание, Прогресс, Формат (3 подвкладки) и сетка 3×3</span></div>'
             "</div>"
-            '<div class="flow-sub">Из меню библиотеки также открываются: «О книге», «Внешний вид и интерфейс ПО», «Скачать полку», «Архив версий и откат» и «О программе / Сообщить об ошибке» (встроенное руководство EPUB, QR и отчёты).</div>'
+            '<div class="flow-sub">Из «Меню» также открываются: «Скачать полку», «Синхронизация», «Статистика чтения», «Внешний вид и интерфейс ПО», «Обновление ПО», «Архив версий и откат ПО» и «О программе / Сообщить об ошибке» (встроенное руководство).</div>'
             "</div>"
         )
     return f'<pre class="screen-box">{html.escape(joined)}</pre>'
