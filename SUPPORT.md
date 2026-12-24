@@ -7,7 +7,7 @@
 1. **Поставьте звезду (Star) на GitHub:** [репозиторий onyx-yandex-books](https://github.com/litvaerickson-spec/onyx-yandex-books) — это помогает другим владельцам ридеров находить проект.
 2. **Оставьте отзыв о вашем устройстве:** напишите модель вашего Onyx Boox / Bigme и впечатления от работы в теме обсуждения: [GitHub Discussions #1](https://github.com/litvaerickson-spec/onyx-yandex-books/discussions/1).
 3. **Сообщайте об ошибках:**
-   - прямо из приложения: **Меню → О программе / Сообщить об ошибке → Сообщить об ошибке** (анонимный технический лог без логина и списка книг с коротким кодом `#RPT-XXXX`),
+   - прямо из приложения: **Меню → О программе / Сообщить об ошибке → Сообщить об ошибке** (анонимный технический лог без логина и списка книг с коротким кодом `#RPT-XXXXXX`),
    - либо через [GitHub Issues](https://github.com/litvaerickson-spec/onyx-yandex-books/issues).
 
 ---

@@ -47,8 +47,16 @@ AVD_NAME=onyx_darwin7_api28 bash tools/emulator/run_emulator_e2e.sh
 ## Полная сквозная проверка всех функций и среды ART/Dalvik (`v2.0.6+`)
 
 В дополнение к базовой матрице [`e2e_verify.py`](e2e_verify.py) доступны углублённые сценарии:
-- **[`e2e_full_functional_verify.py`](e2e_full_functional_verify.py)** — проверяет кнопки `AuthActivity` и `AuthWebViewActivity`, все 6 вкладок `MainActivity`, поиск с `DPAD`, пагинацию полки, аппаратные клавиши без `VolumePanel`, сброс прогресса и перенос полок, масштабирование ОС (`100% -> 180% -> книга -> возврат -> 100%`), сноски `[12]`, локальные якоря `#anchor`, внешние ссылки, переходы по главам, иерархическое оглавление, полный CRUD закладок и цитат (прямое/обратное выделение и экспорт `.md`), настройки формата и очистку SQLite WAL при выходе на `Android 4.2.2` (`API 17`, `758x1024`) и `Android 9.0` (`API 28`, `1072x1448`).
+- **[`e2e_full_functional_verify.py`](e2e_full_functional_verify.py)** — проверяет кнопки `AuthActivity` и `AuthWebViewActivity`, 4 верхние вкладки `MainActivity` (`Читаю`, `Мои книги`, `Каталог`, `Поиск`), 10 разделов «Мои книги» (включая фильтры `Все / Хочу / Читаю / Законч.`, сортировку, `Законченные`, `Подписки на авторов`, `Мои файлы`), поиск с `DPAD`, пагинацию полки, аппаратные клавиши без `VolumePanel`, сброс прогресса и перенос полок, масштабирование ОС (`100% -> 180% -> книга -> возврат -> 100%`), сноски `[12]`, локальные якоря `#anchor`, внешние ссылки, переходы по главам, иерархическое оглавление, полный CRUD закладок и цитат (прямое/обратное выделение и экспорт `.md`), настройки формата и очистку SQLite WAL при выходе на `Android 4.2.2` (`API 17`, `758x1024`) и `Android 9.0` (`API 28`, `1072x1448`).
 - **[`DeviceRuntimeHarness.java`](DeviceRuntimeHarness.java)** — запускается на реальном ART/Dalvik через `app_process` (`Step 7`), проверяет UTF-8 декодирование и таймауты сокетов `LocalAuthServer`, SemVer 2.0.0 в `AppUpdateManager`, `EpubParser` (DOM CFI `[id]`, OPF), `EpubFormatting` (`@media`, `<li><p>`, `#anchor`, суррогатные сущности), `TeXHyphenator` и CFI-утилиты `YandexBooksApiClient`.
 - **[`e2e_reader_deep_verify.py`](e2e_reader_deep_verify.py)** — углублённый тест вёрстки EPUB, ночного режима (по пиксельной яркости), сетки тап-зон `3×3` и ландшафтной ориентации.
+
+## Единый пайплайн контроля качества (`run_quality_gates.sh`)
+
+```bash
+bash tools/run_quality_gates.sh --fast     # Error Prone + NullAway + SpotBugs + 75 JUnit 5 + сборка APK + qa_arch_gate.py + verify_core_logic.py (102 теста)
+bash tools/run_quality_gates.sh --full     # То же + DeviceRuntimeHarness DEX + матрица из 5 AVD + verify_visual_golden.py (SSIM) + Jazzer fuzz
+bash tools/run_quality_gates.sh --release  # Полный набор + live API contract canary + Monkey stress
+```
 
 Подробное руководство для ИИ-агента: [`.agents/skills/onyx-emulator-testing/SKILL.md`](../../.agents/skills/onyx-emulator-testing/SKILL.md).
