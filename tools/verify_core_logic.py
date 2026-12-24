@@ -6808,7 +6808,9 @@ def test_ui_scope_and_forbidden_word():
 
     # Актуальное название полки «Хочу прочитать» вместо устаревшего «Ещё не читаю»
     ug = rd("docs/guides/user_guide.md")
-    for label, text in (("activity_main.xml", mx), ("MainActivity.java", ma), ("docs/guides/user_guide.md", ug)):
+    vj = rd("version.json")
+    rn = rd("RELEASE_NOTES.md")
+    for label, text in (("activity_main.xml", mx), ("MainActivity.java", ma), ("docs/guides/user_guide.md", ug), ("version.json", vj), ("RELEASE_NOTES.md", rn)):
         assert "Ещё не читаю" not in text and "Еще не читаю" not in text, f"Устаревшее название «Ещё не читаю» найдено в {label}"
         assert "Хочу прочитать" in text, f"Отсутствует «Хочу прочитать» в {label}"
     print("✅ Тест 100 (ровно 10 разделов в «Мои книги», сортировка, 0 лишних экранов и 0 запрещённых слов) успешно пройден!")
