@@ -1506,7 +1506,7 @@ def test_crash_prevention_null_callbacks_and_ui_button_contracts():
         "Позже",
         "NeoReader",
         "Ридер Lite",
-        "В планы",
+        "Хочу прочитать",
         "Читаю",
         "Прочитано",
         "Сбросить",
@@ -6805,6 +6805,12 @@ def test_ui_scope_and_forbidden_word():
                     assert "читалк" not in txt, f"Запрещённое слово в {os.path.join(dirpath, fn)}"
     for doc_rel in ("RELEASE_NOTES.md", "CHANGELOG.md", "CHECKSUMS.md", "version.json", "README.md", "docs/guides/user_guide.md"):
         assert "читалк" not in rd(doc_rel).lower(), f"Запрещённое слово в {doc_rel}"
+
+    # Актуальное название полки «Хочу прочитать» вместо устаревшего «Ещё не читаю»
+    ug = rd("docs/guides/user_guide.md")
+    for label, text in (("activity_main.xml", mx), ("MainActivity.java", ma), ("docs/guides/user_guide.md", ug)):
+        assert "Ещё не читаю" not in text and "Еще не читаю" not in text, f"Устаревшее название «Ещё не читаю» найдено в {label}"
+        assert "Хочу прочитать" in text, f"Отсутствует «Хочу прочитать» в {label}"
     print("✅ Тест 100 (ровно 10 разделов в «Мои книги», сортировка, 0 лишних экранов и 0 запрещённых слов) успешно пройден!")
 
 

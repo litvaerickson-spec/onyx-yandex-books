@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v2.1.0] - 2026-12-09
 
-**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 78`):** Переход на официальный протокол синхронизации Яндекс Книг v6.89 (`sync_state`, `ProgressUpdated` + очередь `books_reading`, калибровка времени `ServerTimeClock`, `SavingGate` на возврате из фона), SQLite v13, полка «Ещё не читаю», «Подписки на авторов» и сортировка библиотеки.
+**ПРЕ-РЕЛИЗ (PRE-RELEASE, `versionCode 78`):** Переход на официальный протокол синхронизации Яндекс Книг v6.89 (`sync_state`, `ProgressUpdated` + очередь `books_reading`, калибровка времени `ServerTimeClock`, `SavingGate` на возврате из фона), SQLite v13, полка «Хочу прочитать», «Подписки на авторов» и сортировка библиотеки.
 
 ### Added
 - **Калибровка времени и таймауты (`ServerTimeClock`, `ServerTimeInterceptor`, `HttpClientFactory`)**:
@@ -21,10 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - В `ProgressOutboxController` внедрены активный секундомер на `SystemClock.elapsedRealtime()`, 300-секундная ротация `sessionId`, пакетная отправка до 100 записей, экспоненциальный throttle при 5xx/GraphQL-ошибках (`60 -> 120 -> 240 -> 480 s`) и cooldown (`8 -> 4 -> 2 -> 1 s`).
   - `SyncOrchestrator` коалесцирует запросы (`triggerFullSync`, `triggerDirtyPush`, `triggerFlushUpdates` с дебаунсом `1000 ms`) и реагирует на восстановление Wi-Fi (`CONNECTIVITY_ACTION`).
 - **Разделы «Мои книги», авторы, серии и поведение ридера (`activity_main.xml`, `MainActivity`, `ReaderActivity`)**:
-  - Добавлены кнопка сортировки `btn_library_sort`, полка **`Ещё не читаю`**, раздел **`Подписки на авторов`** с карточкой автора (`PersonV2` + `SubscribeOnSource`/`UnsubscribeFromSource`), переименование своих полок (`PUT /api/v5/bookshelves/{uuid}`) и переключение серий на GraphQL `SeriesParts`.
+  - Добавлены кнопка сортировки `btn_library_sort`, полка **`Хочу прочитать`**, раздел **`Подписки на авторов`** с карточкой автора (`PersonV2` + `SubscribeOnSource`/`UnsubscribeFromSource`), переименование своих полок (`PUT /api/v5/bookshelves/{uuid}`) и переключение серий на GraphQL `SeriesParts`.
   - В `ReaderActivity`: дебаунс `1000 ms`, фоновая отправка каждые `60 s`, проверка серверного прогресса за `3 s` под `SavingGate` после паузы от `15 min`, и 4 автоперехода статуса (`MoveToInProgress`, `AutoAdd`, `ReopenFinished`, `EndOfBook`).
 
 ### Fixed
+- **Актуальное название полки «Хочу прочитать» (`activity_main.xml`, `MainActivity`, `user_guide.md`)**: во всём интерфейсе («Мои книги», фильтр в «Все книги», заголовок и подвал раздела, окно «О книге», пакетное скачивание, итоги синхронизации, уведомления) и в руководстве пользователя устаревшие подписи «Ещё не читаю», «Неначатые», «Ненач.» и «В планы» заменены на **«Хочу прочитать»** / **«Хочу»** в соответствии с актуальным названием в Яндекс Книгах; протокол обмена (`want_to_read` / `pending` / `to_read`) не менялся.
 - Исправлено удаление книги с пользовательской полки: переход с ошибочного `DELETE /api/v5/bookshelves/{uuid}/posts/{postUuid}` на `DELETE /api/v5/posts/{postUuid}`.
 - Добавлено самоисцеление `POST 422` (через `GET /books/{uuid}` -> `PUT`) и идемпотентный `DELETE 404`, а также глобальная реакция на `HTTP 401` и GraphQL `TOKEN_EXPIRED` через `AuthExpiredListener` (без автоочистки токена/БД и с сохранением ожидающего сигнала при смене экранов).
 - **Стабилизация и устранение гонок по итогам глубокого аудита (`v2.1.0`)**:

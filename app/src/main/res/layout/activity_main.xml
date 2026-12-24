@@ -182,7 +182,7 @@
         android:layout_height="1dp"
         android:background="@color/eink_black" />
 
-    <!-- Фильтры внутри вкладки «Все» (Все / Неначатые / Читаю / Законченные) -->
+    <!-- Фильтры внутри вкладки «Все» (Все / Хочу прочитать / Читаю / Законченные) -->
     <LinearLayout
         android:id="@+id/all_filter_bar_container"
         android:layout_width="match_parent"
@@ -221,7 +221,7 @@
             android:minHeight="0dp"
             android:minWidth="0dp"
             android:layout_weight="0.95"
-            android:text="Ненач. (0)"
+            android:text="Хочу (0)"
             android:textSize="9.5sp"
             android:textStyle="bold"
             android:singleLine="true"
@@ -567,7 +567,7 @@
                     android:id="@+id/my_books_btn_not_reading"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
-                    android:text="Ещё не читаю (0)"
+                    android:text="Хочу прочитать (0)"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:gravity="left|center_vertical"

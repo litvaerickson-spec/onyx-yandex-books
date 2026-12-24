@@ -248,7 +248,7 @@ def _match_api17_res_id(attrs, res_id_contains):
     if res_id_contains == "filter_all_btn":
         return text.startswith("Все (")
     if res_id_contains == "filter_toread_btn":
-        return text.startswith("Ненач.")
+        return text.startswith("Хочу")
     if res_id_contains == "filter_reading_btn":
         return text.startswith("Читаю (")
     if res_id_contains == "filter_done_btn":
@@ -848,7 +848,7 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
         raise AssertionError(f"Library sort button did not toggle label: stayed '{sort_txt_2}'")
     tap_node(sort_btn2, "Toggle library sort back to UPDATED_AT")
     time.sleep(0.4)
-    tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Ненач.")
+    tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Хочу")
     wait_for_node(text_contains="Книга В Планах", timeout=8)
     tap_node(find_node(dump_ui(), res_id_contains="filter_done_btn"), "Filter Законч.")
     wait_for_node(text_contains="Книга Завершена", timeout=8)
@@ -939,7 +939,7 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     if not details_btns:
         raise AssertionError("No 'О книге' button found on shelf!")
     tap_node(details_btns[0], "Book Details: О книге (Книга 1)")
-    wait_for_node(text_equals="В планы", clickable_only=True, timeout=6)
+    wait_for_node(text_equals="Хочу прочитать", clickable_only=True, timeout=6)
     tap_node(find_node(dump_ui(), text_equals="Закрыть", clickable_only=True), "Close Details 1")
     time.sleep(0.6)
 
@@ -947,7 +947,7 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
     tap_node(find_node(dump_ui(), res_id_contains="tab_done_btn"), "Switch to Мои книги")
     tap_node(wait_for_node(res_id_contains="my_books_btn_all", timeout=6)[1], "Hub -> Все книги (reset test)")
     wait_for_node(res_id_contains="filter_toread_btn", timeout=6)
-    tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Ненач.")
+    tap_node(find_node(dump_ui(), res_id_contains="filter_toread_btn"), "Filter Хочу")
     wait_for_node(text_contains="Книга В Планах", timeout=6)
     tap_node(find_all_nodes(dump_ui(), text_equals="О книге")[0], "Details on Книга В Планах")
     wait_for_node(text_equals="Сбросить", clickable_only=True, timeout=6)
