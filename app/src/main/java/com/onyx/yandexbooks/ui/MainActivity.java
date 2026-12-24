@@ -1329,7 +1329,7 @@ public class MainActivity extends Activity {
         String shelfName = (customLabel != null && !customLabel.isEmpty()) ? customLabel : "«Читаю»";
         String queryKey = getDbShelfKeyForCurrentView();
         if (customLabel == null || customLabel.isEmpty()) {
-            if ("all".equals(queryKey)) shelfName = "«Все книги»";
+            if ("all".equals(queryKey)) shelfName = "«Все»";
             else if ("all_reading".equals(queryKey)) shelfName = "«Все — Читаю»";
             else if ("all_to_read".equals(queryKey) || "to_read".equals(queryKey)) shelfName = "«Хочу прочитать»";
             else if ("all_done".equals(queryKey) || "done".equals(queryKey)) shelfName = "«Законченные»";
@@ -2586,7 +2586,7 @@ public class MainActivity extends Activity {
             return;
         }
         String title = "Читаю";
-        if ("all".equals(currentShelf)) title = "Все книги";
+        if ("all".equals(currentShelf)) title = "Все";
         else if ("to_read".equals(currentShelf)) title = "Хочу прочитать";
         else if ("done".equals(currentShelf)) title = "Законченные";
         else if ("downloaded".equals(currentShelf)) title = "На устройстве";
@@ -3604,7 +3604,7 @@ public class MainActivity extends Activity {
         btnDone.setBackgroundResource(isDone ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
         btnDone.setTextColor(isDone ? Color.WHITE : Color.BLACK);
         btnDone.setTypeface(null, Typeface.BOLD);
-        btnDone.setText(isDone ? "• Прочитано" : "Прочитано");
+        btnDone.setText(isDone ? "• Законченные" : "Законченные");
         btnDone.setPadding(0, 0, 0, 0);
         btnDone.setSingleLine(true);
     }
@@ -4344,7 +4344,7 @@ public class MainActivity extends Activity {
                 (dbBook != null && dbBook.getShelfType() != null) ? dbBook.getShelfType() : book.getShelfType()
         };
 
-        // Строка 2: Переключение разделов [ Читаю ] [ Хочу прочитать ] [ Прочитано ]
+        // Строка 2: Переключение разделов [ Читаю ] [ Хочу прочитать ] [ Законченные ]
         LinearLayout shelfRow = new LinearLayout(this);
         shelfRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams lpShelfRow = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, row2Height);
@@ -4357,7 +4357,7 @@ public class MainActivity extends Activity {
         btnShelfReading.setPadding(0, 0, 0, 0);
         btnShelfReading.setSingleLine(true);
         btnShelfReading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lpSR = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.78f);
+        LinearLayout.LayoutParams lpSR = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.76f);
         lpSR.setMargins(0, 0, (int) (2 * density), 0);
         btnShelfReading.setLayoutParams(lpSR);
 
@@ -4367,7 +4367,7 @@ public class MainActivity extends Activity {
         btnShelfToRead.setPadding(0, 0, 0, 0);
         btnShelfToRead.setSingleLine(true);
         btnShelfToRead.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lpST = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.38f);
+        LinearLayout.LayoutParams lpST = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.34f);
         lpST.setMargins((int) (2 * density), 0, (int) (2 * density), 0);
         btnShelfToRead.setLayoutParams(lpST);
 
@@ -4377,7 +4377,7 @@ public class MainActivity extends Activity {
         btnShelfDone.setPadding(0, 0, 0, 0);
         btnShelfDone.setSingleLine(true);
         btnShelfDone.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lpSD = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.98f);
+        LinearLayout.LayoutParams lpSD = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.12f);
         lpSD.setMargins((int) (2 * density), 0, 0, 0);
         btnShelfDone.setLayoutParams(lpSD);
 
@@ -4431,7 +4431,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if ("done".equals(curShelfRef[0]) && book.getPercent() >= 99.5) {
-                    EinkNotice.show(MainActivity.this, "Полка", "Книга уже в разделе «Прочитано».");
+                    EinkNotice.show(MainActivity.this, "Полка", "Книга уже в разделе «Законченные».");
                     return;
                 }
                 btnShelfDone.setEnabled(false);
@@ -4454,7 +4454,7 @@ public class MainActivity extends Activity {
                         curShelfRef[0] = "done";
                         updateShelfButtonStyles(btnShelfReading, btnShelfToRead, btnShelfDone, "done");
                         refreshProgressHeader.run();
-                        EinkNotice.show(MainActivity.this, "Полка", "«" + book.getTitle() + "» отмечена на 100% и перенесена в «Прочитано».");
+                        EinkNotice.show(MainActivity.this, "Полка", "«" + book.getTitle() + "» отмечена на 100% и перенесена в «Законченные».");
                         adapter.notifyDataSetChanged();
                     }
                 });
@@ -4962,7 +4962,7 @@ public class MainActivity extends Activity {
                                             sb.append("• Всего книг в библиотеке: ").append(summary.totalLibraryBooks).append("\n");
                                             sb.append("• Читаю: ").append(summary.readingCount)
                                               .append(" · Хочу прочитать: ").append(summary.toReadCount)
-                                              .append(" · Закончено: ").append(summary.doneCount).append("\n");
+                                              .append(" · Законченные: ").append(summary.doneCount).append("\n");
                                             sb.append("• Мои полки: ").append(summary.ownShelvesCount)
                                               .append(" · Серии: ").append(summary.followedSeriesCount)
                                               .append(" · Авторы: ").append(summary.followedAuthorsCount).append("\n");
@@ -5257,10 +5257,10 @@ public class MainActivity extends Activity {
         cachedFollowedAuthorsCount = dbHelper.getBooksCountByShelf("followed_authors");
 
         if (myBooksBtnReading != null) myBooksBtnReading.setText("Ещё читаю (" + readingCnt + ")");
-        if (myBooksBtnAll != null) myBooksBtnAll.setText("Все книги (" + allCnt + ")");
+        if (myBooksBtnAll != null) myBooksBtnAll.setText("Все (" + allCnt + ")");
         if (myBooksBtnNotReading != null) myBooksBtnNotReading.setText("Хочу прочитать (" + notReadingCnt + ")");
         if (myBooksBtnDone != null) myBooksBtnDone.setText("Законченные (" + doneCnt + ")");
-        if (myBooksBtnDownloaded != null) myBooksBtnDownloaded.setText("На устройстве — офлайн (" + downCnt + ")");
+        if (myBooksBtnDownloaded != null) myBooksBtnDownloaded.setText("На устройстве (" + downCnt + ")");
         if (myBooksBtnSeries != null) myBooksBtnSeries.setText("Серии книг (" + seriesCnt + ")");
         if (myBooksBtnOwnShelves != null) myBooksBtnOwnShelves.setText("Мои полки (" + cachedOwnShelvesCount + ")");
         if (myBooksBtnFollowedShelves != null) myBooksBtnFollowedShelves.setText("Слежу за полками (" + cachedFollowedShelvesCount + ")");

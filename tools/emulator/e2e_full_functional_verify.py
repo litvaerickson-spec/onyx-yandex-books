@@ -963,8 +963,8 @@ def step_3_main_tabs_search_pagination_card_dialog(args):
 
     # Test Move shelf on Книга В Планах -> Прочитано
     tap_node(find_all_nodes(dump_ui(), text_equals="О книге")[0], "Reopen Details")
-    wait_for_node(text_equals="Прочитано", clickable_only=True, timeout=6)
-    tap_node(find_node(dump_ui(), text_equals="Прочитано", clickable_only=True), "Move Книга В Планах -> Прочитано")
+    wait_for_node(text_equals="Законченные", clickable_only=True, timeout=6)
+    tap_node(find_node(dump_ui(), text_equals="Законченные", clickable_only=True), "Move Книга В Планах -> Законченные")
     time.sleep(0.8)
     dismiss_notices(include_close=False)
     close_det = find_node(dump_ui(), text_equals="Закрыть", clickable_only=True)

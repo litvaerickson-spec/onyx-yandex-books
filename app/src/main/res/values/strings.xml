@@ -5,9 +5,9 @@
     <string name="title_reader">Чтение</string>
     
     <!-- Вкладки полок -->
-    <string name="tab_reading">Читаю сейчас</string>
-    <string name="tab_to_read">Буду читать</string>
-    <string name="tab_done">Прочитано</string>
+    <string name="tab_reading">Читаю</string>
+    <string name="tab_to_read">Хочу прочитать</string>
+    <string name="tab_done">Законченные</string>
     
     <!-- Авторизация -->
     <string name="auth_qr_prompt">Отсканируйте QR-код смартфоном или перейдите на страницу ya.ru/device и введите код:</string>

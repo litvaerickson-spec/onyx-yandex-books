@@ -1508,7 +1508,7 @@ def test_crash_prevention_null_callbacks_and_ui_button_contracts():
         "Ридер Lite",
         "Хочу прочитать",
         "Читаю",
-        "Прочитано",
+        "Законченные",
         "Сбросить",
         "Скачать",
         "Удалить",

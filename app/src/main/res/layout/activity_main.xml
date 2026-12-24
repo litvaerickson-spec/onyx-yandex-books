@@ -550,10 +550,10 @@
                     android:layout_marginBottom="6dp" />
 
                 <Button
-                    android:id="@+id/my_books_btn_all"
+                    android:id="@+id/my_books_btn_not_reading"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
-                    android:text="Все книги (0)"
+                    android:text="Хочу прочитать (0)"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:gravity="left|center_vertical"
@@ -564,10 +564,10 @@
                     android:layout_marginBottom="6dp" />
 
                 <Button
-                    android:id="@+id/my_books_btn_not_reading"
+                    android:id="@+id/my_books_btn_all"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
-                    android:text="Хочу прочитать (0)"
+                    android:text="Все (0)"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:gravity="left|center_vertical"
@@ -595,7 +595,7 @@
                     android:id="@+id/my_books_btn_downloaded"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
-                    android:text="На устройстве — офлайн (0)"
+                    android:text="На устройстве (0)"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:gravity="left|center_vertical"
