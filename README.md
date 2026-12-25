@@ -1,9 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/banner_dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/banner_light.svg">
-    <img alt="Яндекс Книги Lite — нативный open-source клиент для E-Ink" src="docs/banner_light.svg" width="100%">
-  </picture>
+  <img src="docs/banner_light.svg#gh-light-mode-only" alt="Яндекс Книги Lite — нативный open-source клиент для E-Ink" width="100%">
+  <img src="docs/banner_dark.svg#gh-dark-mode-only" alt="Яндекс Книги Lite — нативный open-source клиент для E-Ink" width="100%">
 </p>
 
 <p align="center">
