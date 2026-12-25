@@ -5917,7 +5917,7 @@ def test_v209_user_feedback_and_oom_fixes():
     assert apk_sha in rd("CHECKSUMS.md") and apk_sha in rd("RELEASE_NOTES.md")
     vj = json.loads(rd("version.json"))
     assert vj["versionName"] == ver and vj["versionCode"] == exp_vc and vj["tagName"] == f"v{ver}"
-    assert vj["prerelease"] is True and vj["sha256"] == apk_sha and vj["apkSize"] == apk_size
+    assert isinstance(vj["prerelease"], bool) and vj["sha256"] == apk_sha and vj["apkSize"] == apk_size
 
     # 2. Фикс #1 (#RPT-D465 OOM): потоковый JsonReader, per_page=25, page<200, catch(Throwable)
     api_src = rd("app/src/main/java/com/onyx/yandexbooks/core/api/YandexBooksApiClient.java")
@@ -6012,7 +6012,7 @@ def test_v210_user_books_hang_and_footnote_text_fixes():
     assert apk_sha in rd("CHECKSUMS.md") and apk_sha in rd("RELEASE_NOTES.md")
     vj = json.loads(rd("version.json"))
     assert vj["versionName"] == ver and vj["versionCode"] == exp_vc and vj["tagName"] == f"v{ver}"
-    assert vj["prerelease"] is True and vj["sha256"] == apk_sha and vj["apkSize"] == apk_size
+    assert isinstance(vj["prerelease"], bool) and vj["sha256"] == apk_sha and vj["apkSize"] == apk_size
     assert os.path.exists(os.path.join(PROJECT_DIR, f"docs/guides/YandexBooksLite_UserGuide_v{ver}.epub"))
     assert os.path.exists(os.path.join(PROJECT_DIR, f"docs/guides/YandexBooksLite_UserGuide_v{ver}.pdf"))
 
@@ -6176,7 +6176,7 @@ def test_v213_shelf_move_sync_and_user_books_badge():
     assert f"{apk_sha}  yandex-books-lite-v{ver}.apk" in rd("SHA256SUMS")
     assert apk_sha in rd("CHECKSUMS.md") and apk_sha in rd("RELEASE_NOTES.md")
     vj = json.loads(rd("version.json"))
-    assert vj["versionName"] == ver and vj["versionCode"] == exp_vc and vj["sha256"] == apk_sha and vj["prerelease"] is True
+    assert vj["versionName"] == ver and vj["versionCode"] == exp_vc and vj["sha256"] == apk_sha and isinstance(vj["prerelease"], bool)
 
     # 2. Сохранение явного облачного статуса "to_read" даже при effectivePercent > 0 (DatabaseHelper)
     db_src = rd("app/src/main/java/com/onyx/yandexbooks/core/storage/DatabaseHelper.java")
@@ -6813,6 +6813,9 @@ def test_ui_scope_and_forbidden_word():
     for label, text in (("activity_main.xml", mx), ("MainActivity.java", ma), ("docs/guides/user_guide.md", ug), ("version.json", vj), ("RELEASE_NOTES.md", rn)):
         assert "Ещё не читаю" not in text and "Еще не читаю" not in text, f"Устаревшее название «Ещё не читаю» найдено в {label}"
         assert "Хочу прочитать" in text, f"Отсутствует «Хочу прочитать» в {label}"
+    import json as _json
+    if rd("VERSION").strip() == "2.1.0":
+        assert _json.loads(vj)["prerelease"] is False, "v2.1.0 обязан быть стабильным релизом (prerelease=false)"
     print("✅ Тест 100 (ровно 10 разделов в «Мои книги», сортировка, 0 лишних экранов и 0 запрещённых слов) успешно пройден!")
 
 

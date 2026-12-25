@@ -125,9 +125,11 @@ flowchart TD
 
 Реальные снимки с **Onyx Boox Darwin 5** (`758×1024`, E-Ink 16 градаций серого) и **Xiaomi Pad 6** (`1800×2880` / `2880×1800`, Android 14) находятся в [`docs/screenshots/reader/`](docs/screenshots/reader/) и [`docs/screenshots/tablet/`](docs/screenshots/tablet/).
 
-| Библиотека (Darwin 5, E-Ink) | Выбор шрифта (Darwin 5, E-Ink) | О программе и руководство (Pad 6) | Альбомное чтение (Pad 6) |
+| Библиотека (Darwin 5, E-Ink) | Мои книги (Darwin 5, E-Ink) | Фильтры «Все» (Darwin 5, E-Ink) | О программе и руководство (Pad 6) |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/reader/01_main_shelf.png" width="210" alt="Библиотека Darwin 5 E-Ink" /> | <img src="docs/screenshots/reader/09_reader_fonts.png" width="210" alt="Выбор шрифта Darwin 5 E-Ink" /> | <img src="docs/screenshots/tablet/05_tablet_about_qr.png" width="210" alt="О программе Xiaomi Pad 6" /> | <img src="docs/screenshots/tablet/11_tablet_reader_landscape.png" width="280" alt="Чтение в альбомном режиме Xiaomi Pad 6" /> |
+| <img src="docs/screenshots/reader/01_main_shelf.png" width="195" alt="Библиотека Darwin 5 E-Ink" /> | <img src="docs/screenshots/reader/12_my_books.png" width="195" alt="Мои книги Darwin 5 E-Ink" /> | <img src="docs/screenshots/reader/13_all_filters.png" width="195" alt="Фильтры Все Darwin 5 E-Ink" /> | <img src="docs/screenshots/tablet/05_tablet_about_qr.png" width="195" alt="О программе Xiaomi Pad 6" /> |
+
+*(Дополнительно в [`docs/screenshots/reader/`](docs/screenshots/reader/): [меню `03_menu.png`](docs/screenshots/reader/03_menu.png), [выбор шрифта `09_reader_fonts.png`](docs/screenshots/reader/09_reader_fonts.png), [окно «О книге» `14_book_details.png`](docs/screenshots/reader/14_book_details.png); на планшете: [альбомное чтение `11_tablet_reader_landscape.png`](docs/screenshots/tablet/11_tablet_reader_landscape.png).)*
 
 ---
 
