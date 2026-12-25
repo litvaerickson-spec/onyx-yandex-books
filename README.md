@@ -1,7 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/banner_dark.svg" />
-    <img src="docs/banner_light.svg" alt="Яндекс Книги Lite — нативный open-source клиент для E-Ink" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner_dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/banner_light.svg">
+    <img alt="Яндекс Книги Lite — нативный open-source клиент для E-Ink" src="docs/banner_light.svg" width="100%">
   </picture>
 </p>
 
