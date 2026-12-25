@@ -96,6 +96,9 @@
 1. **Скачайте APK** со страницы [**GitHub Releases**](https://github.com/litvaerickson-spec/onyx-yandex-books/releases) и установите его на ридер (история изменений каждой версии публикуется в описании релиза и в [`CHANGELOG.md`](CHANGELOG.md)).
 2. **Войдите через Яндекс ID** и при желании проверьте целостность файла по контрольным суммам [`CHECKSUMS.md`](CHECKSUMS.md) / [`SHA256SUMS`](SHA256SUMS).
 3. **Обновляйтесь по воздуху** прямо с устройства через **«Меню → Обновление ПО»**. Для тестовых сборок в разделе **«Внешний вид и интерфейс ПО»** есть переключатель тестового канала (`pre-release`).
+4. **Или через [Obtainium](https://github.com/ImranR98/Obtainium)** (установка и автообновление напрямую с GitHub Releases в один клик):
+
+   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.onyx.yandexbooks%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flitvaerickson-spec%2Fonyx-yandex-books%22%2C%22author%22%3A%22litvaerickson-spec%22%2C%22name%22%3A%22%D0%AF%D0%BD%D0%B4%D0%B5%D0%BA%D1%81%20%D0%9A%D0%BD%D0%B8%D0%B3%D0%B8%20Lite%22%7D"><img src="docs/badge_obtainium.png" width="161" alt="Get it on Obtainium" /></a>
 
 **Руководство пользователя** (простые пошаговые инструкции по всем экранам, без технического жаргона):
 - Встроено прямо в приложение (**«Меню → О программе → Руководство читателя (EPUB)»**)
