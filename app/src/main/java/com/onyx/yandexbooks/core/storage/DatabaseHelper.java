@@ -3749,6 +3749,10 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             meta.put("fullscreen_reader", settings.isFullscreenReader());
             meta.put("margin_mode", settings.getMarginMode());
             meta.put("reader_orientation", settings.getReaderOrientation());
+            meta.put("side_buttons_mode", settings.getSideButtonsMode());
+            meta.put("chapter_remaining_mode", settings.getChapterRemainingMode());
+            meta.put("book_storage_mode", settings.getBookStorageMode());
+            meta.put("book_storage_sd_path", settings.getBookStorageSdPath());
             meta.put("font_size_sp", settings.getFontSizeSp());
             meta.put("font_family", settings.getFontFamily());
             meta.put("line_spacing_mult", (double) settings.getLineSpacingMultiplier());
@@ -3900,6 +3904,10 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     if (meta.has("fullscreen_reader")) settings.setFullscreenReader(meta.optBoolean("fullscreen_reader", false));
                     if (meta.has("margin_mode")) settings.setMarginMode(meta.optString("margin_mode", AppSettings.MARGIN_NARROW));
                     if (meta.has("reader_orientation")) settings.setReaderOrientation(meta.optString("reader_orientation", AppSettings.ORIENTATION_PORTRAIT));
+                    if (meta.has("side_buttons_mode")) settings.setSideButtonsMode(meta.optString("side_buttons_mode", AppSettings.SIDE_BUTTONS_STANDARD));
+                    if (meta.has("chapter_remaining_mode")) settings.setChapterRemainingMode(meta.optString("chapter_remaining_mode", AppSettings.CHAPTER_REMAINING_OFF));
+                    if (meta.has("book_storage_mode")) settings.setBookStorageMode(meta.optString("book_storage_mode", AppSettings.STORAGE_INTERNAL));
+                    if (meta.has("book_storage_sd_path")) settings.setBookStorageSdPath(meta.optString("book_storage_sd_path", ""));
                     if (meta.has("font_size_sp")) settings.setFontSizeSp(meta.optInt("font_size_sp", 18));
                     if (meta.has("font_family")) settings.setFontFamily(meta.optString("font_family", "literata"));
                     if (meta.has("line_spacing_mult")) settings.setLineSpacingMultiplier((float) meta.optDouble("line_spacing_mult", 1.25));

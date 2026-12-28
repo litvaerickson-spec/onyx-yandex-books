@@ -458,6 +458,40 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
+                <!-- Боковые кнопки перелистывания (для переворота 180°) -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_side_buttons"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Боковые кнопки"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_side_buttons"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Стандарт"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
                 <!-- Вертикальный свайп подсветки по узким краям экрана (без конфликта с тап-зонами) -->
                 <LinearLayout
                     android:id="@+id/row_toggle_edge_brightness"
@@ -946,6 +980,40 @@
                         android:minHeight="36dp"
                         android:minWidth="36dp"
                         android:text="16 dp (Darwin)"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- Остаток страниц / времени до конца главы -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_chapter_remaining"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Остаток главы"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_chapter_remaining"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Выключен"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:textColor="@color/btn_eink_text_color"

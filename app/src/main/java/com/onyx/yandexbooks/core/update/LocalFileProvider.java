@@ -15,6 +15,8 @@ import org.jspecify.annotations.Nullable;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Легковесный read-only ContentProvider (без зависимости от AndroidX),
@@ -76,12 +78,27 @@ public class LocalFileProvider extends ContentProvider {
     private boolean isInsideAllowedRoot(Context ctx, File canonicalTarget) {
         String name = canonicalTarget.getName();
         String targetPath = canonicalTarget.getAbsolutePath();
-        File[] bookRoots = new File[] {
-                new File(ctx.getFilesDir(), "cached_books"),
-                ctx.getExternalFilesDir("Books"),
-                new File(Environment.getExternalStorageDirectory(), "Books/YandexBooks")
-        };
-        for (File r : bookRoots) {
+        List<File> bookRoots = new ArrayList<>();
+        bookRoots.add(new File(ctx.getFilesDir(), "cached_books"));
+        bookRoots.add(ctx.getExternalFilesDir("Books"));
+        bookRoots.add(new File(Environment.getExternalStorageDirectory(), "Books/YandexBooks"));
+        if (android.os.Build.VERSION.SDK_INT >= 19) {
+            try {
+                File[] extDirs = ctx.getExternalFilesDirs(null);
+                if (extDirs != null) {
+                    for (File ext : extDirs) {
+                        if (ext != null) {
+                            bookRoots.add(new File(ext, "cached_books"));
+                            bookRoots.add(new File(ext, "Books"));
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w("LocalFileProvider", "getExternalFilesDirs failed: " + t.getMessage());
+            }
+        }
+        for (int i = 0; i < bookRoots.size(); i++) {
+            File r = bookRoots.get(i);
             if (isPathUnderRoot(targetPath, r) && hasAllowedExtension(name, true)) {
                 return true;
             }

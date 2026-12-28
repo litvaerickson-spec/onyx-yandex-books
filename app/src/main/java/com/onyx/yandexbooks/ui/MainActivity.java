@@ -44,11 +44,15 @@ import com.onyx.yandexbooks.core.auth.TokenStorage;
 import com.onyx.yandexbooks.core.eink.EinkScrollView;
 import com.onyx.yandexbooks.core.eink.EpdController;
 import com.onyx.yandexbooks.core.eink.HardwareKeyHandler;
+import com.onyx.yandexbooks.core.storage.AppSettings;
 import com.onyx.yandexbooks.core.storage.CacheManager;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
+import com.onyx.yandexbooks.core.storage.StorageVolumeHelper;
 import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
 import com.onyx.yandexbooks.core.ui.CoverLoader;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
+import com.onyx.yandexbooks.core.ui.EinkSystemBarsHelper;
+import com.onyx.yandexbooks.core.ui.OrientationHelper;
 import com.onyx.yandexbooks.core.update.AppUpdateManager;
 
 import android.util.Log;
@@ -467,6 +471,8 @@ public class MainActivity extends Activity {
             }
         }
         appSettings = new com.onyx.yandexbooks.core.storage.AppSettings(this);
+        OrientationHelper.applyLibraryOrientation(this, appSettings);
+        EinkSystemBarsHelper.applyStatusBarTheme(this, false);
         tokenStorage = new TokenStorage(this);
         dbHelper = DatabaseHelper.getInstance(this);
         // Автоматическое восстановление резервной копии до масштабирования и разметки экрана
@@ -734,7 +740,7 @@ public class MainActivity extends Activity {
         btnToggleReaderMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                cycleReaderMode();
+                showReaderModeSelectionDialog();
             }
         });
         btnToggleReaderMode.setOnLongClickListener(new View.OnLongClickListener() {
@@ -960,6 +966,15 @@ public class MainActivity extends Activity {
             }
         }, density);
         listLayout.addView(btnUiScale);
+
+        Button btnStorage = createMenuButton("Хранилище книг", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                showBookStorageDialog();
+            }
+        }, density);
+        listLayout.addView(btnStorage);
 
         Button btnUpdate = createMenuButton("Обновление ПО", new View.OnClickListener() {
             @Override
@@ -2964,12 +2979,15 @@ public class MainActivity extends Activity {
         if (booksListView != null) {
             EpdController.requestFullRefresh(this, booksListView);
         }
+        EinkSystemBarsHelper.applyStatusBarTheme(this, false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (appSettings != null) {
+            OrientationHelper.applyLibraryOrientation(this, appSettings);
+            EinkSystemBarsHelper.applyStatusBarTheme(this, false);
             float wantedScale = appSettings.getUiScale();
             boolean drifted = com.onyx.yandexbooks.core.ui.UiScaleHelper.hasScaleDrifted(this, wantedScale);
             com.onyx.yandexbooks.core.ui.UiScaleHelper.applyScale(getApplicationContext(), wantedScale);
@@ -3170,28 +3188,197 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void cycleReaderMode() {
-        String cur = appSettings.getReaderMode();
-        String next;
-        String desc;
-        if (com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_LITE.equalsIgnoreCase(cur)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_NEOREADER;
-            desc = "Основной ридер: Onyx NeoReader\n(Книги открываются в системном NeoReader; зажмите кнопку для быстрого выбора)";
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_NEOREADER.equalsIgnoreCase(cur)
-                || com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_ONYX.equalsIgnoreCase(cur)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_ALREADER;
-            desc = "Основной ридер: AlReader / AlReaderX\n(Прямой запуск AlReader без перенастройки системы)";
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_ALREADER.equalsIgnoreCase(cur)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_CHOOSER;
-            desc = "Основной ридер: Диалог выбора\n(При каждом открытии книги система предложит выбрать приложение)";
-        } else {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.READER_MODE_LITE;
-            desc = "Основной ридер: Встроенный Lite\n(Двусторонняя облачная синхронизация прогресса чтения с Яндекс Книгами)";
+    private void showBookStorageDialog() {
+        if (!isActivityAlive() || !canOpenDialogNow() || appSettings == null) return;
+        final List<StorageVolumeHelper.StorageOption> options = StorageVolumeHelper.listStorageOptions(this);
+        final File activeRoot = StorageVolumeHelper.resolveActiveBooksRoot(this, appSettings);
+        final String activeCanon = StorageVolumeHelper.canonicalOrAbs(activeRoot);
+        final long[] activeStats = StorageVolumeHelper.measureBooksRoot(activeRoot);
+
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        applyEinkDialogWindowFlags(dialog);
+        final float density = getResources().getDisplayMetrics().density;
+        final DisplayMetrics dm = getResources().getDisplayMetrics();
+
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.dialog_notice_bg);
+        int pad = (int) (14 * density);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("Хранилище скачанных книг");
+        titleView.setTextSize(14.5f);
+        titleView.setTypeface(null, Typeface.BOLD);
+        titleView.setTextColor(Color.BLACK);
+        titleView.setGravity(Gravity.CENTER);
+        root.addView(titleView);
+
+        TextView infoView = new TextView(this);
+        infoView.setText("База данных и обложки всегда хранятся во внутренней памяти для надёжности.\nСейчас в активном хранилище: "
+                + activeStats[0] + " кн. (" + StorageVolumeHelper.formatBytesHuman(activeStats[1]) + ").");
+        infoView.setTextSize(12f);
+        infoView.setTextColor(Color.BLACK);
+        infoView.setPadding(0, (int) (6 * density), 0, (int) (6 * density));
+        root.addView(infoView);
+
+        View div = new View(this);
+        div.setBackgroundColor(Color.BLACK);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) Math.max(1, density));
+        dlp.setMargins(0, 0, 0, (int) (6 * density));
+        root.addView(div, dlp);
+
+        for (final StorageVolumeHelper.StorageOption opt : options) {
+            final boolean isSelected = StorageVolumeHelper.canonicalOrAbs(opt.booksRoot).equals(activeCanon);
+            final long[] optStats = StorageVolumeHelper.measureBooksRoot(opt.booksRoot);
+            String label = (isSelected ? "● " : "○ ") + opt.label
+                    + "\nСвободно: " + StorageVolumeHelper.formatBytesHuman(opt.freeBytes)
+                    + (optStats[0] > 0 ? (" · Занято книгами: " + optStats[0] + " шт. (" + StorageVolumeHelper.formatBytesHuman(optStats[1]) + ")") : "");
+            Button btn = new Button(this);
+            btn.setText(label);
+            btn.setTextSize(12.5f);
+            btn.setTypeface(null, Typeface.BOLD);
+            btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            btn.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
+            btn.setBackgroundResource(isSelected ? R.drawable.tab_eink_active : R.drawable.tab_eink_inactive);
+            int bpH = (int) (10 * density);
+            int bpV = (int) (8 * density);
+            btn.setPadding(bpH, bpV, bpH, bpV);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(0, 0, 0, (int) (6 * density));
+            btn.setLayoutParams(blp);
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    if (!isSelected) {
+                        confirmAndSwitchBookStorage(activeRoot, opt);
+                    }
+                }
+            });
+            root.addView(btn);
         }
-        appSettings.setReaderMode(next);
-        updateReaderModeButton();
-        adapter.notifyDataSetChanged();
-        EinkNotice.show(MainActivity.this, "Режим чтения", desc);
+
+        if (options.size() == 1) {
+            TextView noSdTv = new TextView(this);
+            noSdTv.setText(android.os.Build.VERSION.SDK_INT < 19
+                    ? "На Android 4.2–4.3 выбор SD-карты недоступен системой. Используется внутренняя память."
+                    : "Карта памяти (microSD) не обнаружена или недоступна для записи. Используется внутренняя память.");
+            noSdTv.setTextSize(11.5f);
+            noSdTv.setTextColor(Color.BLACK);
+            noSdTv.setPadding(0, (int) (2 * density), 0, (int) (6 * density));
+            root.addView(noSdTv);
+        }
+
+        Button btnClose = createMenuButton("Закрыть", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        }, density);
+        root.addView(btnClose);
+
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
+        dialog.setContentView(root);
+        registerActiveDialog(dialog);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout((int) (dm.widthPixels * 0.90), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void confirmAndSwitchBookStorage(
+            final File srcRoot,
+            final StorageVolumeHelper.StorageOption targetOpt) {
+        final long[] stats = StorageVolumeHelper.measureBooksRoot(srcRoot);
+        if (stats[0] <= 0L) {
+            applyBookStorageChoice(targetOpt);
+            EinkNotice.show(this, "Хранилище книг",
+                    "Выбрано: " + targetOpt.label + ".\nНовые скачанные книги будут сохраняться туда.");
+            return;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("Перенос скачанных книг");
+        b.setMessage("Выбран носитель: " + targetOpt.label
+                + ".\nВ старом хранилище найдено книг: " + stats[0]
+                + " (" + StorageVolumeHelper.formatBytesHuman(stats[1]) + ").\n\n"
+                + "Перенести их сейчас на новый носитель?");
+        b.setPositiveButton("Перенести сейчас", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface d, int which) {
+                applyBookStorageChoice(targetOpt);
+                startBookStorageMigration(srcRoot, targetOpt.booksRoot, (int) stats[0]);
+            }
+        });
+        b.setNeutralButton("Только для новых", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface d, int which) {
+                applyBookStorageChoice(targetOpt);
+                EinkNotice.show(MainActivity.this, "Хранилище книг",
+                        "Выбрано: " + targetOpt.label
+                                + ".\nРанее скачанные книги останутся доступны с прежнего носителя.");
+            }
+        });
+        b.setNegativeButton("Отмена", null);
+        AlertDialog alert = b.create();
+        alert.show();
+    }
+
+    private void applyBookStorageChoice(StorageVolumeHelper.StorageOption opt) {
+        if (appSettings == null || opt == null) return;
+        appSettings.setBookStorageMode(opt.id);
+        appSettings.setBookStorageSdPath(opt.removable ? StorageVolumeHelper.canonicalOrAbs(opt.booksRoot) : "");
+    }
+
+    private void startBookStorageMigration(final File srcRoot, final File dstRoot, final int expectedTotal) {
+        final ProgressDialog progress = new ProgressDialog(this);
+        progress.setTitle("Перенос книг");
+        progress.setMessage("Подготовка переноса (0 из " + expectedTotal + ")...");
+        progress.setCancelable(false);
+        progress.show();
+
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
+            @Override
+            public void run() {
+                final StorageVolumeHelper.MigrationResult res = StorageVolumeHelper.migrateBooksCache(
+                        srcRoot, dstRoot, new StorageVolumeHelper.MigrationProgressListener() {
+                            @Override
+                            public void onProgress(final int doneBooks, final int totalBooks) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isActivityAlive() && progress.isShowing()) {
+                                            progress.setMessage("Перенесено " + doneBooks + " из " + totalBooks + "...");
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (progress.isShowing()) {
+                            try { progress.dismiss(); } catch (Throwable ignored) { /* dialog already closed */ }
+                        }
+                        if (!isActivityAlive()) return;
+                        StringBuilder msg = new StringBuilder();
+                        msg.append("Перенесено книг: ").append(res.movedBooks)
+                                .append(" (").append(StorageVolumeHelper.formatBytesHuman(res.movedBytes)).append(").");
+                        if (res.skippedBooks > 0) {
+                            msg.append("\nУже были на новом носителе: ").append(res.skippedBooks).append(".");
+                        }
+                        if (res.failedBooks > 0) {
+                            msg.append("\nНе удалось перенести: ").append(res.failedBooks)
+                                    .append(" (остались на прежнем носителе).");
+                        }
+                        EinkNotice.show(MainActivity.this, "Перенос завершён", msg.toString());
+                    }
+                });
+            }
+        });
     }
 
     private void showReaderModeSelectionDialog() {
@@ -5760,11 +5947,41 @@ public class MainActivity extends Activity {
         statusTv.setPadding(0, 0, 0, (int) (4 * density));
         root.addView(statusTv);
 
-        EinkScrollView scroll = new EinkScrollView(this);
+        final EinkScrollView scroll = new EinkScrollView(this);
         final LinearLayout listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(listContainer);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        final LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density));
+        navLp.setMargins(0, (int) (6 * density), 0, 0);
+        navBar.setLayoutParams(navLp);
+        final Button btnAuthorsPrev = new Button(this);
+        btnAuthorsPrev.setText("< Стр");
+        btnAuthorsPrev.setTextSize(11.5f);
+        btnAuthorsPrev.setTypeface(null, Typeface.BOLD);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnAuthorsPrev, false);
+        final TextView tvAuthorsPage = new TextView(this);
+        tvAuthorsPage.setGravity(Gravity.CENTER);
+        tvAuthorsPage.setTextSize(12f);
+        tvAuthorsPage.setTypeface(null, Typeface.BOLD);
+        tvAuthorsPage.setTextColor(Color.BLACK);
+        final Button btnAuthorsNext = new Button(this);
+        btnAuthorsNext.setText("Стр >");
+        btnAuthorsNext.setTextSize(11.5f);
+        btnAuthorsNext.setTypeface(null, Typeface.BOLD);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnAuthorsNext, false);
+        navBar.addView(btnAuthorsPrev, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        navBar.addView(tvAuthorsPage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+        navBar.addView(btnAuthorsNext, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        root.addView(navBar);
+
+        final int authorsPerPage = Math.max(5, Math.min(12, (int) ((dm.heightPixels * 0.56f) / (48f * density))));
+        final int[] authorsPage = new int[]{0};
 
         final List<DatabaseHelper.AuthorInfo> shown = new ArrayList<>(dbHelper.getFollowedAuthors());
         final Runnable renderAuthors = new Runnable() {
@@ -5772,6 +5989,7 @@ public class MainActivity extends Activity {
             public void run() {
                 listContainer.removeAllViews();
                 if (shown.isEmpty()) {
+                    navBar.setVisibility(View.GONE);
                     TextView empty = new TextView(MainActivity.this);
                     empty.setText("Вы пока не подписаны ни на одного автора.\nОткройте «О книге» у любой книги и нажмите на автора, чтобы подписаться.");
                     empty.setTextSize(12.5f);
@@ -5780,8 +5998,14 @@ public class MainActivity extends Activity {
                     listContainer.addView(empty);
                     return;
                 }
+                int totalPages = Math.max(1, (shown.size() + authorsPerPage - 1) / authorsPerPage);
+                if (authorsPage[0] >= totalPages) authorsPage[0] = totalPages - 1;
+                if (authorsPage[0] < 0) authorsPage[0] = 0;
+                int from = authorsPage[0] * authorsPerPage;
+                int to = Math.min(shown.size(), from + authorsPerPage);
                 statusTv.setText("Авторов: " + shown.size());
-                for (final DatabaseHelper.AuthorInfo ai : shown) {
+                for (int i = from; i < to; i++) {
+                    final DatabaseHelper.AuthorInfo ai = shown.get(i);
                     String label = ai.name + (ai.worksCount > 0 ? (" (" + ai.worksCount + " произв.)") : "");
                     Button rowBtn = createMenuButton(label, new View.OnClickListener() {
                         @Override
@@ -5792,8 +6016,53 @@ public class MainActivity extends Activity {
                     }, density);
                     listContainer.addView(rowBtn);
                 }
+                navBar.setVisibility(totalPages > 1 ? View.VISIBLE : View.GONE);
+                tvAuthorsPage.setText((authorsPage[0] + 1) + " / " + totalPages);
+                btnAuthorsPrev.setEnabled(authorsPage[0] > 0);
+                btnAuthorsNext.setEnabled(authorsPage[0] < totalPages - 1);
+                scroll.scrollTo(0, 0);
             }
         };
+        btnAuthorsPrev.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (authorsPage[0] > 0) {
+                    authorsPage[0]--;
+                    renderAuthors.run();
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        });
+        btnAuthorsNext.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int totalPages = Math.max(1, (shown.size() + authorsPerPage - 1) / authorsPerPage);
+                if (authorsPage[0] < totalPages - 1) {
+                    authorsPage[0]++;
+                    renderAuthors.run();
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        });
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (HardwareKeyHandler.isPageKey(keyCode, event)) {
+                    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean rawDown = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == 93 || keyCode == 167 || keyCode == 261);
+                        boolean inv = OrientationHelper.shouldInvertSideButtons(
+                                appSettings != null ? appSettings.getSideButtonsMode() : AppSettings.SIDE_BUTTONS_STANDARD,
+                                OrientationHelper.getDisplayRotation(MainActivity.this));
+                        boolean down = inv ? !rawDown : rawDown;
+                        if (down && btnAuthorsNext.isEnabled()) btnAuthorsNext.performClick();
+                        else if (!down && btnAuthorsPrev.isEnabled()) btnAuthorsPrev.performClick();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
         renderAuthors.run();
 
         if (isNetworkAvailable()) {
@@ -6036,11 +6305,41 @@ public class MainActivity extends Activity {
         statusTv.setPadding(0, 0, 0, (int) (4 * density));
         root.addView(statusTv);
 
-        EinkScrollView scroll = new EinkScrollView(this);
+        final EinkScrollView scroll = new EinkScrollView(this);
         final LinearLayout listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(listContainer);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        final LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density));
+        navLp.setMargins(0, (int) (6 * density), 0, 0);
+        navBar.setLayoutParams(navLp);
+        final Button btnSeriesPrev = new Button(this);
+        btnSeriesPrev.setText("< Стр");
+        btnSeriesPrev.setTextSize(11.5f);
+        btnSeriesPrev.setTypeface(null, Typeface.BOLD);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnSeriesPrev, false);
+        final TextView tvSeriesPage = new TextView(this);
+        tvSeriesPage.setGravity(Gravity.CENTER);
+        tvSeriesPage.setTextSize(12f);
+        tvSeriesPage.setTypeface(null, Typeface.BOLD);
+        tvSeriesPage.setTextColor(Color.BLACK);
+        final Button btnSeriesNext = new Button(this);
+        btnSeriesNext.setText("Стр >");
+        btnSeriesNext.setTextSize(11.5f);
+        btnSeriesNext.setTypeface(null, Typeface.BOLD);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnSeriesNext, false);
+        navBar.addView(btnSeriesPrev, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        navBar.addView(tvSeriesPage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+        navBar.addView(btnSeriesNext, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        root.addView(navBar);
+
+        final int seriesPerPage = Math.max(5, Math.min(12, (int) ((dm.heightPixels * 0.56f) / (48f * density))));
+        final int[] seriesPage = new int[]{0};
 
         final java.util.LinkedHashMap<String, YandexBooksApiClient.SeriesDetails> seriesMap = new java.util.LinkedHashMap<>();
         for (YandexBooksApiClient.SeriesDetails sd : dbHelper.getLibrarySeriesSummaries()) {
@@ -6052,6 +6351,7 @@ public class MainActivity extends Activity {
             public void run() {
                 listContainer.removeAllViews();
                 if (seriesMap.isEmpty()) {
+                    navBar.setVisibility(View.GONE);
                     TextView empty = new TextView(MainActivity.this);
                     empty.setText("Серий пока не найдено.\nОткройте «О книге» у любой книги серии или найдите серию через вкладку «Поиск» — она сразу появится здесь целиком по порядку.");
                     empty.setTextSize(12.5f);
@@ -6060,8 +6360,15 @@ public class MainActivity extends Activity {
                     listContainer.addView(empty);
                     return;
                 }
-                statusTv.setText("Доступно серий: " + seriesMap.size() + " (нажмите, чтобы открыть все тома по порядку)");
-                for (final YandexBooksApiClient.SeriesDetails sd : seriesMap.values()) {
+                List<YandexBooksApiClient.SeriesDetails> items = new ArrayList<>(seriesMap.values());
+                int totalPages = Math.max(1, (items.size() + seriesPerPage - 1) / seriesPerPage);
+                if (seriesPage[0] >= totalPages) seriesPage[0] = totalPages - 1;
+                if (seriesPage[0] < 0) seriesPage[0] = 0;
+                int from = seriesPage[0] * seriesPerPage;
+                int to = Math.min(items.size(), from + seriesPerPage);
+                statusTv.setText("Доступно серий: " + items.size() + " (нажмите, чтобы открыть все тома по порядку)");
+                for (int i = from; i < to; i++) {
+                    final YandexBooksApiClient.SeriesDetails sd = items.get(i);
                     String label = sd.title + (sd.partsCount > 0 ? (" (" + sd.partsCount + " кн.)") : "")
                             + (sd.authors != null && !sd.authors.isEmpty() ? (" — " + sd.authors) : "");
                     Button btn = createMenuButton(label, new View.OnClickListener() {
@@ -6073,8 +6380,53 @@ public class MainActivity extends Activity {
                     }, density);
                     listContainer.addView(btn);
                 }
+                navBar.setVisibility(totalPages > 1 ? View.VISIBLE : View.GONE);
+                tvSeriesPage.setText((seriesPage[0] + 1) + " / " + totalPages);
+                btnSeriesPrev.setEnabled(seriesPage[0] > 0);
+                btnSeriesNext.setEnabled(seriesPage[0] < totalPages - 1);
+                scroll.scrollTo(0, 0);
             }
         };
+        btnSeriesPrev.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (seriesPage[0] > 0) {
+                    seriesPage[0]--;
+                    renderSeries.run();
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        });
+        btnSeriesNext.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int totalPages = Math.max(1, (seriesMap.size() + seriesPerPage - 1) / seriesPerPage);
+                if (seriesPage[0] < totalPages - 1) {
+                    seriesPage[0]++;
+                    renderSeries.run();
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        });
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (HardwareKeyHandler.isPageKey(keyCode, event)) {
+                    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean rawDown = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == 93 || keyCode == 167 || keyCode == 261);
+                        boolean inv = OrientationHelper.shouldInvertSideButtons(
+                                appSettings != null ? appSettings.getSideButtonsMode() : AppSettings.SIDE_BUTTONS_STANDARD,
+                                OrientationHelper.getDisplayRotation(MainActivity.this));
+                        boolean down = inv ? !rawDown : rawDown;
+                        if (down && btnSeriesNext.isEnabled()) btnSeriesNext.performClick();
+                        else if (!down && btnSeriesPrev.isEnabled()) btnSeriesPrev.performClick();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
         renderSeries.run();
 
         if (isNetworkAvailable()) {
@@ -6187,6 +6539,36 @@ public class MainActivity extends Activity {
         scroll.addView(partsLayout);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
+        final LinearLayout partsNavBar = new LinearLayout(this);
+        partsNavBar.setOrientation(LinearLayout.HORIZONTAL);
+        partsNavBar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams pnlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density));
+        pnlp.setMargins(0, (int) (6 * density), 0, 0);
+        partsNavBar.setLayoutParams(pnlp);
+        final Button btnPartsPrev = new Button(this);
+        btnPartsPrev.setText("< Стр");
+        btnPartsPrev.setTextSize(11.5f);
+        btnPartsPrev.setTypeface(null, Typeface.BOLD);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnPartsPrev, false);
+        final TextView tvPartsPage = new TextView(this);
+        tvPartsPage.setGravity(Gravity.CENTER);
+        tvPartsPage.setTextSize(12f);
+        tvPartsPage.setTypeface(null, Typeface.BOLD);
+        tvPartsPage.setTextColor(Color.BLACK);
+        final Button btnPartsNext = new Button(this);
+        btnPartsNext.setText("Стр >");
+        btnPartsNext.setTextSize(11.5f);
+        btnPartsNext.setTypeface(null, Typeface.BOLD);
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.applyEinkButtonStyle(btnPartsNext, false);
+        partsNavBar.addView(btnPartsPrev, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        partsNavBar.addView(tvPartsPage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+        partsNavBar.addView(btnPartsNext, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        root.addView(partsNavBar);
+
+        final int partsPerPage = Math.max(4, Math.min(10, (int) ((dm.heightPixels * 0.56f) / (68f * density))));
+        final int[] partsPage = new int[]{0};
+
         final YandexBooksApiClient.SeriesDetails[] currentSeriesRef = new YandexBooksApiClient.SeriesDetails[1];
 
         final Runnable renderParts = new Runnable() {
@@ -6209,6 +6591,7 @@ public class MainActivity extends Activity {
 
                 partsLayout.removeAllViews();
                 if (sd.parts.isEmpty()) {
+                    partsNavBar.setVisibility(View.GONE);
                     TextView empty = new TextView(MainActivity.this);
                     empty.setText("Текстовые книги в этой серии не найдены.");
                     empty.setTextSize(12.5f);
@@ -6216,7 +6599,12 @@ public class MainActivity extends Activity {
                     partsLayout.addView(empty);
                     return;
                 }
-                for (int i = 0; i < sd.parts.size(); i++) {
+                int totalPages = Math.max(1, (sd.parts.size() + partsPerPage - 1) / partsPerPage);
+                if (partsPage[0] >= totalPages) partsPage[0] = totalPages - 1;
+                if (partsPage[0] < 0) partsPage[0] = 0;
+                int from = partsPage[0] * partsPerPage;
+                int to = Math.min(sd.parts.size(), from + partsPerPage);
+                for (int i = from; i < to; i++) {
                     final Book part = sd.parts.get(i);
                     Book inDb = dbHelper.getBookByUuid(part.getUuid());
                     final boolean inLibrary = (inDb != null)
@@ -6298,8 +6686,56 @@ public class MainActivity extends Activity {
                     });
                     partsLayout.addView(cardRow);
                 }
+                partsNavBar.setVisibility(totalPages > 1 ? View.VISIBLE : View.GONE);
+                tvPartsPage.setText((partsPage[0] + 1) + " / " + totalPages);
+                btnPartsPrev.setEnabled(partsPage[0] > 0);
+                btnPartsNext.setEnabled(partsPage[0] < totalPages - 1);
+                scroll.scrollTo(0, 0);
             }
         };
+
+        btnPartsPrev.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (partsPage[0] > 0) {
+                    partsPage[0]--;
+                    renderParts.run();
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        });
+        btnPartsNext.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                YandexBooksApiClient.SeriesDetails sd = currentSeriesRef[0];
+                if (sd == null || sd.parts == null) return;
+                int totalPages = Math.max(1, (sd.parts.size() + partsPerPage - 1) / partsPerPage);
+                if (partsPage[0] < totalPages - 1) {
+                    partsPage[0]++;
+                    renderParts.run();
+                    EpdController.requestFullRefresh(MainActivity.this, root);
+                }
+            }
+        });
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (HardwareKeyHandler.isPageKey(keyCode, event)) {
+                    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        boolean rawDown = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == 93 || keyCode == 167 || keyCode == 261);
+                        boolean inv = OrientationHelper.shouldInvertSideButtons(
+                                appSettings != null ? appSettings.getSideButtonsMode() : AppSettings.SIDE_BUTTONS_STANDARD,
+                                OrientationHelper.getDisplayRotation(MainActivity.this));
+                        boolean down = inv ? !rawDown : rawDown;
+                        if (down && btnPartsNext.isEnabled()) btnPartsNext.performClick();
+                        else if (!down && btnPartsPrev.isEnabled()) btnPartsPrev.performClick();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
 
         btnFollowSeries.setOnClickListener(new View.OnClickListener() {
             @Override

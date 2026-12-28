@@ -569,4 +569,66 @@ public final class ReadingStatsCalculator {
                 totalHours >= 100, Math.min(100, totalHours), 100));
         return out;
     }
+
+    /**
+     * Вычисляет медианное время чтения одной страницы (мс) с отсечением выбросов
+     * (< 3 с — быстрое пролистывание, > 10 мин — пауза/сон). При < 5 валидных замерах возвращает 0.
+     */
+    public static long computeMedianMsPerPage(@Nullable List<Long> pageDurationsMs) {
+        if (pageDurationsMs == null || pageDurationsMs.isEmpty()) {
+            return 0L;
+        }
+        List<Long> valid = new ArrayList<>();
+        for (int i = 0; i < pageDurationsMs.size(); i++) {
+            Long v = pageDurationsMs.get(i);
+            if (v != null && v >= 3_000L && v <= 600_000L) {
+                valid.add(v);
+            }
+        }
+        if (valid.size() < 5) {
+            return 0L;
+        }
+        Collections.sort(valid);
+        int mid = valid.size() / 2;
+        if ((valid.size() & 1) == 1) {
+            return valid.get(mid);
+        }
+        return (valid.get(mid - 1) + valid.get(mid)) / 2L;
+    }
+
+    /**
+     * Оценка оставшегося времени (в минутах) до конца главы. Возвращает -1, если оценка недоступна.
+     */
+    public static int estimateRemainingMinutes(int remainingPages, long msPerPage) {
+        if (remainingPages <= 0 || msPerPage < 3_000L || msPerPage > 600_000L) {
+            return -1;
+        }
+        double mins = (remainingPages * (double) msPerPage) / 60_000.0;
+        return Math.max(1, (int) Math.round(mins));
+    }
+
+    /**
+     * Компактная строка остатка текущей главы для нижнего колонтитула экрана чтения.
+     */
+    public static String formatChapterRemainingFooter(
+            int remainingPages,
+            int estimatedMinutes,
+            boolean showTime,
+            boolean compact) {
+        int rem = Math.max(0, remainingPages);
+        if (rem == 0) {
+            return compact ? "гл:0" : "конец главы";
+        }
+        String base = compact ? ("гл:" + rem) : ("гл. " + rem + " стр.");
+        if (showTime && estimatedMinutes > 0) {
+            if (estimatedMinutes >= 60) {
+                int h = estimatedMinutes / 60;
+                int m = estimatedMinutes % 60;
+                String t = m > 0 ? (h + "ч" + m + "м") : (h + "ч");
+                return compact ? (base + "~" + t) : (base + " ~" + t);
+            }
+            return compact ? (base + "~" + estimatedMinutes + "м") : (base + " ~" + estimatedMinutes + " мин");
+        }
+        return base;
+    }
 }

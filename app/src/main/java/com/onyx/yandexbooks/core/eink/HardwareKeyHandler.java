@@ -16,9 +16,34 @@ public class HardwareKeyHandler {
 
     private final OnKeyActionListener listener;
     private boolean longPressRefreshFired = false;
+    private boolean inverted = false;
 
     public HardwareKeyHandler(OnKeyActionListener listener) {
         this.listener = listener;
+    }
+
+    public boolean isInverted() {
+        return inverted;
+    }
+
+    public void setInverted(boolean inverted) {
+        this.inverted = inverted;
+    }
+
+    private void dispatchForward() {
+        if (inverted) {
+            listener.onPageBackward();
+        } else {
+            listener.onPageForward();
+        }
+    }
+
+    private void dispatchBackward() {
+        if (inverted) {
+            listener.onPageForward();
+        } else {
+            listener.onPageBackward();
+        }
     }
 
     public boolean handleKeyDown(int keyCode, KeyEvent event) {
@@ -51,7 +76,7 @@ public class HardwareKeyHandler {
             case KeyEvent.KEYCODE_DPAD_DOWN: // 20
             case 167: // KEYCODE_CHANNEL_DOWN
             case 261: // KEYCODE_NAVIGATE_NEXT
-                listener.onPageForward();
+                dispatchForward();
                 return true;
 
             // Листание назад (левая / верхняя боковая клавиша)
@@ -61,7 +86,7 @@ public class HardwareKeyHandler {
             case KeyEvent.KEYCODE_DPAD_UP: // 19
             case 166: // KEYCODE_CHANNEL_UP
             case 260: // KEYCODE_NAVIGATE_PREVIOUS
-                listener.onPageBackward();
+                dispatchBackward();
                 return true;
         }
 
@@ -72,10 +97,10 @@ public class HardwareKeyHandler {
                 scanCode = event.getScanCode();
             } catch (Throwable ignored) {}
             if (scanCode == 93 || scanCode == 109) {
-                listener.onPageForward();
+                dispatchForward();
                 return true;
             } else if (scanCode == 92 || scanCode == 104) {
-                listener.onPageBackward();
+                dispatchBackward();
                 return true;
             }
         }

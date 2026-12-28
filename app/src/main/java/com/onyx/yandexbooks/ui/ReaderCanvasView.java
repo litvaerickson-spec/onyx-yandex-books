@@ -14,6 +14,9 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import com.onyx.yandexbooks.core.api.models.Quote;
+import com.onyx.yandexbooks.core.reader.ReaderGestureFilter;
+import com.onyx.yandexbooks.core.storage.AppSettings;
+import com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator;
 import com.onyx.yandexbooks.core.typography.FontHelper;
 import com.onyx.yandexbooks.core.typography.TextPaginator;
 import com.onyx.yandexbooks.core.typography.TypographyConfig;
@@ -52,6 +55,7 @@ public final class ReaderCanvasView extends View {
     private int totalPages = 1;
     private int chapterPageIndex = 1;
     private int chapterTotalPages = 1;
+    private long chapterMedianMsPerPage = 0L;
     private String chapterTitle = "";
     private int currentChapterIndex = 0;
     private int totalChapters = 1;
@@ -198,6 +202,16 @@ public final class ReaderCanvasView extends View {
     private float touchDownX = 0f;
     private float touchDownY = 0f;
     private long touchDownTime = 0L;
+    private boolean touchIgnoredSystemEdge = false;
+    private boolean touchMovedBeyondTapSlop = false;
+
+    public void setChapterMedianMsPerPage(long msPerPage) {
+        long safe = Math.max(0L, msPerPage);
+        if (this.chapterMedianMsPerPage != safe) {
+            this.chapterMedianMsPerPage = safe;
+            invalidate();
+        }
+    }
     private boolean edgeBrightnessEnabled = true;
     private boolean touchStartedInLeftEdge = false;
     private boolean touchStartedInRightEdge = false;
@@ -915,15 +929,41 @@ public final class ReaderCanvasView extends View {
 
         String pageInfo = "Стр. " + globalPageIndex + " из " + totalBookPages
                 + String.format(java.util.Locale.getDefault(), " (%.0f%%)", globalPercent);
-        float pageInfoWidth = footerPaint.measureText(pageInfo);
+        String remMode = (config != null) ? config.getChapterRemainingMode() : AppSettings.CHAPTER_REMAINING_OFF;
+        boolean showRem = !AppSettings.CHAPTER_REMAINING_OFF.equalsIgnoreCase(remMode) && chapterTotalPages > 0;
+        boolean showRemTime = AppSettings.CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(remMode);
+        int remPages = Math.max(0, chapterTotalPages - chapterPageIndex);
+        int remMinutes = showRemTime ? ReadingStatsCalculator.estimateRemainingMinutes(remPages, chapterMedianMsPerPage) : -1;
+
         float leftWidth = footerPaint.measureText(leftStatus);
         float availFooterW = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
-        if (leftWidth + pageInfoWidth + 16f > availFooterW) {
+        String compactPageInfo = globalPageIndex + "/" + totalBookPages
+                + String.format(java.util.Locale.getDefault(), " (%.0f%%)", globalPercent);
+
+        if (showRem) {
+            String fullSuffix = " · " + ReadingStatsCalculator.formatChapterRemainingFooter(remPages, remMinutes, showRemTime, false);
+            String compactSuffix = " · " + ReadingStatsCalculator.formatChapterRemainingFooter(remPages, remMinutes, showRemTime, true);
+            String pagesOnlySuffix = " · " + ReadingStatsCalculator.formatChapterRemainingFooter(remPages, -1, false, true);
+            String cand1 = pageInfo + fullSuffix;
+            String cand2 = compactPageInfo + fullSuffix;
+            String cand3 = compactPageInfo + compactSuffix;
+            String cand4 = compactPageInfo + pagesOnlySuffix;
+            if (leftWidth + footerPaint.measureText(cand1) + 16f <= availFooterW) {
+                pageInfo = cand1;
+            } else if (leftWidth + footerPaint.measureText(cand2) + 16f <= availFooterW) {
+                pageInfo = cand2;
+            } else if (leftWidth + footerPaint.measureText(cand3) + 16f <= availFooterW) {
+                pageInfo = cand3;
+            } else if (leftWidth + footerPaint.measureText(cand4) + 16f <= availFooterW) {
+                pageInfo = cand4;
+            } else {
+                pageInfo = compactPageInfo;
+            }
+        } else if (leftWidth + footerPaint.measureText(pageInfo) + 16f > availFooterW) {
             // Компактный формат для крупных шрифтов или узких экранов
-            pageInfo = globalPageIndex + "/" + totalBookPages
-                    + String.format(java.util.Locale.getDefault(), " (%.0f%%)", globalPercent);
-            pageInfoWidth = footerPaint.measureText(pageInfo);
+            pageInfo = compactPageInfo;
         }
+        float pageInfoWidth = footerPaint.measureText(pageInfo);
 
         // Страница и процент справа с привязкой к физической сетке пикселей
         int drawFooterX = Math.round(getWidth() - config.getPaddingRightPx() - pageInfoWidth);
@@ -1123,18 +1163,33 @@ public final class ReaderCanvasView extends View {
                 touchDownX = event.getX();
                 touchDownY = event.getY();
                 touchDownTime = System.currentTimeMillis();
+                touchIgnoredSystemEdge = false;
+                touchMovedBeyondTapSlop = false;
                 isEdgeBrightnessDragging = false;
                 touchStartedInLeftEdge = edgeBrightnessEnabled && width > 0 && touchDownX <= width * 0.10f;
                 touchStartedInRightEdge = edgeBrightnessEnabled && width > 0 && touchDownX >= width * 0.90f;
                 dragStartLightLevel = touchStartedInLeftEdge ? warmLightLevel : coldLightLevel;
                 lastDispatchedLightLevel = -1;
                 removeCallbacks(longPressRunnable);
-                if (textSelectionListener != null && !renderedWordBoxes.isEmpty()) {
+                if (textSelectionListener != null && !renderedWordBoxes.isEmpty() && touchDownY > dpToPx(24f)) {
                     postDelayed(longPressRunnable, 480L);
                 }
                 return true;
 
             case MotionEvent.ACTION_MOVE:
+                if (touchIgnoredSystemEdge) {
+                    return true;
+                }
+                if (!isSelectingText && ReaderGestureFilter.isTopSystemShadeSwipe(
+                        touchDownX, touchDownY, event.getX(), event.getY(), dpToPx(32f), dpToPx(12f))) {
+                    touchIgnoredSystemEdge = true;
+                    isEdgeBrightnessDragging = false;
+                    removeCallbacks(longPressRunnable);
+                    return true;
+                }
+                if (!ReaderGestureFilter.isTapWithinSlop(event.getX() - touchDownX, event.getY() - touchDownY, dpToPx(18f))) {
+                    touchMovedBeyondTapSlop = true;
+                }
                 if (isSelectingText) {
                     RenderedWordBox hovered = findWordBoxAtOrNear(event.getX(), event.getY(), dpToPx(32f));
                     if (hovered != null) {
@@ -1198,6 +1253,8 @@ public final class ReaderCanvasView extends View {
 
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPressRunnable);
+                touchIgnoredSystemEdge = false;
+                touchMovedBeyondTapSlop = false;
                 if (isSelectingText) {
                     clearSelection();
                 }
@@ -1209,6 +1266,11 @@ public final class ReaderCanvasView extends View {
 
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPressRunnable);
+                if (touchIgnoredSystemEdge) {
+                    touchIgnoredSystemEdge = false;
+                    touchMovedBeyondTapSlop = false;
+                    return true;
+                }
                 if (isSelectingText) {
                     isSelectingText = false;
                     dispatchSelectedText();
@@ -1228,10 +1290,13 @@ public final class ReaderCanvasView extends View {
                 float deltaX = upX - touchDownX;
                 float deltaY = upY - touchDownY;
                 long duration = System.currentTimeMillis() - touchDownTime;
+                boolean wasTapWithinSlop = !touchMovedBeyondTapSlop
+                        && ReaderGestureFilter.isTapWithinSlop(deltaX, deltaY, dpToPx(18f));
+                touchMovedBeyondTapSlop = false;
 
                 if (interactionListener != null) {
                     // 1. Определение горизонтального свайпа (смещение >= 35px, горизонталь преобладает над вертикалью)
-                    if (Math.abs(deltaX) >= 35 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2f) {
+                    if (ReaderGestureFilter.isHorizontalPageSwipe(deltaX, deltaY, 35f)) {
                         if (deltaX < 0) {
                             // Свайп справа налево -> Следующая страница (Вперед)
                             interactionListener.onPageForward();
@@ -1239,7 +1304,7 @@ public final class ReaderCanvasView extends View {
                             // Свайп слева направо -> Предыдущая страница (Назад)
                             interactionListener.onPageBackward();
                         }
-                    } else if (duration < 700) {
+                    } else if (duration < 700 && wasTapWithinSlop) {
                         // 1.1 Проверка попадания в кликабельную сноску или гиперссылку ДО зон перелистывания (не теряя страницу)
                         float tapSlop = dpToPx(16f);
                         if (Math.abs(deltaX) < tapSlop && Math.abs(deltaY) < tapSlop) {

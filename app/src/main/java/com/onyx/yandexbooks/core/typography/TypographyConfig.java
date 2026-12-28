@@ -48,6 +48,7 @@ public class TypographyConfig implements Serializable {
     };
     private boolean useEpubFonts = false; // Использовать встроенные в EPUB шрифты (гибрид v1.7.0)
     private float densityScale = 1.0f; // Масштаб экрана для согласованного красного абзаца на 300 DPI
+    private String chapterRemainingMode = "off"; // off, pages, pages_time
 
     public TypographyConfig() {}
 
@@ -177,6 +178,17 @@ public class TypographyConfig implements Serializable {
 
     public float getDensityScale() { return densityScale; }
     public void setDensityScale(float densityScale) { this.densityScale = Math.max(0.75f, Math.min(densityScale, 4.0f)); }
+
+    public String getChapterRemainingMode() { return chapterRemainingMode != null ? chapterRemainingMode : "off"; }
+    public void setChapterRemainingMode(String mode) {
+        if ("pages".equalsIgnoreCase(mode)) {
+            this.chapterRemainingMode = "pages";
+        } else if ("pages_time".equalsIgnoreCase(mode)) {
+            this.chapterRemainingMode = "pages_time";
+        } else {
+            this.chapterRemainingMode = "off";
+        }
+    }
 
     /**
      * Эффективный красной строки отступ в физических пикселях с учётом DPI экрана,

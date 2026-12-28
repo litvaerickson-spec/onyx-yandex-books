@@ -44,8 +44,26 @@ public class AppSettings {
 
     public static final String KEY_ORIENTATION = "reader_orientation";
     public static final String ORIENTATION_PORTRAIT = "portrait";
+    public static final String ORIENTATION_REVERSE_PORTRAIT = "reverse_portrait";
+    public static final String ORIENTATION_AUTO_PORTRAIT_180 = "auto_portrait_180";
+    public static final String ORIENTATION_SYSTEM = "system";
     public static final String ORIENTATION_LANDSCAPE = "landscape";
     public static final String ORIENTATION_REVERSE_LANDSCAPE = "reverse_landscape";
+
+    public static final String KEY_SIDE_BUTTONS_MODE = "side_buttons_mode";
+    public static final String SIDE_BUTTONS_STANDARD = "standard";
+    public static final String SIDE_BUTTONS_INVERT_180 = "invert_180";
+    public static final String SIDE_BUTTONS_ALWAYS_INVERT = "always_invert";
+
+    public static final String KEY_BOOK_STORAGE_MODE = "book_storage_mode";
+    public static final String STORAGE_INTERNAL = "internal";
+    public static final String STORAGE_SD_CARD = "sd_card";
+    public static final String KEY_BOOK_STORAGE_SD_PATH = "book_storage_sd_path";
+
+    public static final String KEY_CHAPTER_REMAINING_MODE = "chapter_remaining_mode";
+    public static final String CHAPTER_REMAINING_OFF = "off";
+    public static final String CHAPTER_REMAINING_PAGES = "pages";
+    public static final String CHAPTER_REMAINING_PAGES_TIME = "pages_time";
 
     public static final String KEY_UI_SCALE = "app_ui_scale";
     public static final float UI_SCALE_DEFAULT = 1.0f;      // 100%
@@ -407,6 +425,53 @@ public class AppSettings {
 
     public void setSubscriptionExpiresAtMs(long expiresAtMs) {
         prefs.edit().putLong(KEY_SUBSCRIPTION_EXPIRES_AT_MS, Math.max(0L, expiresAtMs)).apply();
+    }
+
+    public String getSideButtonsMode() {
+        String val = prefs.getString(KEY_SIDE_BUTTONS_MODE, SIDE_BUTTONS_STANDARD);
+        if (SIDE_BUTTONS_INVERT_180.equalsIgnoreCase(val)) return SIDE_BUTTONS_INVERT_180;
+        if (SIDE_BUTTONS_ALWAYS_INVERT.equalsIgnoreCase(val)) return SIDE_BUTTONS_ALWAYS_INVERT;
+        return SIDE_BUTTONS_STANDARD;
+    }
+
+    public void setSideButtonsMode(String mode) {
+        String safe = SIDE_BUTTONS_STANDARD;
+        if (SIDE_BUTTONS_INVERT_180.equalsIgnoreCase(mode)) safe = SIDE_BUTTONS_INVERT_180;
+        else if (SIDE_BUTTONS_ALWAYS_INVERT.equalsIgnoreCase(mode)) safe = SIDE_BUTTONS_ALWAYS_INVERT;
+        prefs.edit().putString(KEY_SIDE_BUTTONS_MODE, safe).apply();
+    }
+
+    public String getBookStorageMode() {
+        String val = prefs.getString(KEY_BOOK_STORAGE_MODE, STORAGE_INTERNAL);
+        return STORAGE_SD_CARD.equalsIgnoreCase(val) ? STORAGE_SD_CARD : STORAGE_INTERNAL;
+    }
+
+    public void setBookStorageMode(String mode) {
+        String safe = STORAGE_SD_CARD.equalsIgnoreCase(mode) ? STORAGE_SD_CARD : STORAGE_INTERNAL;
+        prefs.edit().putString(KEY_BOOK_STORAGE_MODE, safe).apply();
+    }
+
+    public String getBookStorageSdPath() {
+        String val = prefs.getString(KEY_BOOK_STORAGE_SD_PATH, "");
+        return val != null ? val.trim() : "";
+    }
+
+    public void setBookStorageSdPath(String path) {
+        prefs.edit().putString(KEY_BOOK_STORAGE_SD_PATH, path != null ? path.trim() : "").apply();
+    }
+
+    public String getChapterRemainingMode() {
+        String val = prefs.getString(KEY_CHAPTER_REMAINING_MODE, CHAPTER_REMAINING_OFF);
+        if (CHAPTER_REMAINING_PAGES.equalsIgnoreCase(val)) return CHAPTER_REMAINING_PAGES;
+        if (CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(val)) return CHAPTER_REMAINING_PAGES_TIME;
+        return CHAPTER_REMAINING_OFF;
+    }
+
+    public void setChapterRemainingMode(String mode) {
+        String safe = CHAPTER_REMAINING_OFF;
+        if (CHAPTER_REMAINING_PAGES.equalsIgnoreCase(mode)) safe = CHAPTER_REMAINING_PAGES;
+        else if (CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(mode)) safe = CHAPTER_REMAINING_PAGES_TIME;
+        prefs.edit().putString(KEY_CHAPTER_REMAINING_MODE, safe).apply();
     }
 
     /**

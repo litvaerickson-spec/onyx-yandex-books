@@ -34,6 +34,8 @@ import com.onyx.yandexbooks.core.eink.EinkWebView;
 import com.onyx.yandexbooks.core.eink.EpdController;
 import com.onyx.yandexbooks.core.network.HttpClientFactory;
 import com.onyx.yandexbooks.core.storage.AppSettings;
+import com.onyx.yandexbooks.core.ui.EinkSystemBarsHelper;
+import com.onyx.yandexbooks.core.ui.OrientationHelper;
 import com.onyx.yandexbooks.core.ui.UiScaleHelper;
 
 import org.json.JSONObject;
@@ -97,6 +99,8 @@ public class AuthWebViewActivity extends Activity {
         AppSettings settings = new AppSettings(this);
         UiScaleHelper.applyScale(this, settings.getUiScale());
         super.onCreate(savedInstanceState);
+        OrientationHelper.applyLibraryOrientation(this, settings);
+        EinkSystemBarsHelper.applyStatusBarTheme(this, false);
         setContentView(R.layout.activity_auth_webview);
 
         tokenStorage = new TokenStorage(this);

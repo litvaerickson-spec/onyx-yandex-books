@@ -62,14 +62,20 @@ import com.onyx.yandexbooks.core.eink.EpdController;
 import com.onyx.yandexbooks.core.eink.HardwareKeyHandler;
 import com.onyx.yandexbooks.core.epub.EpubFormatting;
 import com.onyx.yandexbooks.core.epub.EpubParser;
+import com.onyx.yandexbooks.core.storage.AppSettings;
 import com.onyx.yandexbooks.core.storage.CacheManager;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
+import com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator;
 import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
 import com.onyx.yandexbooks.core.typography.FontHelper;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
+import com.onyx.yandexbooks.core.ui.EinkOptionPickerDialog;
+import com.onyx.yandexbooks.core.ui.EinkSystemBarsHelper;
+import com.onyx.yandexbooks.core.ui.OrientationHelper;
 import com.onyx.yandexbooks.core.typography.TextPaginator;
 import com.onyx.yandexbooks.core.typography.TypographyConfig;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -168,11 +174,16 @@ public class ReaderActivity extends Activity {
     private Button btnToggleEpubFonts; // Шрифт книги из EPUB (v1.7.0)
 
     // Элементы подвкладки «Между строк»
+    private Button btnToggleSideButtons;
     private Button btnToggleLineSpacing;
     private Button btnToggleMargins;
     private Button btnToggleVertMargins;
     private Button btnToggleFooterOffset;
+    private Button btnToggleChapterRemaining;
     private Button btnToggleOrientation;
+
+    private final ArrayDeque<Long> recentPageDurationsMs = new ArrayDeque<>();
+    private long lastPageTurnElapsedMs = 0L;
 
     private String bookUuid;
     private String bookTitle;
@@ -439,6 +450,7 @@ public class ReaderActivity extends Activity {
         btnToggleFontFamily = (Button) findViewById(R.id.btn_toggle_font_family);
         btnToggleIndent = (Button) findViewById(R.id.btn_toggle_indent);
         btnToggleTapZones = (Button) findViewById(R.id.btn_toggle_tap_zones);
+        btnToggleSideButtons = (Button) findViewById(R.id.btn_toggle_side_buttons);
         btnToggleEdgeBrightness = (Button) findViewById(R.id.btn_toggle_edge_brightness);
         btnToggleEpdRefresh = (Button) findViewById(R.id.btn_toggle_epd_refresh);
         btnToggleFullscreen = (Button) findViewById(R.id.btn_toggle_fullscreen);
@@ -462,6 +474,7 @@ public class ReaderActivity extends Activity {
         btnToggleMargins = (Button) findViewById(R.id.btn_toggle_margins);
         btnToggleVertMargins = (Button) findViewById(R.id.btn_toggle_vert_margins);
         btnToggleFooterOffset = (Button) findViewById(R.id.btn_toggle_footer_offset);
+        btnToggleChapterRemaining = (Button) findViewById(R.id.btn_toggle_chapter_remaining);
         btnToggleOrientation = (Button) findViewById(R.id.btn_toggle_orientation);
 
         if (readerBookTitleTop != null) {
@@ -487,7 +500,9 @@ public class ReaderActivity extends Activity {
         typographyConfig.setCustomTapZones(appSettings.getCustomTapZones());
         typographyConfig.setUseEpubFonts(appSettings.isUseEpubFonts());
         typographyConfig.setEpdFullRefreshInterval(appSettings.getEpdFullRefreshInterval());
+        typographyConfig.setChapterRemainingMode(appSettings.getChapterRemainingMode());
         typographyConfig.setDensityScale(getResources().getDisplayMetrics().density);
+        EinkSystemBarsHelper.applyStatusBarTheme(this, typographyConfig.isNightMode());
         applyFooterOffsetToConfig();
 
         int marginPx = appSettings.getMarginPaddingPx();
@@ -1093,7 +1108,17 @@ public class ReaderActivity extends Activity {
             btnToggleIndent.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleIndent();
+                    showIndentPickerDialog();
+                }
+            });
+        }
+
+        updateSideButtonsButtonText();
+        if (btnToggleSideButtons != null) {
+            btnToggleSideButtons.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showSideButtonsPickerDialog();
                 }
             });
         }
@@ -1172,7 +1197,7 @@ public class ReaderActivity extends Activity {
             btnToggleEpdRefresh.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleEpdRefreshInterval();
+                    showEpdRefreshPickerDialog();
                 }
             });
         }
@@ -1184,7 +1209,7 @@ public class ReaderActivity extends Activity {
             btnToggleTextAlign.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleTextAlignMode();
+                    showTextAlignPickerDialog();
                 }
             });
         }
@@ -1260,6 +1285,7 @@ public class ReaderActivity extends Activity {
                     typographyConfig.setNightMode(next);
                     appSettings.setNightMode(next);
                     updateNightModeButtonText();
+                    EinkSystemBarsHelper.applyStatusBarTheme(ReaderActivity.this, next);
                     if (readerCanvas != null) {
                         readerCanvas.setTypographyConfig(typographyConfig);
                         readerCanvas.invalidate();
@@ -1299,7 +1325,7 @@ public class ReaderActivity extends Activity {
             btnToggleLineSpacing.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleLineSpacing();
+                    showLineSpacingPickerDialog();
                 }
             });
         }
@@ -1309,7 +1335,7 @@ public class ReaderActivity extends Activity {
             btnToggleMargins.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleMarginMode();
+                    showMarginPickerDialog();
                 }
             });
         }
@@ -1319,7 +1345,7 @@ public class ReaderActivity extends Activity {
             btnToggleVertMargins.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleVertMarginMode();
+                    showVertMarginPickerDialog();
                 }
             });
         }
@@ -1329,7 +1355,17 @@ public class ReaderActivity extends Activity {
             btnToggleFooterOffset.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleFooterOffsetMode();
+                    showFooterOffsetPickerDialog();
+                }
+            });
+        }
+
+        updateChapterRemainingButtonText();
+        if (btnToggleChapterRemaining != null) {
+            btnToggleChapterRemaining.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showChapterRemainingPickerDialog();
                 }
             });
         }
@@ -1339,7 +1375,7 @@ public class ReaderActivity extends Activity {
             btnToggleOrientation.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    cycleOrientation();
+                    showOrientationPickerDialog();
                 }
             });
         }
@@ -1362,6 +1398,7 @@ public class ReaderActivity extends Activity {
         setupRowClick(R.id.row_toggle_font_family, btnToggleFontFamily);
         setupRowClick(R.id.row_toggle_indent, btnToggleIndent);
         setupRowClick(R.id.row_toggle_tap_zones, btnToggleTapZones);
+        setupRowClick(R.id.row_toggle_side_buttons, btnToggleSideButtons);
         setupRowClick(R.id.row_toggle_edge_brightness, btnToggleEdgeBrightness);
         setupRowClick(R.id.row_toggle_epd_refresh, btnToggleEpdRefresh);
         setupRowClick(R.id.row_toggle_fullscreen, btnToggleFullscreen);
@@ -1377,6 +1414,7 @@ public class ReaderActivity extends Activity {
         setupRowClick(R.id.row_toggle_margins, btnToggleMargins);
         setupRowClick(R.id.row_toggle_vert_margins, btnToggleVertMargins);
         setupRowClick(R.id.row_toggle_footer_offset, btnToggleFooterOffset);
+        setupRowClick(R.id.row_toggle_chapter_remaining, btnToggleChapterRemaining);
         setupRowClick(R.id.row_toggle_orientation, btnToggleOrientation);
     }
 
@@ -1810,6 +1848,17 @@ public class ReaderActivity extends Activity {
 
         final String currentFontId = typographyConfig.getFontFamily();
         final List<FontHelper.FontItem> fonts = FontHelper.getAvailableFonts(this);
+        int customCount = 0;
+        for (int i = 0; i < fonts.size(); i++) {
+            if (fonts.get(i).id != null && fonts.get(i).id.startsWith(FontHelper.CUSTOM_PREFIX)) {
+                customCount++;
+            }
+        }
+        if (customCount > 0) {
+            hintView.setText("Найдено своих шрифтов: " + customCount + " (папка /Fonts и импорт .ttf / .otf)");
+        } else {
+            hintView.setText("Встроенные шрифты, папка /Fonts устройства и импорт .ttf / .otf");
+        }
         final List<LinearLayout> fontItemViews = new ArrayList<LinearLayout>();
 
         final int[] focusedIndex = new int[] { 0 };
@@ -1904,7 +1953,7 @@ public class ReaderActivity extends Activity {
         bottomBtnRow.setLayoutParams(bottomRowLp);
 
         Button btnImportFont = new Button(this);
-        btnImportFont.setText("+ Добавить шрифт");
+        btnImportFont.setText("+ Добавить шрифт (.ttf/.otf)");
         btnImportFont.setTextSize(12);
         btnImportFont.setTypeface(null, Typeface.BOLD);
         btnImportFont.setTextColor(Color.BLACK);
@@ -2006,12 +2055,16 @@ public class ReaderActivity extends Activity {
                 intent = new Intent("android.intent.action.OPEN_DOCUMENT");
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             } else {
                 intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
+                if (android.os.Build.VERSION.SDK_INT >= 18) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
             }
-            startActivityForResult(Intent.createChooser(intent, "Выберите файл шрифта (.ttf / .otf)"), REQUEST_IMPORT_FONT);
+            startActivityForResult(Intent.createChooser(intent, "Выберите файлы шрифтов (.ttf / .otf)"), REQUEST_IMPORT_FONT);
         } catch (android.content.ActivityNotFoundException e) {
             try {
                 Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
@@ -2030,18 +2083,52 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_IMPORT_FONT && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            String importedId = FontHelper.importFontFromUri(this, data.getData());
-            if (importedId != null && !importedId.isEmpty()) {
-                typographyConfig.setFontFamily(importedId);
-                appSettings.setFontFamily(importedId);
+        if (requestCode == REQUEST_IMPORT_FONT && resultCode == RESULT_OK && data != null) {
+            List<android.net.Uri> uris = new ArrayList<>();
+            if (android.os.Build.VERSION.SDK_INT >= 16 && data.getClipData() != null) {
+                android.content.ClipData clip = data.getClipData();
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    android.content.ClipData.Item item = clip.getItemAt(i);
+                    if (item != null && item.getUri() != null) {
+                        uris.add(item.getUri());
+                    }
+                }
+            }
+            if (uris.isEmpty() && data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) {
+                return;
+            }
+            int importedCount = 0;
+            String selectedId = null;
+            for (int i = 0; i < uris.size(); i++) {
+                String id = FontHelper.importFontFromUri(this, uris.get(i));
+                if (id != null && !id.isEmpty()) {
+                    importedCount++;
+                    String lower = id.toLowerCase(Locale.US);
+                    boolean looksVariant = lower.contains("bold") || lower.contains("italic") || lower.contains("oblique");
+                    if (selectedId == null || (!looksVariant)) {
+                        selectedId = id;
+                    }
+                }
+            }
+            if (importedCount > 0 && selectedId != null) {
+                typographyConfig.setFontFamily(selectedId);
+                appSettings.setFontFamily(selectedId);
                 updateFontFamilyButtonText();
                 repaginateCurrentChapter();
-                EinkNotice.show(this, "Шрифт добавлен",
-                        "Шрифт «" + FontHelper.getFontDisplayName(importedId) + "» импортирован и применён.");
+                if (importedCount == 1) {
+                    EinkNotice.show(this, "Шрифт добавлен",
+                            "Шрифт «" + FontHelper.getFontDisplayName(selectedId) + "» импортирован и применён.");
+                } else {
+                    EinkNotice.show(this, "Шрифты добавлены",
+                            "Импортировано файлов шрифтов: " + importedCount + ".\nПрименён «"
+                                    + FontHelper.getFontDisplayName(selectedId) + "» (парные начертания подключены автоматически).");
+                }
             } else {
                 EinkNotice.show(this, "Ошибка импорта",
-                        "Не удалось прочитать файл шрифта. Убедитесь, что выбран корректный файл .ttf или .otf.");
+                        "Не удалось прочитать выбранные файлы шрифтов. Убедитесь, что это корректные .ttf или .otf.");
             }
         }
     }
@@ -2078,17 +2165,76 @@ public class ReaderActivity extends Activity {
         btnToggleIndent.setText(typographyConfig.getParagraphIndentPx() + " px");
     }
 
-    private void cycleIndent() {
+    private final EinkOptionPickerDialog.DialogHooks optionPickerHooks = new EinkOptionPickerDialog.DialogHooks() {
+        @Override
+        public void applyWindowFlags(Dialog dialog) {
+            ReaderActivity.this.applyEinkDialogWindowFlags(dialog);
+        }
+
+        @Override
+        public void onDialogCreated(Dialog dialog) {
+            ReaderActivity.this.registerActiveDialog(dialog);
+        }
+
+        @Override
+        public void onDialogDismissed(Dialog dialog) {
+            activeDialogs.remove(dialog);
+        }
+    };
+
+    private boolean isSideButtonsInvertedNow() {
+        return OrientationHelper.shouldInvertSideButtons(
+                appSettings != null ? appSettings.getSideButtonsMode() : AppSettings.SIDE_BUTTONS_STANDARD,
+                OrientationHelper.getDisplayRotation(this));
+    }
+
+    private void showIndentPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem("0", "Отключён (0 px)"));
+        items.add(new EinkOptionPickerDialog.OptionItem("20", "Малый (20 px)"));
+        items.add(new EinkOptionPickerDialog.OptionItem("32", "Средний (32 px)"));
+        items.add(new EinkOptionPickerDialog.OptionItem("44", "Большой (44 px)"));
         int cur = typographyConfig.getParagraphIndentPx();
-        int next;
-        if (cur == 0) next = 20;
-        else if (cur <= 20) next = 32;
-        else if (cur <= 32) next = 44;
-        else next = 0;
-        typographyConfig.setParagraphIndentPx(next);
-        appSettings.setParagraphIndentPx(next);
-        updateIndentButtonText();
-        repaginateCurrentChapter();
+        String curVal = (cur <= 0) ? "0" : (cur <= 20 ? "20" : (cur <= 32 ? "32" : "44"));
+        EinkOptionPickerDialog.show(this, "Красная строка", "Отступ первой строки абзаца", items, curVal,
+                isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        int next = Integer.parseInt(item.value);
+                        typographyConfig.setParagraphIndentPx(next);
+                        appSettings.setParagraphIndentPx(next);
+                        updateIndentButtonText();
+                        repaginateCurrentChapter();
+                    }
+                }, optionPickerHooks);
+    }
+
+    private void updateSideButtonsButtonText() {
+        if (btnToggleSideButtons == null || appSettings == null) return;
+        btnToggleSideButtons.setText(OrientationHelper.getSideButtonsLabel(appSettings.getSideButtonsMode()));
+    }
+
+    private void showSideButtonsPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.SIDE_BUTTONS_STANDARD, "Стандарт",
+                "Использовать порядок кнопок системы (если прошивка сама меняет их при повороте)"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.SIDE_BUTTONS_INVERT_180, "Менять при 180°",
+                "Автоматически менять Вперёд ↔ Назад при перевороте экрана вверх ногами"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.SIDE_BUTTONS_ALWAYS_INVERT, "Всегда наоборот",
+                "Постоянно поменять верхнюю и нижнюю боковые кнопки местами"));
+        EinkOptionPickerDialog.show(this, "Боковые кнопки", "Настройка листания кнопками корпуса", items,
+                appSettings.getSideButtonsMode(), isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        appSettings.setSideButtonsMode(item.value);
+                        updateSideButtonsButtonText();
+                        if (keyHandler != null) {
+                            keyHandler.setInverted(isSideButtonsInvertedNow());
+                        }
+                    }
+                }, optionPickerHooks);
     }
 
     private void updateTapZonesButtonText() {
@@ -2117,6 +2263,7 @@ public class ReaderActivity extends Activity {
         } else {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
+        EinkSystemBarsHelper.applyStatusBarTheme(this, typographyConfig != null && typographyConfig.isNightMode());
     }
 
     private void addQuickBookmarkAtCurrentPosition() {
@@ -2166,25 +2313,31 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private void cycleEpdRefreshInterval() {
+    private void showEpdRefreshPickerDialog() {
         if (appSettings == null || typographyConfig == null) return;
-        int current = appSettings.getEpdFullRefreshInterval();
-        int[] presets = com.onyx.yandexbooks.core.storage.AppSettings.EPD_REFRESH_PRESETS;
-        int nextIdx = 0;
-        for (int i = 0; i < presets.length; i++) {
-            if (presets[i] == current) {
-                nextIdx = (i + 1) % presets.length;
-                break;
-            }
+        int[] presets = AppSettings.EPD_REFRESH_PRESETS;
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        for (int p : presets) {
+            String label = (p <= 0) ? "Откл" : (p == 1 ? "Каждую 1 стр." : ("Каждые " + p + " стр."));
+            String sub = (p <= 0) ? "Только ручная очистка экрана" : "";
+            items.add(new EinkOptionPickerDialog.OptionItem(String.valueOf(p), label, sub));
         }
-        int next = presets[nextIdx];
-        appSettings.setEpdFullRefreshInterval(next);
-        typographyConfig.setEpdFullRefreshInterval(next);
-        pageTurnCounter = 0;
-        updateEpdRefreshButtonText();
-        if (next > 0) {
-            forceEpdRefresh();
-        }
+        String cur = String.valueOf(appSettings.getEpdFullRefreshInterval());
+        EinkOptionPickerDialog.show(this, "Полная очистка E-Ink", "Как часто убирать остаточные следы", items,
+                cur, isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        int next = Integer.parseInt(item.value);
+                        appSettings.setEpdFullRefreshInterval(next);
+                        typographyConfig.setEpdFullRefreshInterval(next);
+                        pageTurnCounter = 0;
+                        updateEpdRefreshButtonText();
+                        if (next > 0) {
+                            forceEpdRefresh();
+                        }
+                    }
+                }, optionPickerHooks);
     }
 
     private final ReaderTapZoneController.Host tapZoneHost = new ReaderTapZoneController.Host() {
@@ -2234,20 +2387,22 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private void cycleTextAlignMode() {
-        String cur = typographyConfig.getTextAlignMode();
-        String next;
-        if (com.onyx.yandexbooks.core.storage.AppSettings.TEXT_ALIGN_JUSTIFY.equalsIgnoreCase(cur)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.TEXT_ALIGN_LEFT;
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.TEXT_ALIGN_LEFT.equalsIgnoreCase(cur)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.TEXT_ALIGN_BOOK;
-        } else {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.TEXT_ALIGN_JUSTIFY;
-        }
-        typographyConfig.setTextAlignMode(next);
-        appSettings.setTextAlignMode(next);
-        updateTextAlignButtonText();
-        repaginateCurrentChapter();
+    private void showTextAlignPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.TEXT_ALIGN_JUSTIFY, "По ширине", "Ровные поля слева и справа"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.TEXT_ALIGN_LEFT, "По левому краю", "Без растягивания пробелов"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.TEXT_ALIGN_BOOK, "Как в книге", "Сохранять выравнивание из EPUB"));
+        EinkOptionPickerDialog.show(this, "Выравнивание текста", null, items,
+                typographyConfig.getTextAlignMode(), isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        typographyConfig.setTextAlignMode(item.value);
+                        appSettings.setTextAlignMode(item.value);
+                        updateTextAlignButtonText();
+                        repaginateCurrentChapter();
+                    }
+                }, optionPickerHooks);
     }
 
     private void updateContrastButtonText() {
@@ -2285,31 +2440,35 @@ public class ReaderActivity extends Activity {
         btnToggleLineSpacing.setText(String.format(Locale.US, "%.2fx", typographyConfig.getLineSpacingMultiplier()));
     }
 
-    private void cycleLineSpacing() {
-        float current = typographyConfig.getLineSpacingMultiplier();
-        float next;
-        if (current < 0.80f) {
-            next = 0.85f;
-        } else if (current < 0.90f) {
-            next = 0.95f;
-        } else if (current < 0.98f) {
-            next = 1.00f;
-        } else if (current < 1.08f) {
-            next = 1.15f;
-        } else if (current < 1.20f) {
-            next = 1.25f;
-        } else if (current < 1.38f) {
-            next = 1.50f;
-        } else if (current < 1.63f) {
-            next = 1.75f;
-        } else {
-            next = 0.75f;
+    private void showLineSpacingPickerDialog() {
+        float[] presets = new float[]{0.75f, 0.85f, 0.95f, 1.00f, 1.15f, 1.25f, 1.50f, 1.75f};
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        String cur = String.format(Locale.US, "%.2f", typographyConfig.getLineSpacingMultiplier());
+        float closestDiff = Float.MAX_VALUE;
+        String selectedVal = "1.25";
+        for (float p : presets) {
+            String val = String.format(Locale.US, "%.2f", p);
+            items.add(new EinkOptionPickerDialog.OptionItem(val, val + "x"));
+            float diff = Math.abs(p - typographyConfig.getLineSpacingMultiplier());
+            if (diff < closestDiff) {
+                closestDiff = diff;
+                selectedVal = val;
+            }
         }
-        typographyConfig.setLineSpacingMultiplier(next);
-        appSettings.setLineSpacingMultiplier(next);
-        updateLineSpacingButtonText();
-        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
-        repaginateCurrentChapter();
+        if (cur.equals("1.25")) selectedVal = "1.25";
+        EinkOptionPickerDialog.show(this, "Межстрочный интервал", null, items, selectedVal,
+                isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        float next = Float.parseFloat(item.value);
+                        typographyConfig.setLineSpacingMultiplier(next);
+                        appSettings.setLineSpacingMultiplier(next);
+                        updateLineSpacingButtonText();
+                        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
+                        repaginateCurrentChapter();
+                    }
+                }, optionPickerHooks);
     }
 
     private String getMarginButtonText() {
@@ -2325,25 +2484,26 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private void cycleMarginMode() {
-        String current = appSettings.getMarginMode();
-        String nextMode;
-        if (com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_EXTRA_NARROW.equalsIgnoreCase(current)) {
-            nextMode = com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_NARROW;
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_NARROW.equalsIgnoreCase(current)) {
-            nextMode = com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_MEDIUM;
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_MEDIUM.equalsIgnoreCase(current)) {
-            nextMode = com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_WIDE;
-        } else {
-            nextMode = com.onyx.yandexbooks.core.storage.AppSettings.MARGIN_EXTRA_NARROW;
-        }
-        appSettings.setMarginMode(nextMode);
-        int px = appSettings.getMarginPaddingPx();
-        typographyConfig.setPaddingLeftPx(px);
-        typographyConfig.setPaddingRightPx(px);
-        if (btnToggleMargins != null) btnToggleMargins.setText(getMarginButtonText());
-        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
-        repaginateCurrentChapter();
+    private void showMarginPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.MARGIN_EXTRA_NARROW, "Сверх-узкие (8)"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.MARGIN_NARROW, "Узкие (18)"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.MARGIN_MEDIUM, "Средние (32)"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.MARGIN_WIDE, "Широкие (48)"));
+        EinkOptionPickerDialog.show(this, "Боковые поля (Л/П)", null, items,
+                appSettings.getMarginMode(), isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        appSettings.setMarginMode(item.value);
+                        int px = appSettings.getMarginPaddingPx();
+                        typographyConfig.setPaddingLeftPx(px);
+                        typographyConfig.setPaddingRightPx(px);
+                        if (btnToggleMargins != null) btnToggleMargins.setText(getMarginButtonText());
+                        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
+                        repaginateCurrentChapter();
+                    }
+                }, optionPickerHooks);
     }
 
     private void updateVertMarginButtonText() {
@@ -2358,22 +2518,24 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private void cycleVertMarginMode() {
-        String cur = typographyConfig.getVerticalMarginMode();
-        String next;
-        if ("small".equalsIgnoreCase(cur)) {
-            next = "normal";
-        } else if ("normal".equalsIgnoreCase(cur)) {
-            next = "large";
-        } else {
-            next = "small";
-        }
-        typographyConfig.setVerticalMarginMode(next);
-        appSettings.setVerticalMarginMode(next);
-        applyFooterOffsetToConfig();
-        updateVertMarginButtonText();
-        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
-        repaginateCurrentChapter();
+    private void showVertMarginPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem("small", "Малые"));
+        items.add(new EinkOptionPickerDialog.OptionItem("normal", "Стандарт"));
+        items.add(new EinkOptionPickerDialog.OptionItem("large", "Большие"));
+        EinkOptionPickerDialog.show(this, "Верх/низ поля", null, items,
+                typographyConfig.getVerticalMarginMode(), isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        typographyConfig.setVerticalMarginMode(item.value);
+                        appSettings.setVerticalMarginMode(item.value);
+                        applyFooterOffsetToConfig();
+                        updateVertMarginButtonText();
+                        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
+                        repaginateCurrentChapter();
+                    }
+                }, optionPickerHooks);
     }
 
     private TypographyConfig cloneTypographyConfig(TypographyConfig src) {
@@ -2401,6 +2563,7 @@ public class ReaderActivity extends Activity {
         dst.setCustomTapZones(src.getCustomTapZones());
         dst.setUseEpubFonts(src.isUseEpubFonts());
         dst.setDensityScale(src.getDensityScale());
+        dst.setChapterRemainingMode(src.getChapterRemainingMode());
         return dst;
     }
 
@@ -2430,59 +2593,101 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private void cycleFooterOffsetMode() {
+    private void showFooterOffsetPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem("8", "8 dp (Малый)", "Для экранов без утопленной рамки"));
+        items.add(new EinkOptionPickerDialog.OptionItem("16", "16 dp (Darwin)", "Оптимально по умолчанию"));
+        items.add(new EinkOptionPickerDialog.OptionItem("24", "24 dp (Крупный)"));
+        items.add(new EinkOptionPickerDialog.OptionItem("32", "32 dp (Очень крупный)"));
+        items.add(new EinkOptionPickerDialog.OptionItem("40", "40 dp (Макс.)"));
+        items.add(new EinkOptionPickerDialog.OptionItem("48", "48 dp (Утопленный бортик)"));
         int cur = appSettings.getReaderFooterOffsetDp();
-        int next;
-        if (cur < 14) next = 16;
-        else if (cur < 22) next = 24;
-        else if (cur < 30) next = 32;
-        else if (cur < 38) next = 40;
-        else next = 8;
+        String sel = cur <= 10 ? "8" : (cur <= 20 ? "16" : (cur <= 28 ? "24" : (cur <= 36 ? "32" : (cur <= 44 ? "40" : "48"))));
+        EinkOptionPickerDialog.show(this, "Отступ снизу (часы и заряд)", "Отступ нижнего колонтитула от края экрана", items,
+                sel, isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        int next = Integer.parseInt(item.value);
+                        appSettings.setReaderFooterOffsetDp(next);
+                        typographyConfig.setVerticalMarginMode(typographyConfig.getVerticalMarginMode());
+                        applyFooterOffsetToConfig();
+                        updateFooterOffsetButtonText();
+                        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
+                        repaginateCurrentChapter();
+                    }
+                }, optionPickerHooks);
+    }
 
-        appSettings.setReaderFooterOffsetDp(next);
-        typographyConfig.setVerticalMarginMode(typographyConfig.getVerticalMarginMode());
-        applyFooterOffsetToConfig();
-        updateFooterOffsetButtonText();
-        if (readerCanvas != null) readerCanvas.setTypographyConfig(typographyConfig);
-        repaginateCurrentChapter();
+    private void updateChapterRemainingButtonText() {
+        if (btnToggleChapterRemaining == null || appSettings == null) return;
+        String mode = appSettings.getChapterRemainingMode();
+        if (AppSettings.CHAPTER_REMAINING_PAGES.equalsIgnoreCase(mode)) {
+            btnToggleChapterRemaining.setText("Страницы");
+        } else if (AppSettings.CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(mode)) {
+            btnToggleChapterRemaining.setText("Стр. и время");
+        } else {
+            btnToggleChapterRemaining.setText("Выключен");
+        }
+    }
+
+    private void showChapterRemainingPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.CHAPTER_REMAINING_OFF, "Выключен",
+                "Показывать только общую страницу и процент книги"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.CHAPTER_REMAINING_PAGES, "Только страницы",
+                "Добавлять в колонтитул остаток страниц до конца главы"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.CHAPTER_REMAINING_PAGES_TIME, "Страницы и время",
+                "Показывать остаток страниц и оценку минут по вашей скорости"));
+        EinkOptionPickerDialog.show(this, "Остаток главы внизу", "Отображение в нижнем колонтитуле", items,
+                appSettings.getChapterRemainingMode(), isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        appSettings.setChapterRemainingMode(item.value);
+                        typographyConfig.setChapterRemainingMode(item.value);
+                        updateChapterRemainingButtonText();
+                        if (readerCanvas != null) {
+                            readerCanvas.setTypographyConfig(typographyConfig);
+                            readerCanvas.invalidate();
+                        }
+                    }
+                }, optionPickerHooks);
     }
 
     private void updateOrientationButtonText() {
         if (btnToggleOrientation == null) return;
-        String mode = appSettings.getReaderOrientation();
-        if (com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_REVERSE_LANDSCAPE.equalsIgnoreCase(mode)) {
-            btnToggleOrientation.setText("Обр. ландшафт");
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_LANDSCAPE.equalsIgnoreCase(mode)) {
-            btnToggleOrientation.setText("Ландшафт");
-        } else {
-            btnToggleOrientation.setText("Портрет");
-        }
+        btnToggleOrientation.setText(OrientationHelper.getOrientationLabel(appSettings.getReaderOrientation()));
     }
 
-    private void cycleOrientation() {
-        String current = appSettings.getReaderOrientation();
-        String next;
-        if (com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_PORTRAIT.equalsIgnoreCase(current)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_LANDSCAPE;
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_LANDSCAPE.equalsIgnoreCase(current)) {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_REVERSE_LANDSCAPE;
-        } else {
-            next = com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_PORTRAIT;
-        }
-        appSettings.setReaderOrientation(next);
-        updateOrientationButtonText();
-        applyOrientation();
+    private void showOrientationPickerDialog() {
+        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.ORIENTATION_PORTRAIT, "Портрет (0°)",
+                "Обычная вертикальная ориентация"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.ORIENTATION_REVERSE_PORTRAIT, "Обр. портрет (180°)",
+                "Фиксированный переворот вверх ногами (удобно под другую руку)"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.ORIENTATION_AUTO_PORTRAIT_180, "Авто (0°↔180°)",
+                "Автоповорот по датчику только вертикально, без ухода в альбомный режим"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.ORIENTATION_SYSTEM, "Как в системе",
+                "Следовать системному переключателю автоповорота (в библиотеке — вертикально)"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.ORIENTATION_LANDSCAPE, "Ландшафт (90°)",
+                "Альбомная ориентация только при чтении"));
+        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.ORIENTATION_REVERSE_LANDSCAPE, "Обр. ландшафт (270°)",
+                "Обратный альбомный режим только при чтении"));
+        EinkOptionPickerDialog.show(this, "Ориентация экрана", "При 0°↔180° вёрстка и страницы не меняются", items,
+                appSettings.getReaderOrientation(), isSideButtonsInvertedNow(),
+                new EinkOptionPickerDialog.OnOptionSelectedListener() {
+                    @Override
+                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
+                        appSettings.setReaderOrientation(item.value);
+                        updateOrientationButtonText();
+                        applyOrientation();
+                    }
+                }, optionPickerHooks);
     }
 
     private void applyOrientation() {
-        String mode = appSettings.getReaderOrientation();
-        if (com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_REVERSE_LANDSCAPE.equalsIgnoreCase(mode)) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
-        } else if (com.onyx.yandexbooks.core.storage.AppSettings.ORIENTATION_LANDSCAPE.equalsIgnoreCase(mode)) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-        } else {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        }
+        OrientationHelper.applyReaderOrientation(this, appSettings);
     }
 
     @Override
@@ -2495,6 +2700,7 @@ public class ReaderActivity extends Activity {
         }
         updateOrientationButtonText();
         adjustFormatPanelHeight();
+        EinkSystemBarsHelper.applyStatusBarTheme(this, typographyConfig != null && typographyConfig.isNightMode());
         if (pendingConfigRepagRunnable != null && readerCanvas != null) {
             readerCanvas.removeCallbacks(pendingConfigRepagRunnable);
         }
@@ -2506,7 +2712,9 @@ public class ReaderActivity extends Activity {
                     if (isFinishing() || isActivityDestroyedCompat()) return;
                     int cw = readerCanvas.getWidth();
                     int ch = readerCanvas.getHeight();
-                    if (cw <= 0 || ch <= 0 || (cw == lastPaginatedWidth && ch == lastPaginatedHeight)) {
+                    // При перевороте ровно на 180° размеры экрана не меняются — перепагинация не нужна!
+                    if (cw <= 0 || ch <= 0 || (lastPaginatedWidth <= 0 && lastPaginatedHeight <= 0)
+                            || cw != lastPaginatedWidth || ch != lastPaginatedHeight) {
                         repaginateCurrentChapter();
                     }
                     EpdController.requestFullRefresh(ReaderActivity.this, readerCanvas);
@@ -6563,6 +6771,21 @@ public class ReaderActivity extends Activity {
             }
 
             if (userHasInteracted) {
+                long turnNow = android.os.SystemClock.elapsedRealtime();
+                if (lastPageTurnElapsedMs > 0L) {
+                    long delta = turnNow - lastPageTurnElapsedMs;
+                    if (delta >= 3_000L && delta <= 600_000L) {
+                        recentPageDurationsMs.addLast(delta);
+                        while (recentPageDurationsMs.size() > 30) {
+                            recentPageDurationsMs.removeFirst();
+                        }
+                        if (readerCanvas != null) {
+                            readerCanvas.setChapterMedianMsPerPage(
+                                    ReadingStatsCalculator.computeMedianMsPerPage(new ArrayList<>(recentPageDurationsMs)));
+                        }
+                    }
+                }
+                lastPageTurnElapsedMs = turnNow;
                 saveLocalProgressOnly();
                 scheduleAutoSaveProgress();
             }
@@ -7207,8 +7430,11 @@ public class ReaderActivity extends Activity {
             }
         }
         EpdController.enableRegalMode(readerCanvas);
+        applyOrientation();
+        EinkSystemBarsHelper.applyStatusBarTheme(this, typographyConfig != null && typographyConfig.isNightMode());
         forceEpdRefresh();
-        readingStatsAnchorElapsedMs = android.os.SystemClock.elapsedRealtime();
+        lastPageTurnElapsedMs = android.os.SystemClock.elapsedRealtime();
+        readingStatsAnchorElapsedMs = lastPageTurnElapsedMs;
         com.onyx.yandexbooks.core.sync.ProgressOutboxController.getInstance().resumeTracking();
 
         autoSaveHandler.removeCallbacks(periodicOutboxFlushRunnable);
@@ -7534,8 +7760,11 @@ public class ReaderActivity extends Activity {
         if (event != null && event.getRepeatCount() == 0 && HardwareKeyHandler.isPageKey(keyCode, event)) {
             try { event.startTracking(); } catch (Throwable ignored) {}
         }
-        if (keyHandler != null && keyHandler.handleKeyDown(keyCode, event)) {
-            return true;
+        if (keyHandler != null) {
+            keyHandler.setInverted(isSideButtonsInvertedNow());
+            if (keyHandler.handleKeyDown(keyCode, event)) {
+                return true;
+            }
         }
         return super.onKeyDown(keyCode, event);
     }

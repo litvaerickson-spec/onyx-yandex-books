@@ -44,6 +44,7 @@ public class CacheManager {
     private static final String TAG = "CacheManager";
     private final Context context;
     private final File booksDir;
+    private final AppSettings appSettings;
     private final YandexBooksApiClient apiClient;
     private final DatabaseHelper dbHelper;
     private final LruCache<String, Bitmap> imageCache;
@@ -142,9 +143,10 @@ public class CacheManager {
 
     public CacheManager(Context context, YandexBooksApiClient apiClient) {
         this.context = context.getApplicationContext();
+        this.appSettings = new AppSettings(this.context);
         this.booksDir = new File(this.context.getFilesDir(), "cached_books");
-        if (!booksDir.exists()) {
-            booksDir.mkdirs();
+        if (!booksDir.exists() && !booksDir.mkdirs()) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Internal cached_books mkdirs failed");
         }
         this.apiClient = apiClient;
         this.dbHelper = DatabaseHelper.getInstance(this.context);
@@ -180,11 +182,32 @@ public class CacheManager {
 
     private File resolveBookDir(String bookUuid, boolean createIfMissing) {
         String safe = (bookUuid != null) ? bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") : "unknown";
-        File bDir = new File(booksDir, safe);
-        if (createIfMissing && !bDir.exists()) {
-            bDir.mkdirs();
+        File activeRoot = StorageVolumeHelper.resolveActiveBooksRoot(context, appSettings);
+        File activeDir = new File(activeRoot, safe);
+        if (StorageVolumeHelper.hasDownloadedContentInDir(activeDir)) {
+            return activeDir;
         }
-        return bDir;
+        // Если книга уже скачана на другом носителе (например, до переключения SD <-> внутренняя память), читаем её оттуда
+        List<File> allRoots = StorageVolumeHelper.getAllBookRoots(context);
+        for (int i = 0; i < allRoots.size(); i++) {
+            File root = allRoots.get(i);
+            File candidate = new File(root, safe);
+            if (StorageVolumeHelper.hasDownloadedContentInDir(candidate)) {
+                return candidate;
+            }
+        }
+        if (createIfMissing && !activeDir.exists() && !activeDir.mkdirs()) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "resolveBookDir mkdirs failed: " + activeDir.getAbsolutePath());
+        }
+        return activeDir;
+    }
+
+    public File getActiveBooksRoot() {
+        return StorageVolumeHelper.resolveActiveBooksRoot(context, appSettings);
+    }
+
+    public File getInternalBooksRoot() {
+        return booksDir;
     }
 
     public File getEpubFile(String bookUuid) {
@@ -960,9 +983,12 @@ public class CacheManager {
         List<String> deletedPublicPaths = new ArrayList<>();
         synchronized (getBookLock(bookUuid)) {
             try {
-                File bDir = resolveBookDir(bookUuid, false);
-                if (bDir.exists()) {
-                    deleteDirRecursive(bDir);
+                String safeDirName = bookUuid.replaceAll("[^A-Za-z0-9._-]", "_");
+                for (File root : StorageVolumeHelper.getAllBookRoots(context)) {
+                    File bDir = new File(root, safeDirName);
+                    if (bDir.exists()) {
+                        deleteDirRecursive(bDir);
+                    }
                 }
 
                 File pubSuffixed = getPublicEpubFile(bookUuid, title);

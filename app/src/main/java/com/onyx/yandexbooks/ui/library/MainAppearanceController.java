@@ -155,39 +155,7 @@ public final class MainAppearanceController {
         content.addView(cardRow);
         refreshChipGroup(cardBtns, cardValues, appSettings.getCardDensityMode());
 
-        addAppearanceSectionLabel(activity, content, "3. Отступ часов/заряда в ридере Lite (от бортика):", density);
-        LinearLayout offsetRow = createHorizontalOptionRow(activity, density);
-        final TextView offsetValView = new TextView(activity);
-        offsetValView.setText(appSettings.getReaderFooterOffsetDp() + " dp");
-        offsetValView.setTextSize(13.5f);
-        offsetValView.setTypeface(null, Typeface.BOLD);
-        offsetValView.setTextColor(Color.BLACK);
-        offsetValView.setGravity(Gravity.CENTER);
-
-        Button btnMinusOffset = createOptionChipButton(activity, "- 4 dp", density, true);
-        btnMinusOffset.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int next = appSettings.getReaderFooterOffsetDp() - 4;
-                appSettings.setReaderFooterOffsetDp(next);
-                offsetValView.setText(appSettings.getReaderFooterOffsetDp() + " dp");
-            }
-        });
-        Button btnPlusOffset = createOptionChipButton(activity, "+ 4 dp", density, false);
-        btnPlusOffset.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int next = appSettings.getReaderFooterOffsetDp() + 4;
-                appSettings.setReaderFooterOffsetDp(next);
-                offsetValView.setText(appSettings.getReaderFooterOffsetDp() + " dp");
-            }
-        });
-        offsetRow.addView(btnMinusOffset);
-        offsetRow.addView(offsetValView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
-        offsetRow.addView(btnPlusOffset);
-        content.addView(offsetRow);
-
-        addAppearanceSectionLabel(activity, content, "4. Общий масштаб текста и диалогов:", density);
+        addAppearanceSectionLabel(activity, content, "3. Общий масштаб текста и диалогов:", density);
         Button btnGlobalScale = host.createMenuButton("Масштаб ОС: " + getUiScaleLabel(appSettings) + " (изменить)", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -197,7 +165,7 @@ public final class MainAppearanceController {
         }, density);
         content.addView(btnGlobalScale);
 
-        addAppearanceSectionLabel(activity, content, "5. Обновления приложения (тестовые версии):", density);
+        addAppearanceSectionLabel(activity, content, "4. Обновления приложения (тестовые версии):", density);
         final CheckBox cbPrerelease = new CheckBox(activity);
         boolean includePre = appSettings.isIncludePrereleasesEnabled();
         cbPrerelease.setText("Получать тестовые версии (pre-release)");
@@ -242,7 +210,6 @@ public final class MainAppearanceController {
                 host.notifyLibraryAdapterChanged();
                 refreshChipGroup(panelBtns, panelValues, appSettings.getPanelSizeMode());
                 refreshChipGroup(cardBtns, cardValues, appSettings.getCardDensityMode());
-                offsetValView.setText(appSettings.getReaderFooterOffsetDp() + " dp");
             }
         }, density);
         content.addView(btnResetVisual);

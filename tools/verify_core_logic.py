@@ -2042,10 +2042,13 @@ def test_v155_eink_listview_margins_inglobal_orientation():
     assert "Встроенные шрифты, папка /Fonts устройства и импорт .ttf / .otf" in reader_code
 
     # 4. Проверка ландшафтной ориентации
+    orient_helper_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/ui/OrientationHelper.java")
+    with open(orient_helper_path, "r", encoding="utf-8") as f:
+        orient_helper_code = f.read()
     assert "ORIENTATION_PORTRAIT" in settings_code
     assert "ORIENTATION_LANDSCAPE" in settings_code
     assert "btn_toggle_orientation" in reader_code
-    assert "setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)" in reader_code
+    assert "ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE" in (reader_code + "\n" + orient_helper_code)
     assert "onConfigurationChanged(Configuration newConfig)" in reader_code
 
     print(" - EinkListView с полной перерисовкой и постраничным листанием: OK")
@@ -2166,9 +2169,12 @@ def test_v1510_reverse_landscape_and_bidirectional_cloud_sync():
     with open(reader_path, "r", encoding="utf-8") as f:
         reader_code = f.read()
 
-    assert 'ORIENTATION_REVERSE_LANDSCAPE.equalsIgnoreCase(mode)' in reader_code, "Проверка ORIENTATION_REVERSE_LANDSCAPE отсутствует в ReaderActivity!"
-    assert 'btnToggleOrientation.setText("Обр. ландшафт")' in reader_code, "Текст 'Обр. ландшафт' отсутствует в updateOrientationButtonText!"
-    assert 'ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE' in reader_code, "ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE отсутствует в applyOrientation!"
+    orient_helper_path = os.path.join(PROJECT_DIR, "app/src/main/java/com/onyx/yandexbooks/core/ui/OrientationHelper.java")
+    with open(orient_helper_path, "r", encoding="utf-8") as f:
+        orient_helper_code = f.read()
+    assert 'ORIENTATION_REVERSE_LANDSCAPE.equalsIgnoreCase(mode)' in (reader_code + "\n" + orient_helper_code), "Проверка ORIENTATION_REVERSE_LANDSCAPE отсутствует!"
+    assert 'Обр. ландшафт' in (reader_code + "\n" + orient_helper_code), "Текст 'Обр. ландшафт' отсутствует!"
+    assert 'ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE' in (reader_code + "\n" + orient_helper_code), "ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE отсутствует!"
     print(" - Режим 'Обратный ландшафт' (Reverse Landscape): константы, цикл Портрет->Ландшафт->Обр.ландшафт и ActivityInfo: OK")
 
     # 2. Проверка debounced автосохранения прогресса при непрерывном чтении
@@ -3385,7 +3391,7 @@ def test_v162_beta_appearance_footer_markdown_and_rollback():
     rx = rd("app/src/main/res/layout/activity_reader.xml")
     assert "row_toggle_footer_offset" in rx and "btn_toggle_footer_offset" in rx
     ra = rd(jb + "ui/ReaderActivity.java")
-    for k in ("cycleFooterOffsetMode", "applyFooterOffsetToConfig", "cloneTypographyConfig"):
+    for k in ("showFooterOffsetPickerDialog", "applyFooterOffsetToConfig", "cloneTypographyConfig"):
         assert k in ra, k
 
     mx = rd("app/src/main/res/layout/activity_main.xml")
@@ -3474,7 +3480,7 @@ def test_v163_beta_downloads_ui_and_full_settings_backup():
         k for k in re.findall(r'(?:public|private)\s+static\s+final\s+String\s+KEY_[A-Z0-9_]+\s*=\s*"([^"]+)"', st)
         if k not in ("quotes_purged_v201", "dither_default_v203_migrated")
     ]
-    assert len(declared_keys) in (27, 29), f"Ожидалось 27 или 29 ключей настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
+    assert len(declared_keys) in (27, 29, 33), f"Ожидалось 27, 29 или 33 ключа настроек в AppSettings.java, найдено: {len(declared_keys)} -> {declared_keys}"
 
     dbh = rd(jb + "core/storage/DatabaseHelper.java")
     extra_9_keys = (
@@ -3728,7 +3734,7 @@ def test_v167_beta_dither_footnotes_edge_brightness_and_optional_audio():
     for k in ("OnEdgeBrightnessGestureListener", "touchStartedInLeftEdge", "touchStartedInRightEdge", "isEdgeBrightnessDragging", "Math.abs(dy) > Math.abs(dx) * 1.8f", "setEdgeBrightnessEnabled"):
         assert k in rc, f"В ReaderCanvasView.java отсутствует {k}"
     # Проверка: тапы (<16dp) и горизонтальные свайпы (|dx|>35, |dx|>|dy|*1.2) никогда не триггерят подсветку
-    assert rc.index("Math.abs(deltaX) >= 35") < rc.index("footnoteTapListener.onFootnoteTap") < rc.index("left_handed")
+    assert rc.index("ReaderGestureFilter.isHorizontalPageSwipe(deltaX, deltaY, 35f)") < rc.index("footnoteTapListener.onFootnoteTap") < rc.index("left_handed")
 
     # 5. Модуль 7: Опциональная синхронизация с аудио (полностью скрыта при отсутствии аудио!)
     rx = rd("app/src/main/res/layout/activity_reader.xml")
@@ -3784,13 +3790,17 @@ def test_v170_beta_hybrid_formatting_links_and_stable_footer():
     assert (f"v{ver}" in mn_src or "getCurrentVersionName(this)" in mn_src) and "[BETA]" not in mn_src
     assert "[BETA]" not in rd("app/src/main/res/layout/activity_main.xml")
 
-    # 1. Нижний колонтитул: ТОЛЬКО общее число страниц всей книги, полностью удалено Гл. X/Y
+    # 1. Нижний колонтитул: по умолчанию ТОЛЬКО общее число страниц всей книги, полностью удалено Гл. X/Y
+    #    (в v2.1.1 chapterPageIndex используется исключительно внутри опционального расчёта remPages при showRem=true)
     rc = rd(jb + "ui/ReaderCanvasView.java")
     footer_block = rc.split("2. Нижний колонтитул:", 1)[1].split("3. Временный контрастный HUD", 1)[0]
     assert "Стр. " in footer_block and "totalBookPages" in footer_block
-    assert "Гл." not in footer_block and "chapterPageIndex" not in footer_block, (
-        "Нижний колонтитул не должен отображать счётчик глав 'Гл. X/Y'!"
-    )
+    assert "Гл." not in footer_block, "Нижний колонтитул не должен отображать счётчик глав 'Гл. X/Y'!"
+    assert footer_block.count("chapterPageIndex") <= 1 and (
+        "chapterPageIndex" not in footer_block
+        or ("int remPages = Math.max(0, chapterTotalPages - chapterPageIndex);" in footer_block
+            and "!AppSettings.CHAPTER_REMAINING_OFF.equalsIgnoreCase(remMode)" in footer_block)
+    ), "chapterPageIndex в колонтитуле допустим только для опционального остатка главы (v2.1.1)!"
 
     # 2. Стабильная фоновая пре-пагинация и дисковый кэш page_counts.json
     ra = rd(jb + "ui/ReaderActivity.java")
@@ -3813,7 +3823,7 @@ def test_v170_beta_hybrid_formatting_links_and_stable_footer():
 
     for k in ("OnLinkTapListener", "LinkHitbox", "linkTapListener.onLinkTap", "setEpubFontPaths", "configureRunPaint"):
         assert k in rc, f"Отсутствует {k} в ReaderCanvasView.java"
-    assert rc.index("Math.abs(deltaX) >= 35") < rc.index("footnoteTapListener.onFootnoteTap") < rc.index("linkTapListener.onLinkTap") < rc.index("left_handed")
+    assert rc.index("ReaderGestureFilter.isHorizontalPageSwipe(deltaX, deltaY, 35f)") < rc.index("footnoteTapListener.onFootnoteTap") < rc.index("linkTapListener.onLinkTap") < rc.index("left_handed")
 
     # 4. Переключатель "Шрифт книги (EPUB)" и 21 ключ настроек
     rx = rd("app/src/main/res/layout/activity_reader.xml")
@@ -3925,7 +3935,7 @@ def test_v170_beta_extended_modules():
     for k in ("showTextSelectionActionDialog", "saveSelectedQuote", "exportBookQuotesToFile", "resolveChapterIndexFromCfi", "btnTabQuotes"):
         assert k in ra, f"Отсутствует {k} в ReaderActivity.java"
     # Снова проверяем порядок приоритета тапов в ReaderCanvasView
-    assert rc.index("Math.abs(deltaX) >= 35") < rc.index("footnoteTapListener.onFootnoteTap") < rc.index("linkTapListener.onLinkTap") < rc.index("left_handed")
+    assert rc.index("ReaderGestureFilter.isHorizontalPageSwipe(deltaX, deltaY, 35f)") < rc.index("footnoteTapListener.onFootnoteTap") < rc.index("linkTapListener.onLinkTap") < rc.index("left_handed")
     print("✅ Тест 56 (Все модули v2.0.0) успешно пройден!\n")
 
 
@@ -3952,7 +3962,7 @@ def test_v201_beta_bugfixes_comprehensive():
     ra = rd(jb + "ui/ReaderActivity.java")
     rx = rd("app/src/main/res/layout/activity_reader.xml")
     assert "KEY_TEXT_ALIGN_MODE" in st and "getTextAlignMode" in tc
-    assert "btn_toggle_text_align" in rx and "cycleTextAlignMode" in ra
+    assert "btn_toggle_text_align" in rx and "showTextAlignPickerDialog" in ra
     assert "resolveAlignment" in tp and "new Paint(templatePaint)" in tp and "0.55f" in tp
     assert "buildPaintForConfig" in rc and "buildPaintForConfig" in ra
     assert "scheduleDebouncedRepaginate" in ra and "recalculateTotalBookPages();" in ra
@@ -5202,7 +5212,7 @@ def test_v208_epd_refresh_setting_and_stable_percent():
         "btnToggleEpdRefresh",
         "setupRowClick(R.id.row_toggle_epd_refresh, btnToggleEpdRefresh)",
         "updateEpdRefreshButtonText()",
-        "cycleEpdRefreshInterval()",
+        "showEpdRefreshPickerDialog()",
         "setEpdFullRefreshInterval(appSettings.getEpdFullRefreshInterval())",
         "calculateStablePercentForChapterPos(",
         "firstScreenPage.endCharOffset",
@@ -5934,7 +5944,10 @@ def test_v209_user_feedback_and_oom_fixes():
     reader_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/ReaderActivity.java")
     canvas_src = rd("app/src/main/java/com/onyx/yandexbooks/ui/ReaderCanvasView.java")
     assert "Math.max(0.75f, Math.min(multiplier, 2.0f))" in typo_src
-    assert "next = 0.75f;" in reader_src and "next = 0.85f;" in reader_src and "next = 0.95f;" in reader_src
+    assert (
+        ("next = 0.75f;" in reader_src and "next = 0.85f;" in reader_src and "next = 0.95f;" in reader_src)
+        or "0.75f, 0.85f, 0.95f" in reader_src
+    )
     assert "float lineSpanGap =" in canvas_src and "float padY =" in canvas_src
 
     # 4. Фикс #3 ([Nata0203]): универсальный цикл очистки E-Ink в светлой и тёмной теме
@@ -6913,6 +6926,71 @@ def test_v210_deep_audit_hardening():
     print("✅ Тест 102 (анти-ANR, V3 outbox/REST паритет, безопасный логаут и офлайн-грация) успешно пройден!")
 
 
+def test_v211_ux_180_storage_and_series_pagination():
+    print("--- [ТЕСТ 103] v2.1.1: статус-бар, защита шторки, 180°, окна выбора, SD-память, пагинация серий и остаток главы ---")
+    def rd(rel):
+        with open(os.path.join(PROJECT_DIR, rel), "r", encoding="utf-8") as f:
+            return f.read()
+    jb = "app/src/main/java/com/onyx/yandexbooks/"
+    ver = rd("VERSION").strip()
+    if ver == "2.1.0":
+        return
+    # 1. Блок A: EinkSystemBarsHelper, ReaderGestureFilter, пагинация серий и авторов
+    sbh = rd(jb + "core/ui/EinkSystemBarsHelper.java")
+    assert "setStatusBarColor" in sbh and "0x00002000" in sbh and "Build.VERSION.SDK_INT < 21" in sbh
+    rgf = rd(jb + "core/reader/ReaderGestureFilter.java")
+    assert "isTopSystemShadeSwipe" in rgf and "isHorizontalPageSwipe" in rgf and "isTapWithinSlop" in rgf
+    rc = rd(jb + "ui/ReaderCanvasView.java")
+    assert "ReaderGestureFilter.isTopSystemShadeSwipe" in rc and "touchIgnoredSystemEdge" in rc
+    ma = rd(jb + "ui/MainActivity.java")
+    assert "btnPartsPrev" in ma and "btnPartsNext" in ma and "btnSeriesPrev" in ma and "btnAuthorsPrev" in ma
+    assert "Хранилище книг" in ma and "showBookStorageDialog" in ma
+
+    # 2. Блок B: OrientationHelper + инверсия боковых кнопок
+    oh = rd(jb + "core/ui/OrientationHelper.java")
+    assert "SCREEN_ORIENTATION_REVERSE_PORTRAIT" in oh and "SCREEN_ORIENTATION_SENSOR_PORTRAIT" in oh
+    assert "SCREEN_ORIENTATION_FULL_USER" in oh and "SCREEN_ORIENTATION_USER_PORTRAIT" in oh
+    assert "shouldInvertSideButtons" in oh
+    hkh = rd(jb + "core/eink/HardwareKeyHandler.java")
+    assert "setInverted(" in hkh and "dispatchForward" in hkh and "dispatchBackward" in hkh
+
+    # 3. Блок C: EinkOptionPickerDialog, удаление дубля отступа часов, мультиимпорт шрифтов
+    epd = rd(jb + "core/ui/EinkOptionPickerDialog.java")
+    assert "OptionItem" in epd and "HardwareKeyHandler.isPageKey" in epd
+    mac = rd(jb + "ui/library/MainAppearanceController.java")
+    assert "Отступ часов/заряда в ридере Lite" not in mac, "Дубль отступа часов должен быть удалён из MainAppearanceController!"
+    ra = rd(jb + "ui/ReaderActivity.java")
+    assert "EXTRA_ALLOW_MULTIPLE" in ra and "getClipData()" in ra
+    for picker in ("showIndentPickerDialog", "showSideButtonsPickerDialog", "showEpdRefreshPickerDialog",
+                   "showTextAlignPickerDialog", "showLineSpacingPickerDialog", "showMarginPickerDialog",
+                   "showVertMarginPickerDialog", "showFooterOffsetPickerDialog", "showChapterRemainingPickerDialog",
+                   "showOrientationPickerDialog"):
+        assert picker in ra, f"Отсутствует {picker} в ReaderActivity.java"
+
+    # 4. Блок D: StorageVolumeHelper + LocalFileProvider + CacheManager
+    svh = rd(jb + "core/storage/StorageVolumeHelper.java")
+    assert "getExternalFilesDirs" in svh and "migrateBooksCache" in svh
+    lfp = rd(jb + "core/update/LocalFileProvider.java")
+    assert "getExternalFilesDirs" in lfp
+    cm = rd(jb + "core/storage/CacheManager.java")
+    assert "StorageVolumeHelper.resolveActiveBooksRoot" in cm and "StorageVolumeHelper.getAllBookRoots" in cm
+
+    # 5. Блок E: остаток главы в ReadingStatsCalculator
+    rsc = rd(jb + "core/storage/dao/ReadingStatsCalculator.java")
+    assert "computeMedianMsPerPage" in rsc and "estimateRemainingMinutes" in rsc and "formatChapterRemainingFooter" in rsc
+
+    # 6. Запрещённое слово отсутствует в новых файлах
+    for rel in (
+        "core/ui/EinkSystemBarsHelper.java",
+        "core/reader/ReaderGestureFilter.java",
+        "core/ui/OrientationHelper.java",
+        "core/ui/EinkOptionPickerDialog.java",
+        "core/storage/StorageVolumeHelper.java",
+    ):
+        assert "читалк" not in rd(jb + rel).lower(), f"Запрещённое слово в {rel}"
+    print("✅ Тест 103 (v2.1.1: статус-бар, шторка, 180°, окна выбора, SD-память, пагинация серий, остаток главы) успешно пройден!")
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 Запуск тотальной верификации ядра Яндекс Книги")
@@ -7020,6 +7098,7 @@ if __name__ == "__main__":
     test_ui_scope_and_forbidden_word()
     test_v211_series_parts_and_next_book_download()
     test_v210_deep_audit_hardening()
+    test_v211_ux_180_storage_and_series_pagination()
     print("==================================================")
-    print("🎉 ВСЕ 102 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
+    print("🎉 ВСЕ 103 ТЕСТА УСПЕШНО ПРОЙДЕНЫ! АЛГОРИТМЫ И КОМАНДЫ ВЕРИФИЦИРОВАНЫ.")
     print("==================================================")

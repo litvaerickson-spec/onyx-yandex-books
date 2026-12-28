@@ -18,9 +18,12 @@ import com.onyx.yandexbooks.core.diag.CrashHandler;
 import com.onyx.yandexbooks.core.diag.CrashLoopGuard;
 import com.onyx.yandexbooks.core.diag.DiagLogger;
 import com.onyx.yandexbooks.core.eink.EinkScrollView;
+import com.onyx.yandexbooks.core.storage.AppSettings;
 import com.onyx.yandexbooks.core.storage.AtomicFileCompat;
 import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
+import com.onyx.yandexbooks.core.ui.EinkSystemBarsHelper;
+import com.onyx.yandexbooks.core.ui.OrientationHelper;
 
 import java.io.File;
 
@@ -37,6 +40,8 @@ public class SafeModeActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         CrashLoopGuard.markSafeModeEntered();
         super.onCreate(savedInstanceState);
+        OrientationHelper.applyLibraryOrientation(this, new AppSettings(this));
+        EinkSystemBarsHelper.applyStatusBarTheme(this, false);
 
         final float density = getResources().getDisplayMetrics().density;
         EinkScrollView scroll = new EinkScrollView(this);
