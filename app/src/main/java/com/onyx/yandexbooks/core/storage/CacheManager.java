@@ -2423,10 +2423,20 @@ public class CacheManager {
         }
     }
 
-    /** Возвращает постоянную папку книги в filesDir/cached_books/<safeUuid>. */
+    /** Возвращает постоянную папку книги (проверяет все носители, включая microSD, затем активный корень). */
     public static File resolveBookStorageDir(Context context, String bookUuid) {
         String safe = (bookUuid != null) ? bookUuid.replaceAll("[^A-Za-z0-9._-]", "_") : "unknown";
-        return new File(new File(context.getFilesDir(), "cached_books"), safe);
+        if (context == null) {
+            return new File("cached_books", safe);
+        }
+        List<File> allRoots = StorageVolumeHelper.getAllBookRoots(context);
+        for (int i = 0; i < allRoots.size(); i++) {
+            File candidate = new File(allRoots.get(i), safe);
+            if (StorageVolumeHelper.hasDownloadedContentInDir(candidate)) {
+                return candidate;
+            }
+        }
+        return new File(StorageVolumeHelper.resolveActiveBooksRoot(context, new AppSettings(context)), safe);
     }
 
     /** Возвращает путь постоянной обложки для скачанной книги (filesDir/cached_books/<uuid>/cover.jpg). */

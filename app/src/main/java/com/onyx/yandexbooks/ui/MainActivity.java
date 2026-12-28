@@ -3123,6 +3123,16 @@ public class MainActivity extends Activity {
                 || keyCode == KeyEvent.KEYCODE_DPAD_DOWN;
     }
 
+    private boolean isShelfPageForwardKey(int keyCode) {
+        boolean rawForward = (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == 93 || keyCode == 167 || keyCode == 261);
+        boolean inv = OrientationHelper.shouldInvertSideButtons(
+                appSettings != null ? appSettings.getSideButtonsMode() : AppSettings.SIDE_BUTTONS_STANDARD,
+                OrientationHelper.getDisplayRotation(this));
+        return inv ? !rawForward : rawForward;
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event == null) return false;
@@ -3130,9 +3140,7 @@ public class MainActivity extends Activity {
         if (HardwareKeyHandler.isPageKey(keyCode, event) && !shouldAllowFocusedEditNavigation(keyCode)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
-                    if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                            || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-                            || keyCode == 93 || keyCode == 167 || keyCode == 261) {
+                    if (isShelfPageForwardKey(keyCode)) {
                         scrollShelfBy(3);
                     } else {
                         scrollShelfBy(-3);
@@ -3153,9 +3161,7 @@ public class MainActivity extends Activity {
             if (event != null && event.getRepeatCount() > 0) {
                 return true;
             }
-            if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-                    || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-                    || keyCode == 93 || keyCode == 167 || keyCode == 261) {
+            if (isShelfPageForwardKey(keyCode)) {
                 scrollShelfBy(3);
             } else {
                 scrollShelfBy(-3);

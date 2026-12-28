@@ -7743,6 +7743,7 @@ public class ReaderActivity extends Activity {
                             event.startTracking();
                         } catch (Throwable ignored) {}
                     }
+                    keyHandler.setInverted(isSideButtonsInvertedNow());
                     return keyHandler.handleKeyDown(keyCode, event);
                 } else if (event.getAction() == KeyEvent.ACTION_UP) {
                     return keyHandler.handleKeyUp(keyCode, event);

@@ -207,11 +207,7 @@ public final class EinkOptionPickerDialog {
         final EinkScrollView scroll = new EinkScrollView(activity);
         scroll.addView(listLayout);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
-        if (items.size() <= 6) {
-            slp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         root.addView(scroll, slp);
 
         View bottomDivider = new View(activity);
@@ -237,6 +233,16 @@ public final class EinkOptionPickerDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, (int) (36 * density)));
 
         UiScaleHelper.enhanceEinkContrast(root);
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        final boolean needsScroll = root.getMeasuredHeight() > maxH;
+        if (needsScroll) {
+            scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        }
+        final int dialogH = needsScroll ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT;
+
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialog.setCanceledOnTouchOutside(true);
@@ -278,8 +284,7 @@ public final class EinkOptionPickerDialog {
             @Override
             public void onShow(DialogInterface d) {
                 if (dialog.getWindow() != null) {
-                    int h = items.size() <= 6 ? ViewGroup.LayoutParams.WRAP_CONTENT : maxH;
-                    dialog.getWindow().setLayout(targetW, h);
+                    dialog.getWindow().setLayout(targetW, dialogH);
                 }
                 EpdController.requestFullRefresh(activity, root);
             }
@@ -300,8 +305,7 @@ public final class EinkOptionPickerDialog {
         }
         dialog.show();
         if (dialog.getWindow() != null) {
-            int h = items.size() <= 6 ? ViewGroup.LayoutParams.WRAP_CONTENT : maxH;
-            dialog.getWindow().setLayout(targetW, h);
+            dialog.getWindow().setLayout(targetW, dialogH);
         }
     }
 

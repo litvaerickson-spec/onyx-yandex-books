@@ -6974,6 +6974,20 @@ def test_v211_ux_180_storage_and_series_pagination():
     assert "getExternalFilesDirs" in lfp
     cm = rd(jb + "core/storage/CacheManager.java")
     assert "StorageVolumeHelper.resolveActiveBooksRoot" in cm and "StorageVolumeHelper.getAllBookRoots" in cm
+    cm_static = cm.split("resolveBookStorageDir(", 1)[1].split("resolvePersistentCoverFile", 1)[0]
+    assert "StorageVolumeHelper.getAllBookRoots" in cm_static, "resolveBookStorageDir обязан проверять все корни (включая SD)"
+    db_src = rd(jb + "core/storage/DatabaseHelper.java")
+    logout_block = db_src.split("// 3. Удаляем закэшированные книги", 1)[1].split("Books/YandexBooks/backup", 1)[0]
+    assert "StorageVolumeHelper.getAllBookRoots" in logout_block, "Логаут обязан чистить кэш книг и на microSD"
+    reconcile_block = db_src.split("private void reconcileDownloadedFlagsWithDisk", 1)[1].split("isValidSqliteBackupFile", 1)[0]
+    assert "StorageVolumeHelper.getAllBookRoots" in reconcile_block, "reconcileDownloadedFlagsWithDisk обязан проверять все корни (включая SD)"
+
+    # 4.1 Финальный аудит: живая инверсия кнопок в dispatchKeyEvent/MainActivity и динамический maxH в диалоге выбора
+    dke_block = ra.split("public boolean dispatchKeyEvent(KeyEvent event)", 1)[1].split("public boolean onKeyDown(", 1)[0]
+    assert "keyHandler.setInverted(isSideButtonsInvertedNow())" in dke_block
+    assert dke_block.index("keyHandler.setInverted(isSideButtonsInvertedNow())") < dke_block.index("keyHandler.handleKeyDown")
+    assert "private boolean isShelfPageForwardKey(" in ma and "OrientationHelper.shouldInvertSideButtons" in ma.split("isShelfPageForwardKey(", 1)[1].split("dispatchKeyEvent(", 1)[0]
+    assert "root.getMeasuredHeight() > maxH" in epd
 
     # 5. Блок E: остаток главы в ReadingStatsCalculator
     rsc = rd(jb + "core/storage/dao/ReadingStatsCalculator.java")

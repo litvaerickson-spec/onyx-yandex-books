@@ -3570,14 +3570,17 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         }
 
         if (context == null) return;
-        // 3. Удаляем закэшированные книги во внутренней памяти
+        // 3. Удаляем закэшированные книги во внутренней памяти и на microSD
         try {
-            java.io.File cachedBooksDir = new java.io.File(context.getFilesDir(), "cached_books");
-            if (cachedBooksDir.exists()) {
-                java.io.File[] sub = cachedBooksDir.listFiles();
-                if (sub != null) {
-                    for (java.io.File f : sub) {
-                        deleteDirQuiet(f);
+            java.util.List<java.io.File> allRoots = StorageVolumeHelper.getAllBookRoots(context);
+            for (int r = 0; r < allRoots.size(); r++) {
+                java.io.File cachedBooksDir = allRoots.get(r);
+                if (cachedBooksDir != null && cachedBooksDir.exists()) {
+                    java.io.File[] sub = cachedBooksDir.listFiles();
+                    if (sub != null) {
+                        for (java.io.File f : sub) {
+                            deleteDirQuiet(f);
+                        }
                     }
                 }
             }
@@ -4007,14 +4010,24 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
         if (context == null || db == null) return;
         Cursor c = null;
         try {
-            java.io.File booksRoot = new java.io.File(context.getFilesDir(), "cached_books");
+            java.util.List<java.io.File> allRoots = StorageVolumeHelper.getAllBookRoots(context);
             java.util.List<String> missing = new ArrayList<>();
             c = db.rawQuery("SELECT uuid FROM books WHERE is_downloaded = 1", null);
             while (c != null && c.moveToNext()) {
                 String u = c.getString(0);
                 if (u == null || u.isEmpty()) continue;
-                java.io.File epub = new java.io.File(new java.io.File(booksRoot, u.replaceAll("[^A-Za-z0-9._-]", "_")), "book.epub");
-                if (!epub.exists() || epub.length() < 500L) {
+                String safeName = u.replaceAll("[^A-Za-z0-9._-]", "_");
+                boolean existsAnywhere = false;
+                for (int r = 0; r < allRoots.size(); r++) {
+                    java.io.File bookDir = new java.io.File(allRoots.get(r), safeName);
+                    java.io.File epub = new java.io.File(bookDir, "book.epub");
+                    if ((epub.exists() && epub.length() >= 500L)
+                            || StorageVolumeHelper.hasDownloadedContentInDir(bookDir)) {
+                        existsAnywhere = true;
+                        break;
+                    }
+                }
+                if (!existsAnywhere) {
                     missing.add(u);
                 }
             }
