@@ -85,8 +85,9 @@ public class YandexBooksApp extends Application {
         // 2. Инициализация базы данных SQLite
         DatabaseHelper.getInstance(appCtx);
 
-        // 3. Инициализация масштабирования интерфейса (UI & Font Scale)
+        // 3. Инициализация масштабирования интерфейса (UI & Font Scale) и таблиц переносов TeX
         com.onyx.yandexbooks.core.ui.UiScaleHelper.init(appCtx);
+        com.onyx.yandexbooks.core.typography.TeXHyphenator.getInstance().init(appCtx);
         com.onyx.yandexbooks.core.storage.AppSettings settings = new com.onyx.yandexbooks.core.storage.AppSettings(appCtx);
         com.onyx.yandexbooks.core.ui.UiScaleHelper.applyScale(appCtx, settings.getUiScale());
 

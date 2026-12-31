@@ -3670,6 +3670,164 @@ public class EpubParser {
         return -1;
     }
 
+    /**
+     * Находит точный диапазон [startOffset, endOffset] цитаты в отформатированном rawText главы.
+     * Учитывает управляющие маркеры EpubFormatting, неразрывные пробелы, различия кавычек/тире
+     * и регистр. Если полная цитата не совпала (например, разбита или усечена сервером),
+     * выполняет поиск по префиксу (до 48 символов, минимум 16).
+     */
+    public static int[] findQuoteRangeInRawText(String rawText, String quoteText) {
+        if (rawText == null || rawText.isEmpty() || quoteText == null) {
+            return null;
+        }
+        String trimmedQuote = quoteText.trim();
+        if (trimmedQuote.length() < 4) {
+            return null;
+        }
+        int directIdx = rawText.indexOf(trimmedQuote);
+        if (directIdx >= 0) {
+            return new int[]{directIdx, Math.min(rawText.length(), directIdx + trimmedQuote.length())};
+        }
+
+        String normQuote = normalizeQuoteSearchText(trimmedQuote);
+        if (normQuote.length() < 4) {
+            return null;
+        }
+
+        int rawLen = rawText.length();
+        StringBuilder normRaw = new StringBuilder(Math.min(rawLen, 4096));
+        int[] rawIndices = new int[rawLen];
+        int normLen = 0;
+        boolean prevSpace = true;
+
+        int i = 0;
+        while (i < rawLen) {
+            char ch = rawText.charAt(i);
+            if (ch == EpubFormatting.BLK_START) {
+                int endBlk = rawText.indexOf(EpubFormatting.BLK_END, i + 1);
+                i = (endBlk >= 0) ? (endBlk + 1) : rawLen;
+                continue;
+            }
+            if (ch == EpubFormatting.LINK_START) {
+                int sep = rawText.indexOf(EpubFormatting.LINK_SEP, i + 1);
+                if (sep >= 0) {
+                    i = sep + 1;
+                    continue;
+                }
+                i++;
+                continue;
+            }
+            if (ch == EpubFormatting.PAGE_BREAK_CHAR) {
+                if (!prevSpace && normLen > 0) {
+                    normRaw.append(' ');
+                    rawIndices[normLen++] = i;
+                    prevSpace = true;
+                }
+                i++;
+                continue;
+            }
+            if (ch >= '\uE000' && ch <= '\uE01F') {
+                i++;
+                continue;
+            }
+            if (ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF') {
+                i++;
+                continue;
+            }
+            char folded = foldQuoteChar(ch);
+            if (folded == ' ') {
+                if (!prevSpace && normLen > 0) {
+                    normRaw.append(' ');
+                    rawIndices[normLen++] = i;
+                    prevSpace = true;
+                }
+            } else {
+                normRaw.append(folded);
+                rawIndices[normLen++] = i;
+                prevSpace = false;
+            }
+            i++;
+        }
+        while (normLen > 0 && normRaw.charAt(normLen - 1) == ' ') {
+            normLen--;
+        }
+        if (normLen == 0) {
+            return null;
+        }
+        String haystack = normRaw.substring(0, normLen);
+        int matchIdx = haystack.indexOf(normQuote);
+        int matchLen = normQuote.length();
+        if (matchIdx < 0 && normQuote.length() >= 16) {
+            int[] prefixLimits = new int[]{48, 28};
+            for (int lim : prefixLimits) {
+                if (normQuote.length() < lim && lim != 48) continue;
+                int prefLen = Math.min(lim, normQuote.length());
+                int lastSpace = (prefLen < normQuote.length()) ? normQuote.lastIndexOf(' ', prefLen) : -1;
+                String prefix = (lastSpace >= 16 ? normQuote.substring(0, lastSpace) : normQuote.substring(0, prefLen)).trim();
+                if (prefix.length() >= 16) {
+                    matchIdx = haystack.indexOf(prefix);
+                    if (matchIdx >= 0) {
+                        matchLen = prefix.length();
+                        break;
+                    }
+                }
+            }
+        }
+        if (matchIdx < 0) {
+            return null;
+        }
+        int startOff = rawIndices[matchIdx];
+        int lastCharNormIdx = Math.min(normLen - 1, matchIdx + Math.max(0, matchLen - 1));
+        int endOff = Math.min(rawLen, rawIndices[lastCharNormIdx] + 1);
+        if (endOff <= startOff) {
+            endOff = Math.min(rawLen, startOff + 1);
+        }
+        return new int[]{startOff, endOff};
+    }
+
+    private static char foldQuoteChar(char ch) {
+        if (ch == '\u00A0' || ch == '\u202F' || Character.isWhitespace(ch)) {
+            return ' ';
+        }
+        if (ch == '«' || ch == '»' || ch == '“' || ch == '”' || ch == '„') {
+            return '"';
+        }
+        if (ch == '’' || ch == '‘') {
+            return '\'';
+        }
+        if (ch == '—' || ch == '–') {
+            return '-';
+        }
+        return Character.toLowerCase(ch);
+    }
+
+    private static String normalizeQuoteSearchText(String text) {
+        String plain = EpubFormatting.stripFormattingTokens(text);
+        StringBuilder sb = new StringBuilder(plain.length());
+        boolean prevSpace = true;
+        for (int i = 0; i < plain.length(); i++) {
+            char ch = plain.charAt(i);
+            if (ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF') {
+                continue;
+            }
+            char folded = foldQuoteChar(ch);
+            if (folded == ' ') {
+                if (!prevSpace) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+            } else {
+                sb.append(folded);
+                prevSpace = false;
+            }
+        }
+        int len = sb.length();
+        if (len > 0 && sb.charAt(len - 1) == ' ') {
+            sb.setLength(len - 1);
+        }
+        return sb.toString();
+    }
+
     private static String readStreamToString(InputStream is) throws Exception {
         return ArchiveSafetyGuard.readStreamToStringBounded(is, ArchiveSafetyGuard.MAX_SINGLE_TEXT_ENTRY_BYTES);
     }

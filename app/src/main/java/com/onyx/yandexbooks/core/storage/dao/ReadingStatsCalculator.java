@@ -608,6 +608,68 @@ public final class ReadingStatsCalculator {
     }
 
     /**
+     * Смешивает сохранённую скорость чтения (мс/стр) с текущими замерами сессии.
+     * Позволяет показывать оценку времени сразу с первой страницы после повторного открытия книги.
+     */
+    public static long blendMedianMsPerPage(long persistedMs, @Nullable List<Long> sessionSamples) {
+        long safePersisted = (persistedMs >= 3_000L && persistedMs <= 600_000L) ? persistedMs : 0L;
+        List<Long> valid = new ArrayList<>();
+        if (sessionSamples != null) {
+            for (int i = 0; i < sessionSamples.size(); i++) {
+                Long v = sessionSamples.get(i);
+                if (v != null && v >= 3_000L && v <= 600_000L) {
+                    valid.add(v);
+                }
+            }
+        }
+        if (valid.size() >= 5) {
+            Collections.sort(valid);
+            int mid = valid.size() / 2;
+            long sessMed = ((valid.size() & 1) == 1)
+                    ? valid.get(mid)
+                    : (valid.get(mid - 1) + valid.get(mid)) / 2L;
+            if (safePersisted > 0L) {
+                return Math.round(safePersisted * 0.35 + sessMed * 0.65);
+            }
+            return sessMed;
+        }
+        if (valid.size() >= 3) {
+            Collections.sort(valid);
+            long sessMed = valid.get(valid.size() / 2);
+            if (safePersisted > 0L) {
+                return Math.round(safePersisted * 0.55 + sessMed * 0.45);
+            }
+            return sessMed;
+        }
+        return safePersisted;
+    }
+
+    /**
+     * Компактная строка оставшегося времени до конца всей книги для колонтитула.
+     */
+    public static String formatBookRemainingFooter(int remainingBookPages, int estimatedMinutes, boolean compact) {
+        int rem = Math.max(0, remainingBookPages);
+        if (rem == 0) {
+            return compact ? "кн:0" : "конец книги";
+        }
+        if (estimatedMinutes > 0) {
+            String t;
+            if (estimatedMinutes >= 60) {
+                int h = estimatedMinutes / 60;
+                int m = estimatedMinutes % 60;
+                t = m > 0 ? (h + "ч " + m + "м") : (h + "ч");
+                if (compact) {
+                    t = m > 0 ? (h + "ч" + m + "м") : (h + "ч");
+                }
+            } else {
+                t = compact ? (estimatedMinutes + "м") : (estimatedMinutes + " мин");
+            }
+            return compact ? ("кн:~" + t) : ("кн. ~" + t);
+        }
+        return compact ? ("кн:" + rem) : ("кн. " + rem + " стр.");
+    }
+
+    /**
      * Компактная строка остатка текущей главы для нижнего колонтитула экрана чтения.
      */
     public static String formatChapterRemainingFooter(

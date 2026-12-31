@@ -111,6 +111,8 @@ public class MainActivity extends Activity {
 
     private String currentShelf = "reading";
     private String allShelfFilter = "all"; // all | all_to_read | all_reading | all_done
+    private String userBooksFilter = "user_books"; // user_books | user_books_to_read | user_books_reading | user_books_done
+    private volatile long lastDownloadedReconcileElapsedMs = 0L;
     private String activeCustomShelfUuid = null;
     private String activeCustomShelfTitle = "";
     private String activeCustomShelfKind = "own";
@@ -1149,10 +1151,23 @@ public class MainActivity extends Activity {
         float footerTextSp = 12.5f;
         float footerBtnSp = 12f;
 
+        float fontScale = 1.0f;
+        try {
+            fontScale = Math.max(1.0f, getResources().getConfiguration().fontScale);
+        } catch (Throwable ignored) {
+            fontScale = 1.0f;
+        }
+        float scaleBoost = 1.0f + Math.max(0f, fontScale - 1.0f) * 0.75f;
         if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_COMPACT.equalsIgnoreCase(mode)) {
-            headerBarDp = 36; headerBtnDp = 28; headerTitleSp = 13f; headerBtnSp = 11f; menuMinWDp = 62;
-            tabsBarDp = 34; tabBtnDp = 30; tabSp = 9.5f;
-            footerBarDp = 38; footerBtnDp = 28; footerTextSp = 11.5f; footerBtnSp = 11f;
+            headerBarDp = Math.round(38 * scaleBoost);
+            headerBtnDp = Math.round(30 * scaleBoost);
+            headerTitleSp = 13f; headerBtnSp = 11f; menuMinWDp = 62;
+            tabsBarDp = Math.round(36 * scaleBoost);
+            tabBtnDp = Math.round(32 * scaleBoost);
+            tabSp = 9.5f;
+            footerBarDp = Math.round(40 * scaleBoost);
+            footerBtnDp = Math.round(30 * scaleBoost);
+            footerTextSp = 11.5f; footerBtnSp = 11f;
         } else if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_LARGE.equalsIgnoreCase(mode)) {
             headerBarDp = 52; headerBtnDp = 42; headerTitleSp = 15.5f; headerBtnSp = 14f; menuMinWDp = 88;
             tabsBarDp = 46; tabBtnDp = 40; tabSp = 11.5f;
@@ -1891,8 +1906,9 @@ public class MainActivity extends Activity {
         boolean isSearch = "search".equals(currentShelf);
         boolean isCatalog = "catalog".equals(currentShelf);
         boolean isAll = "all".equals(currentShelf);
+        boolean isUserBooks = "user_books".equals(currentShelf);
         boolean isSubSection = "done".equals(currentShelf) || "downloaded".equals(currentShelf)
-                || "user_books".equals(currentShelf) || "custom_shelf".equals(currentShelf)
+                || isUserBooks || "custom_shelf".equals(currentShelf)
                 || "to_read".equals(currentShelf);
         boolean isMyBooks = "my_books".equals(currentShelf);
 
@@ -1909,10 +1925,10 @@ public class MainActivity extends Activity {
             catalogBarDivider.setVisibility(isCatalog ? View.VISIBLE : View.GONE);
         }
         if (allFilterBarContainer != null) {
-            allFilterBarContainer.setVisibility(isAll ? View.VISIBLE : View.GONE);
+            allFilterBarContainer.setVisibility((isAll || isUserBooks) ? View.VISIBLE : View.GONE);
         }
         if (allFilterBarDivider != null) {
-            allFilterBarDivider.setVisibility(isAll ? View.VISIBLE : View.GONE);
+            allFilterBarDivider.setVisibility((isAll || isUserBooks) ? View.VISIBLE : View.GONE);
         }
         if (subHeaderBarContainer != null) {
             subHeaderBarContainer.setVisibility(isSubSection ? View.VISIBLE : View.GONE);
@@ -1932,9 +1948,7 @@ public class MainActivity extends Activity {
                 btnSubAction.setText("Отписаться");
                 btnSubAction.setVisibility(View.VISIBLE);
             } else if ("to_read".equals(currentShelf) || "done".equals(currentShelf) || "downloaded".equals(currentShelf)) {
-                String sortLabel = (appSettings != null && com.onyx.yandexbooks.core.storage.AppSettings.LIBRARY_SORT_ADDED_AT.equals(appSettings.getLibrarySort()))
-                        ? "Сорт: Добавл." : "Сорт: Чтение";
-                btnSubAction.setText(sortLabel);
+                btnSubAction.setText(getLibrarySortLabel());
                 btnSubAction.setVisibility(View.VISIBLE);
             } else {
                 btnSubAction.setVisibility(View.GONE);
@@ -2315,10 +2329,19 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String getLibrarySortLabel() {
+        String s = appSettings != null ? appSettings.getLibrarySort() : AppSettings.LIBRARY_SORT_UPDATED_AT;
+        if (AppSettings.LIBRARY_SORT_ADDED_AT.equals(s)) return "Сорт: Добавл.";
+        if (AppSettings.LIBRARY_SORT_TITLE.equals(s)) return "Сорт: А-Я";
+        return "Сорт: Чтение";
+    }
+
     private void loadUserUploadedBooks() {
         final long reqSeq = loadBooksSeqId.incrementAndGet();
-        setCurrentBooks(dbHelper.getBooksByShelf("user_books"));
+        final String sortMode = appSettings != null ? appSettings.getLibrarySort() : AppSettings.LIBRARY_SORT_UPDATED_AT;
+        setCurrentBooks(dbHelper.getBooksByShelf(userBooksFilter, sortMode));
         adapter.notifyDataSetChanged();
+        updateAllFilterButtons();
         updateTabBadges();
         updateTabStyles();
         updateEmptyState();
@@ -2343,8 +2366,10 @@ public class MainActivity extends Activity {
                     return;
                 }
                 loadingTextView.setVisibility(View.GONE);
-                setCurrentBooks(dbHelper.getBooksByShelf("user_books"));
+                String curSort = appSettings != null ? appSettings.getLibrarySort() : AppSettings.LIBRARY_SORT_UPDATED_AT;
+                setCurrentBooks(dbHelper.getBooksByShelf(userBooksFilter, curSort));
                 adapter.notifyDataSetChanged();
+                updateAllFilterButtons();
                 updateTabBadges();
                 updateEmptyState();
                 updateShelfFooter();
@@ -2793,6 +2818,9 @@ public class MainActivity extends Activity {
         if ("all".equals(currentShelf)) {
             return allShelfFilter;
         }
+        if ("user_books".equals(currentShelf)) {
+            return userBooksFilter;
+        }
         return currentShelf;
     }
 
@@ -2814,23 +2842,59 @@ public class MainActivity extends Activity {
     }
 
     private List<Book> getDownloadedBooksUnified(String sortMode) {
-        List<Book> all = dbHelper.getBooksByShelf("all", sortMode);
-        List<Book> result = new ArrayList<>();
-        if (all == null) return result;
-        for (Book b : all) {
-            if (b == null || b.getUuid() == null) continue;
-            boolean onDisk = (cacheManager != null)
-                    ? cacheManager.isBookDownloaded(b.getUuid())
-                    : b.isDownloaded();
-            if (onDisk != b.isDownloaded()) {
-                b.setDownloaded(onDisk);
-                dbHelper.updateBookDownloaded(b.getUuid(), onDisk);
-            }
-            if (onDisk) {
-                result.add(b);
-            }
+        // Мгновенное чтение из SQLite (< 5 мс, без дискового I/O и ANR на microSD / Android 13)
+        List<Book> result = dbHelper.getBooksByShelf("downloaded", sortMode);
+        triggerAsyncDownloadedReconcile();
+        return result != null ? result : new ArrayList<Book>();
+    }
+
+    private void triggerAsyncDownloadedReconcile() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastDownloadedReconcileElapsedMs < 8_000L) {
+            return;
         }
-        return result;
+        lastDownloadedReconcileElapsedMs = now;
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.util.Set<String> onDiskDirs = StorageVolumeHelper.scanDownloadedBookDirNames(MainActivity.this);
+                    List<Book> all = dbHelper.getBooksByShelf("all");
+                    if (all == null) return;
+                    boolean anyChanged = false;
+                    for (int i = 0; i < all.size(); i++) {
+                        Book b = all.get(i);
+                        if (b == null || b.getUuid() == null) continue;
+                        String safeName = b.getUuid().replaceAll("[^A-Za-z0-9._-]", "_");
+                        boolean onDisk = onDiskDirs.contains(safeName);
+                        if (onDisk != b.isDownloaded()) {
+                            dbHelper.updateBookDownloaded(b.getUuid(), onDisk);
+                            anyChanged = true;
+                        }
+                    }
+                    if (anyChanged) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isActivityAlive()) return;
+                                if ("downloaded".equals(currentShelf)) {
+                                    String sm = appSettings != null ? appSettings.getLibrarySort() : AppSettings.LIBRARY_SORT_UPDATED_AT;
+                                    setCurrentBooks(dbHelper.getBooksByShelf("downloaded", sm));
+                                    adapter.notifyDataSetChanged();
+                                    updateEmptyState();
+                                    updateShelfFooter();
+                                }
+                                if ("my_books".equals(currentShelf)) {
+                                    updateMyBooksHubCounts();
+                                }
+                            }
+                        });
+                    }
+                } catch (Throwable t) {
+                    com.onyx.yandexbooks.core.diag.DiagLogger.w("MainActivity", "Async downloaded reconcile failed: " + t.getMessage());
+                }
+            }
+        });
     }
 
     private void postShelfFooterRefresh() {
@@ -3196,10 +3260,10 @@ public class MainActivity extends Activity {
 
     private void showBookStorageDialog() {
         if (!isActivityAlive() || !canOpenDialogNow() || appSettings == null) return;
+        StorageVolumeHelper.invalidateCache();
         final List<StorageVolumeHelper.StorageOption> options = StorageVolumeHelper.listStorageOptions(this);
         final File activeRoot = StorageVolumeHelper.resolveActiveBooksRoot(this, appSettings);
         final String activeCanon = StorageVolumeHelper.canonicalOrAbs(activeRoot);
-        final long[] activeStats = StorageVolumeHelper.measureBooksRoot(activeRoot);
 
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -3221,9 +3285,8 @@ public class MainActivity extends Activity {
         titleView.setGravity(Gravity.CENTER);
         root.addView(titleView);
 
-        TextView infoView = new TextView(this);
-        infoView.setText("База данных и обложки всегда хранятся во внутренней памяти для надёжности.\nСейчас в активном хранилище: "
-                + activeStats[0] + " кн. (" + StorageVolumeHelper.formatBytesHuman(activeStats[1]) + ").");
+        final TextView infoView = new TextView(this);
+        infoView.setText("База данных и обложки всегда хранятся во внутренней памяти для надёжности.\nПодсчёт скачанных книг...");
         infoView.setTextSize(12f);
         infoView.setTextColor(Color.BLACK);
         infoView.setPadding(0, (int) (6 * density), 0, (int) (6 * density));
@@ -3236,15 +3299,19 @@ public class MainActivity extends Activity {
         dlp.setMargins(0, 0, 0, (int) (6 * density));
         root.addView(div, dlp);
 
-        for (final StorageVolumeHelper.StorageOption opt : options) {
+        final List<Button> optButtons = new ArrayList<>();
+        final int[] activeOptIdx = new int[]{-1};
+        for (int i = 0; i < options.size(); i++) {
+            final StorageVolumeHelper.StorageOption opt = options.get(i);
             final boolean isSelected = StorageVolumeHelper.canonicalOrAbs(opt.booksRoot).equals(activeCanon);
-            final long[] optStats = StorageVolumeHelper.measureBooksRoot(opt.booksRoot);
+            if (isSelected) activeOptIdx[0] = i;
+            String shortPath = StorageVolumeHelper.formatShortPath(opt.booksRoot);
             String label = (isSelected ? "● " : "○ ") + opt.label
                     + "\nСвободно: " + StorageVolumeHelper.formatBytesHuman(opt.freeBytes)
-                    + (optStats[0] > 0 ? (" · Занято книгами: " + optStats[0] + " шт. (" + StorageVolumeHelper.formatBytesHuman(optStats[1]) + ")") : "");
+                    + "\nПапка: " + shortPath;
             Button btn = new Button(this);
             btn.setText(label);
-            btn.setTextSize(12.5f);
+            btn.setTextSize(12f);
             btn.setTypeface(null, Typeface.BOLD);
             btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             btn.setTextColor(isSelected ? Color.WHITE : Color.BLACK);
@@ -3265,6 +3332,7 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+            optButtons.add(btn);
             root.addView(btn);
         }
 
@@ -3294,6 +3362,39 @@ public class MainActivity extends Activity {
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout((int) (dm.widthPixels * 0.90), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+
+        // Подсчёт объёма книг на каждом носителе строго в фоне (защита от ANR на FUSE SD-карте)
+        com.onyx.yandexbooks.core.concurrency.AppExecutors.getInstance().io().execute(new Runnable() {
+            @Override
+            public void run() {
+                final long[][] allStats = new long[options.size()][];
+                for (int i = 0; i < options.size(); i++) {
+                    allStats[i] = StorageVolumeHelper.measureBooksRoot(options.get(i).booksRoot);
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isActivityAlive() || !dialog.isShowing()) return;
+                        int aIdx = activeOptIdx[0];
+                        if (aIdx >= 0 && aIdx < allStats.length) {
+                            infoView.setText("База данных и обложки всегда хранятся во внутренней памяти для надёжности.\nСейчас в активном хранилище: "
+                                    + allStats[aIdx][0] + " кн. (" + StorageVolumeHelper.formatBytesHuman(allStats[aIdx][1]) + ").");
+                        }
+                        for (int i = 0; i < options.size() && i < optButtons.size(); i++) {
+                            StorageVolumeHelper.StorageOption opt = options.get(i);
+                            boolean sel = (i == aIdx);
+                            long[] st = allStats[i];
+                            String shortPath = StorageVolumeHelper.formatShortPath(opt.booksRoot);
+                            String lbl = (sel ? "● " : "○ ") + opt.label
+                                    + "\nСвободно: " + StorageVolumeHelper.formatBytesHuman(opt.freeBytes)
+                                    + (st[0] > 0 ? (" · Книг: " + st[0] + " шт. (" + StorageVolumeHelper.formatBytesHuman(st[1]) + ")") : " · Книг: 0")
+                                    + "\nПапка: " + shortPath;
+                            optButtons.get(i).setText(lbl);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private void confirmAndSwitchBookStorage(
@@ -3337,6 +3438,7 @@ public class MainActivity extends Activity {
         if (appSettings == null || opt == null) return;
         appSettings.setBookStorageMode(opt.id);
         appSettings.setBookStorageSdPath(opt.removable ? StorageVolumeHelper.canonicalOrAbs(opt.booksRoot) : "");
+        StorageVolumeHelper.invalidateCache();
     }
 
     private void startBookStorageMigration(final File srcRoot, final File dstRoot, final int expectedTotal) {
@@ -5386,9 +5488,15 @@ public class MainActivity extends Activity {
 
     private void toggleLibrarySort() {
         if (appSettings == null) return;
-        String nextSort = com.onyx.yandexbooks.core.storage.AppSettings.LIBRARY_SORT_ADDED_AT.equals(appSettings.getLibrarySort())
-                ? com.onyx.yandexbooks.core.storage.AppSettings.LIBRARY_SORT_UPDATED_AT
-                : com.onyx.yandexbooks.core.storage.AppSettings.LIBRARY_SORT_ADDED_AT;
+        String cur = appSettings.getLibrarySort();
+        String nextSort;
+        if (AppSettings.LIBRARY_SORT_UPDATED_AT.equals(cur)) {
+            nextSort = AppSettings.LIBRARY_SORT_ADDED_AT;
+        } else if (AppSettings.LIBRARY_SORT_ADDED_AT.equals(cur)) {
+            nextSort = AppSettings.LIBRARY_SORT_TITLE;
+        } else {
+            nextSort = AppSettings.LIBRARY_SORT_UPDATED_AT;
+        }
         appSettings.setLibrarySort(nextSort);
         updateAllFilterButtons();
         updateTabAccessoryBars();
@@ -5402,6 +5510,21 @@ public class MainActivity extends Activity {
     }
 
     private void applyAllShelfFilter(String filterKey) {
+        if ("user_books".equals(currentShelf)) {
+            if ("all_to_read".equals(filterKey)) userBooksFilter = "user_books_to_read";
+            else if ("all_reading".equals(filterKey)) userBooksFilter = "user_books_reading";
+            else if ("all_done".equals(filterKey)) userBooksFilter = "user_books_done";
+            else userBooksFilter = "user_books";
+            updateAllFilterButtons();
+            loadBooksSeqId.incrementAndGet();
+            loadingTextView.setVisibility(View.GONE);
+            setCurrentBooks(getBooksForCurrentView(userBooksFilter));
+            adapter.notifyDataSetChanged();
+            updateEmptyState();
+            updateShelfFooter();
+            postShelfFooterRefresh();
+            return;
+        }
         allShelfFilter = filterKey;
         updateAllFilterButtons();
         if (!"all".equals(currentShelf)) return;
@@ -5416,24 +5539,31 @@ public class MainActivity extends Activity {
 
     private void updateAllFilterButtons() {
         if (filterAllBtn == null || dbHelper == null) return;
-        int allCnt = dbHelper.getBooksCountByShelf("all");
-        int toReadCnt = dbHelper.getBooksCountByShelf("to_read");
-        int readingCnt = dbHelper.getBooksCountByShelf("reading");
-        int doneCnt = dbHelper.getBooksCountByShelf("done");
+        boolean isUserBooks = "user_books".equals(currentShelf);
+        int allCnt = dbHelper.getBooksCountByShelf(isUserBooks ? "user_books" : "all");
+        int toReadCnt = dbHelper.getBooksCountByShelf(isUserBooks ? "user_books_to_read" : "to_read");
+        int readingCnt = dbHelper.getBooksCountByShelf(isUserBooks ? "user_books_reading" : "reading");
+        int doneCnt = dbHelper.getBooksCountByShelf(isUserBooks ? "user_books_done" : "done");
 
         filterAllBtn.setText("Все (" + allCnt + ")");
         if (filterToReadBtn != null) filterToReadBtn.setText("Хочу (" + toReadCnt + ")");
         if (filterReadingBtn != null) filterReadingBtn.setText("Читаю (" + readingCnt + ")");
         if (filterDoneBtn != null) filterDoneBtn.setText("Законч. (" + doneCnt + ")");
         if (btnLibrarySort != null && appSettings != null) {
-            boolean isAdded = com.onyx.yandexbooks.core.storage.AppSettings.LIBRARY_SORT_ADDED_AT.equals(appSettings.getLibrarySort());
-            btnLibrarySort.setText(isAdded ? "Сорт: Добавл." : "Сорт: Чтение");
+            btnLibrarySort.setText(getLibrarySortLabel());
         }
 
-        styleShelfTab(filterAllBtn, "all".equals(allShelfFilter));
-        styleShelfTab(filterToReadBtn, "all_to_read".equals(allShelfFilter));
-        styleShelfTab(filterReadingBtn, "all_reading".equals(allShelfFilter));
-        styleShelfTab(filterDoneBtn, "all_done".equals(allShelfFilter));
+        if (isUserBooks) {
+            styleShelfTab(filterAllBtn, "user_books".equals(userBooksFilter));
+            styleShelfTab(filterToReadBtn, "user_books_to_read".equals(userBooksFilter));
+            styleShelfTab(filterReadingBtn, "user_books_reading".equals(userBooksFilter));
+            styleShelfTab(filterDoneBtn, "user_books_done".equals(userBooksFilter));
+        } else {
+            styleShelfTab(filterAllBtn, "all".equals(allShelfFilter));
+            styleShelfTab(filterToReadBtn, "all_to_read".equals(allShelfFilter));
+            styleShelfTab(filterReadingBtn, "all_reading".equals(allShelfFilter));
+            styleShelfTab(filterDoneBtn, "all_done".equals(allShelfFilter));
+        }
     }
 
     private void updateMyBooksHubCounts() {

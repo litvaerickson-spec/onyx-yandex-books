@@ -101,8 +101,8 @@
 **Руководство пользователя** (простые пошаговые инструкции по всем экранам, без технического жаргона):
 - Встроено прямо в приложение (**«Меню → О программе → Руководство читателя (EPUB)»**)
 - Онлайн на GitHub: [`docs/guides/user_guide.md`](docs/guides/user_guide.md)
-- Для ридеров (`EPUB`): [`YandexBooksLite_UserGuide_v2.1.1.epub`](docs/guides/YandexBooksLite_UserGuide_v2.1.1.epub)
-- Для ПК и печати (`PDF`): [`YandexBooksLite_UserGuide_v2.1.1.pdf`](docs/guides/YandexBooksLite_UserGuide_v2.1.1.pdf)
+- Для ридеров (`EPUB`): [`YandexBooksLite_UserGuide_v2.1.2.epub`](docs/guides/YandexBooksLite_UserGuide_v2.1.2.epub)
+- Для ПК и печати (`PDF`): [`YandexBooksLite_UserGuide_v2.1.2.pdf`](docs/guides/YandexBooksLite_UserGuide_v2.1.2.pdf)
 
 ---
 

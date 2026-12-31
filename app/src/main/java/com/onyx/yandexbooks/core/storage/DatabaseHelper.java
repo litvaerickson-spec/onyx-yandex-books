@@ -1761,6 +1761,12 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                 c = db.rawQuery("SELECT COUNT(*) FROM books WHERE is_downloaded = 1 AND uuid != 'local_only_book' AND (shelf_type IS NULL OR shelf_type != 'removed')", null);
             } else if ("user_books".equals(shelfType)) {
                 c = db.rawQuery("SELECT COUNT(*) FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND (shelf_type IS NULL OR shelf_type != 'removed')", null);
+            } else if ("user_books_to_read".equals(shelfType)) {
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND (shelf_type = 'to_read' OR shelf_type = 'user_books')", null);
+            } else if ("user_books_reading".equals(shelfType)) {
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type = 'reading'", null);
+            } else if ("user_books_done".equals(shelfType)) {
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type = 'done'", null);
             } else if ("series_count".equals(shelfType)) {
                 ensureV12Tables(db);
                 c = db.rawQuery(
@@ -1779,7 +1785,9 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     ensureV13Tables(getWritableDatabase());
                     c = db.rawQuery("SELECT COUNT(*) FROM followed_authors", null);
                 }
-            } else if ("to_read".equals(shelfType) || "reading".equals(shelfType) || "done".equals(shelfType)) {
+            } else if ("to_read".equals(shelfType)) {
+                c = db.rawQuery("SELECT COUNT(*) FROM books WHERE (shelf_type = 'to_read' OR (shelf_type = 'user_books' AND (percent IS NULL OR percent < 1.0))) AND uuid != 'local_only_book'", null);
+            } else if ("reading".equals(shelfType) || "done".equals(shelfType)) {
                 c = db.rawQuery("SELECT COUNT(*) FROM books WHERE shelf_type = ? AND uuid != 'local_only_book'", new String[]{shelfType});
             } else {
                 c = db.rawQuery("SELECT COUNT(*) FROM books WHERE shelf_type = ?", new String[]{shelfType});
@@ -1815,9 +1823,14 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
     public synchronized List<Book> getBooksByShelf(String shelfType, String sortMode) {
         List<Book> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        String orderClause = AppSettings.LIBRARY_SORT_ADDED_AT.equals(sortMode)
-                ? "ORDER BY added_at DESC, updated_at DESC, last_read_timestamp DESC"
-                : "ORDER BY updated_at DESC, last_read_timestamp DESC";
+        String orderClause;
+        if (AppSettings.LIBRARY_SORT_ADDED_AT.equals(sortMode)) {
+            orderClause = "ORDER BY added_at DESC, updated_at DESC, last_read_timestamp DESC";
+        } else if (AppSettings.LIBRARY_SORT_TITLE.equals(sortMode)) {
+            orderClause = "ORDER BY title COLLATE NOCASE ASC, updated_at DESC";
+        } else {
+            orderClause = "ORDER BY updated_at DESC, last_read_timestamp DESC";
+        }
         Cursor c = null;
         try {
             if ("all".equals(shelfType)) {
@@ -1825,13 +1838,19 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             } else if ("all_reading".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE shelf_type = 'reading' AND uuid != 'local_only_book' " + orderClause, null);
             } else if ("all_to_read".equals(shelfType) || "to_read".equals(shelfType)) {
-                c = db.rawQuery("SELECT * FROM books WHERE shelf_type = 'to_read' AND uuid != 'local_only_book' " + orderClause, null);
+                c = db.rawQuery("SELECT * FROM books WHERE (shelf_type = 'to_read' OR (shelf_type = 'user_books' AND (percent IS NULL OR percent < 1.0))) AND uuid != 'local_only_book' " + orderClause, null);
             } else if ("all_done".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE shelf_type = 'done' AND uuid != 'local_only_book' " + orderClause, null);
             } else if ("downloaded".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE is_downloaded = 1 AND uuid != 'local_only_book' AND (shelf_type IS NULL OR shelf_type != 'removed') " + orderClause, null);
             } else if ("user_books".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND (shelf_type IS NULL OR shelf_type != 'removed') " + orderClause, null);
+            } else if ("user_books_to_read".equals(shelfType)) {
+                c = db.rawQuery("SELECT * FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND (shelf_type = 'to_read' OR shelf_type = 'user_books') " + orderClause, null);
+            } else if ("user_books_reading".equals(shelfType)) {
+                c = db.rawQuery("SELECT * FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type = 'reading' " + orderClause, null);
+            } else if ("user_books_done".equals(shelfType)) {
+                c = db.rawQuery("SELECT * FROM books WHERE (is_user_book = 1 OR shelf_type = 'user_books') AND shelf_type = 'done' " + orderClause, null);
             } else if ("series:".equals(shelfType)) {
                 c = db.rawQuery("SELECT * FROM books WHERE series_uuid IS NOT NULL AND series_uuid != '' AND (shelf_type IS NULL OR shelf_type != 'removed') ORDER BY series_order ASC, last_read_timestamp DESC", null);
             } else if (shelfType != null && shelfType.startsWith("series:")) {
@@ -2391,6 +2410,10 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
 
     public synchronized void replaceSyncedCloudQuotes(String bookUuid, List<Quote> personalCloudQuotes) {
         bookmarkQuoteDao.replaceSyncedCloudQuotes(bookUuid, personalCloudQuotes);
+    }
+
+    public synchronized void updateQuoteLocation(long id, int chapterIndex, int startOffset, int endOffset) {
+        bookmarkQuoteDao.updateQuoteLocation(id, chapterIndex, startOffset, endOffset);
     }
 
     public synchronized void purgeLegacyCloudQuotesIfNeeded(AppSettings settings) {
@@ -3754,6 +3777,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
             meta.put("reader_orientation", settings.getReaderOrientation());
             meta.put("side_buttons_mode", settings.getSideButtonsMode());
             meta.put("chapter_remaining_mode", settings.getChapterRemainingMode());
+            meta.put("chapter_remaining_position", settings.getChapterRemainingPosition());
+            meta.put("median_ms_per_page", settings.getMedianMsPerPage());
             meta.put("book_storage_mode", settings.getBookStorageMode());
             meta.put("book_storage_sd_path", settings.getBookStorageSdPath());
             meta.put("font_size_sp", settings.getFontSizeSp());
@@ -3909,6 +3934,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements com.onyx.yandexb
                     if (meta.has("reader_orientation")) settings.setReaderOrientation(meta.optString("reader_orientation", AppSettings.ORIENTATION_PORTRAIT));
                     if (meta.has("side_buttons_mode")) settings.setSideButtonsMode(meta.optString("side_buttons_mode", AppSettings.SIDE_BUTTONS_STANDARD));
                     if (meta.has("chapter_remaining_mode")) settings.setChapterRemainingMode(meta.optString("chapter_remaining_mode", AppSettings.CHAPTER_REMAINING_OFF));
+                    if (meta.has("chapter_remaining_position")) settings.setChapterRemainingPosition(meta.optString("chapter_remaining_position", AppSettings.REMAINING_POS_BOTTOM_RIGHT));
+                    if (meta.has("median_ms_per_page")) settings.setMedianMsPerPage(meta.optLong("median_ms_per_page", 0L));
                     if (meta.has("book_storage_mode")) settings.setBookStorageMode(meta.optString("book_storage_mode", AppSettings.STORAGE_INTERNAL));
                     if (meta.has("book_storage_sd_path")) settings.setBookStorageSdPath(meta.optString("book_storage_sd_path", ""));
                     if (meta.has("font_size_sp")) settings.setFontSizeSp(meta.optInt("font_size_sp", 18));

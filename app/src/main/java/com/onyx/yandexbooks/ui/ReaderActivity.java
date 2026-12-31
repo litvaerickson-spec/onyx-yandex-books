@@ -68,6 +68,7 @@ import com.onyx.yandexbooks.core.storage.DatabaseHelper;
 import com.onyx.yandexbooks.core.storage.dao.ReadingStatsCalculator;
 import com.onyx.yandexbooks.core.sync.SyncOrchestrator;
 import com.onyx.yandexbooks.core.typography.FontHelper;
+import com.onyx.yandexbooks.core.ui.EinkImageViewerDialog;
 import com.onyx.yandexbooks.core.ui.EinkNotice;
 import com.onyx.yandexbooks.core.ui.EinkOptionPickerDialog;
 import com.onyx.yandexbooks.core.ui.EinkSystemBarsHelper;
@@ -501,6 +502,7 @@ public class ReaderActivity extends Activity {
         typographyConfig.setUseEpubFonts(appSettings.isUseEpubFonts());
         typographyConfig.setEpdFullRefreshInterval(appSettings.getEpdFullRefreshInterval());
         typographyConfig.setChapterRemainingMode(appSettings.getChapterRemainingMode());
+        typographyConfig.setChapterRemainingPosition(appSettings.getChapterRemainingPosition());
         typographyConfig.setDensityScale(getResources().getDisplayMetrics().density);
         EinkSystemBarsHelper.applyStatusBarTheme(this, typographyConfig.isNightMode());
         applyFooterOffsetToConfig();
@@ -521,6 +523,10 @@ public class ReaderActivity extends Activity {
 
         if (readerCanvas != null) {
             readerCanvas.setTypographyConfig(typographyConfig);
+            long persistedMs = appSettings.getMedianMsPerPage();
+            if (persistedMs > 0L) {
+                readerCanvas.setChapterMedianMsPerPage(persistedMs);
+            }
         }
 
         TokenStorage tokenStorage = new TokenStorage(this);
@@ -543,6 +549,37 @@ public class ReaderActivity extends Activity {
                 @Override
                 public Bitmap loadCover(int reqWidth, int reqHeight) {
                     return cacheManager.getCoverBitmap(bookUuid, reqWidth, reqHeight);
+                }
+            });
+            readerCanvas.setOnImageTapListener(new ReaderCanvasView.OnImageTapListener() {
+                @Override
+                public void onImageTap(final String imagePath) {
+                    if (imagePath == null || imagePath.isEmpty() || cacheManager == null || bookUuid == null) {
+                        return;
+                    }
+                    if (isMenuOverlayVisible()) {
+                        hideMenuOverlay();
+                        return;
+                    }
+                    submitExecutorTask(paginationExecutor, new Runnable() {
+                        @Override
+                        public void run() {
+                            final Bitmap bmp = cacheManager.loadImageForViewer(bookUuid, imagePath, 1600);
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (isFinishing() || isActivityDestroyedCompat() || bmp == null || bmp.isRecycled()) {
+                                        if (bmp != null && !bmp.isRecycled()) {
+                                            bmp.recycle();
+                                        }
+                                        return;
+                                    }
+                                    boolean night = (typographyConfig != null && typographyConfig.isNightMode());
+                                    EinkImageViewerDialog.show(ReaderActivity.this, bmp, night);
+                                }
+                            });
+                        }
+                    });
                 }
             });
         }
@@ -1592,11 +1629,11 @@ public class ReaderActivity extends Activity {
             return rows.size();
         }
         if ("view".equals(activeSubtab)) {
-            return (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 8 : 7;
+            return 7;
         } else if ("format".equals(activeSubtab)) {
             return 7;
         } else if ("spacing".equals(activeSubtab)) {
-            return 5;
+            return (rowToggleAudioSync != null && rowToggleAudioSync.getVisibility() == View.VISIBLE) ? 8 : 7;
         }
         return 7;
     }
@@ -1758,7 +1795,7 @@ public class ReaderActivity extends Activity {
         int availWithoutNavPx = Math.max(Math.round(48 * density), rootH - topBarH - minVisibleCanvasPx - baseBottomChromePx);
         int maxCapWithoutNavPx = Math.min(availWithoutNavPx, Math.round(rootH * 0.46f));
 
-        // Оцениваем реальную высоту активной подвкладки (7-8 строк в «Вид», 7 в «Формат», 5 в «Между строк»)
+        // Оцениваем реальную высоту активной подвкладки (7 строк в «Текст», 7 в «Страница», 7-8 в «Экран»)
         int visibleRows = getActiveFormatVisibleRowCount();
         int rowPx = Math.round(44 * density);
         int naturalContentPx = Math.round((visibleRows * 44 + 4) * density);
@@ -2564,6 +2601,7 @@ public class ReaderActivity extends Activity {
         dst.setUseEpubFonts(src.isUseEpubFonts());
         dst.setDensityScale(src.getDensityScale());
         dst.setChapterRemainingMode(src.getChapterRemainingMode());
+        dst.setChapterRemainingPosition(src.getChapterRemainingPosition());
         return dst;
     }
 
@@ -2623,36 +2661,233 @@ public class ReaderActivity extends Activity {
         if (btnToggleChapterRemaining == null || appSettings == null) return;
         String mode = appSettings.getChapterRemainingMode();
         if (AppSettings.CHAPTER_REMAINING_PAGES.equalsIgnoreCase(mode)) {
-            btnToggleChapterRemaining.setText("Страницы");
+            btnToggleChapterRemaining.setText("Стр. главы");
         } else if (AppSettings.CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(mode)) {
-            btnToggleChapterRemaining.setText("Стр. и время");
+            btnToggleChapterRemaining.setText("Глава: время");
+        } else if (AppSettings.CHAPTER_REMAINING_BOOK_TIME.equalsIgnoreCase(mode)) {
+            btnToggleChapterRemaining.setText("Книга: время");
+        } else if (AppSettings.CHAPTER_REMAINING_CHAPTER_AND_BOOK.equalsIgnoreCase(mode)) {
+            btnToggleChapterRemaining.setText("Глава + книга");
         } else {
             btnToggleChapterRemaining.setText("Выключен");
         }
     }
 
     private void showChapterRemainingPickerDialog() {
-        List<EinkOptionPickerDialog.OptionItem> items = new ArrayList<>();
-        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.CHAPTER_REMAINING_OFF, "Выключен",
-                "Показывать только общую страницу и процент книги"));
-        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.CHAPTER_REMAINING_PAGES, "Только страницы",
-                "Добавлять в колонтитул остаток страниц до конца главы"));
-        items.add(new EinkOptionPickerDialog.OptionItem(AppSettings.CHAPTER_REMAINING_PAGES_TIME, "Страницы и время",
-                "Показывать остаток страниц и оценку минут по вашей скорости"));
-        EinkOptionPickerDialog.show(this, "Остаток главы внизу", "Отображение в нижнем колонтитуле", items,
-                appSettings.getChapterRemainingMode(), isSideButtonsInvertedNow(),
-                new EinkOptionPickerDialog.OnOptionSelectedListener() {
-                    @Override
-                    public void onOptionSelected(int index, EinkOptionPickerDialog.OptionItem item) {
-                        appSettings.setChapterRemainingMode(item.value);
-                        typographyConfig.setChapterRemainingMode(item.value);
-                        updateChapterRemainingButtonText();
-                        if (readerCanvas != null) {
-                            readerCanvas.setTypographyConfig(typographyConfig);
-                            readerCanvas.invalidate();
-                        }
-                    }
-                }, optionPickerHooks);
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        applyEinkDialogWindowFlags(dialog);
+
+        final float density = getResources().getDisplayMetrics().density;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.dialog_notice_bg);
+        int pad = Math.round(14 * density);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("Остаток главы / книги");
+        titleView.setTextSize(15);
+        titleView.setTypeface(null, Typeface.BOLD);
+        titleView.setTextColor(Color.BLACK);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setPadding(0, 0, 0, Math.round(8 * density));
+        root.addView(titleView);
+
+        View topDiv = new View(this);
+        topDiv.setBackgroundColor(Color.BLACK);
+        root.addView(topDiv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(density))));
+
+        TextView modeHeader = new TextView(this);
+        modeHeader.setText("Что показывать:");
+        modeHeader.setTextSize(12);
+        modeHeader.setTypeface(null, Typeface.BOLD);
+        modeHeader.setTextColor(Color.BLACK);
+        modeHeader.setPadding(0, Math.round(10 * density), 0, Math.round(4 * density));
+        root.addView(modeHeader);
+
+        final String[] modeValues = new String[]{
+                AppSettings.CHAPTER_REMAINING_OFF,
+                AppSettings.CHAPTER_REMAINING_PAGES,
+                AppSettings.CHAPTER_REMAINING_PAGES_TIME,
+                AppSettings.CHAPTER_REMAINING_BOOK_TIME,
+                AppSettings.CHAPTER_REMAINING_CHAPTER_AND_BOOK
+        };
+        final String[] modeLabels = new String[]{
+                "Выключен",
+                "Только страницы до конца главы",
+                "Страницы и время до конца главы",
+                "Время до конца книги",
+                "Глава + книга (страницы и время)"
+        };
+
+        final String[] selectedMode = new String[]{appSettings.getChapterRemainingMode()};
+        final String[] selectedPos = new String[]{appSettings.getChapterRemainingPosition()};
+        final List<Button> modeButtons = new ArrayList<>();
+        final List<Button> posButtons = new ArrayList<>();
+
+        final Runnable refreshSelectionStyles = new Runnable() {
+            @Override
+            public void run() {
+                for (int i = 0; i < modeButtons.size(); i++) {
+                    boolean active = modeValues[i].equalsIgnoreCase(selectedMode[0]);
+                    Button b = modeButtons.get(i);
+                    b.setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.btn_eink);
+                    b.setTextColor(active ? Color.WHITE : Color.BLACK);
+                }
+                String[] posVals = new String[]{
+                        AppSettings.REMAINING_POS_BOTTOM_RIGHT,
+                        AppSettings.REMAINING_POS_BOTTOM_CENTER,
+                        AppSettings.REMAINING_POS_TOP_RIGHT
+                };
+                for (int i = 0; i < posButtons.size(); i++) {
+                    boolean active = posVals[i].equalsIgnoreCase(selectedPos[0]);
+                    Button b = posButtons.get(i);
+                    b.setBackgroundResource(active ? R.drawable.tab_eink_active : R.drawable.btn_eink);
+                    b.setTextColor(active ? Color.WHITE : Color.BLACK);
+                }
+            }
+        };
+
+        for (int i = 0; i < modeValues.length; i++) {
+            final String val = modeValues[i];
+            Button btn = new Button(this);
+            btn.setText(modeLabels[i]);
+            btn.setTextSize(12);
+            btn.setTypeface(null, Typeface.BOLD);
+            btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            btn.setPadding(Math.round(10 * density), 0, Math.round(10 * density), 0);
+            btn.setSingleLine(true);
+            btn.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(38 * density));
+            lp.setMargins(0, 0, 0, Math.round(4 * density));
+            btn.setLayoutParams(lp);
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedMode[0] = val;
+                    refreshSelectionStyles.run();
+                }
+            });
+            modeButtons.add(btn);
+            root.addView(btn);
+        }
+
+        TextView posHeader = new TextView(this);
+        posHeader.setText("Где размещать:");
+        posHeader.setTextSize(12);
+        posHeader.setTypeface(null, Typeface.BOLD);
+        posHeader.setTextColor(Color.BLACK);
+        posHeader.setPadding(0, Math.round(8 * density), 0, Math.round(4 * density));
+        root.addView(posHeader);
+
+        LinearLayout posRow = new LinearLayout(this);
+        posRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] posValues = new String[]{
+                AppSettings.REMAINING_POS_BOTTOM_RIGHT,
+                AppSettings.REMAINING_POS_BOTTOM_CENTER,
+                AppSettings.REMAINING_POS_TOP_RIGHT
+        };
+        final String[] posLabels = new String[]{"Внизу справа", "Внизу центр", "Вверху справа"};
+        for (int i = 0; i < posValues.length; i++) {
+            final String pv = posValues[i];
+            Button pb = new Button(this);
+            pb.setText(posLabels[i]);
+            pb.setTextSize(11);
+            pb.setTypeface(null, Typeface.BOLD);
+            pb.setSingleLine(true);
+            pb.setEllipsize(TextUtils.TruncateAt.END);
+            pb.setPadding(Math.round(4 * density), 0, Math.round(4 * density), 0);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, Math.round(38 * density), 1.0f);
+            if (i < posValues.length - 1) {
+                plp.setMargins(0, 0, Math.round(4 * density), 0);
+            }
+            pb.setLayoutParams(plp);
+            pb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedPos[0] = pv;
+                    refreshSelectionStyles.run();
+                }
+            });
+            posButtons.add(pb);
+            posRow.addView(pb);
+        }
+        root.addView(posRow);
+
+        refreshSelectionStyles.run();
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(42 * density));
+        actLp.setMargins(0, Math.round(12 * density), 0, 0);
+        actionsRow.setLayoutParams(actLp);
+
+        Button btnCancel = new Button(this);
+        btnCancel.setText("Отмена");
+        btnCancel.setTextSize(12);
+        btnCancel.setTypeface(null, Typeface.BOLD);
+        btnCancel.setTextColor(Color.BLACK);
+        btnCancel.setBackgroundResource(R.drawable.btn_eink);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
+        cLp.setMargins(0, 0, Math.round(6 * density), 0);
+        btnCancel.setLayoutParams(cLp);
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+
+        Button btnApply = new Button(this);
+        btnApply.setText("Применить");
+        btnApply.setTextSize(12);
+        btnApply.setTypeface(null, Typeface.BOLD);
+        btnApply.setTextColor(Color.BLACK);
+        btnApply.setBackgroundResource(R.drawable.btn_eink_primary);
+        btnApply.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
+        btnApply.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                appSettings.setChapterRemainingMode(selectedMode[0]);
+                appSettings.setChapterRemainingPosition(selectedPos[0]);
+                typographyConfig.setChapterRemainingMode(selectedMode[0]);
+                typographyConfig.setChapterRemainingPosition(selectedPos[0]);
+                updateChapterRemainingButtonText();
+                if (readerCanvas != null) {
+                    readerCanvas.setTypographyConfig(typographyConfig);
+                    readerCanvas.invalidate();
+                }
+                dialog.dismiss();
+                forceEpdRefresh();
+            }
+        });
+
+        actionsRow.addView(btnCancel);
+        actionsRow.addView(btnApply);
+        root.addView(actionsRow);
+
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
+        dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final int targetW = Math.min((int) (dm.widthPixels * 0.92f), Math.round(520 * density));
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
+                forceEpdRefresh();
+            }
+        });
+        registerActiveDialog(dialog);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.WHITE));
+            dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        EpdController.requestFullRefresh(this, root);
     }
 
     private void updateOrientationButtonText() {
@@ -3479,17 +3714,44 @@ public class ReaderActivity extends Activity {
             }
         };
         listQuotesView.setAdapter(quotesAdapter);
-        listQuotesView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+        final AdapterView.OnItemClickListener quoteJumpAction = new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 if (position >= 0 && position < quotesList.size()) {
-                    Quote q = quotesList.get(position);
+                    final Quote q = quotesList.get(position);
                     dialog.dismiss();
                     hideMenuOverlay();
                     isInitialLoading = false;
                     userHasInteracted = true;
-                    loadChapterAtCharOffset(q.chapterIndex, Math.max(0, q.startOffset));
+                    if (q.endOffset <= q.startOffset && q.text != null && !q.text.trim().isEmpty()) {
+                        submitExecutorTask(paginationExecutor, new Runnable() {
+                            @Override
+                            public void run() {
+                                final int[] loc = resolveQuotePositionInBookSync(q);
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isFinishing() || isActivityDestroyedCompat()) return;
+                                        int targetCh = (loc != null) ? loc[0] : q.chapterIndex;
+                                        int targetOff = (loc != null) ? loc[1] : Math.max(0, q.startOffset);
+                                        if (targetCh < 0) targetCh = 0;
+                                        loadChapterAtCharOffset(targetCh, Math.max(0, targetOff));
+                                    }
+                                });
+                            }
+                        });
+                    } else {
+                        loadChapterAtCharOffset(Math.max(0, q.chapterIndex), Math.max(0, q.startOffset));
+                    }
                 }
+            }
+        };
+        listQuotesView.setOnItemClickListener(quoteJumpAction);
+        listQuotesView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                quoteJumpAction.onItemClick(parent, view, position, id);
+                return true;
             }
         });
 
@@ -3659,6 +3921,17 @@ public class ReaderActivity extends Activity {
         double percent = calculateCurrentGlobalPercent();
         int totalCh = chapters != null ? chapters.size() : 1;
         int totalP = currentPages != null ? currentPages.size() : 1;
+        int remChPages = Math.max(0, totalP - (currentPageIndex + 1));
+        int remBkPages = Math.max(0, totalBookPages - globalPageIndex);
+        long msPerPage = ReadingStatsCalculator.blendMedianMsPerPage(
+                appSettings != null ? appSettings.getMedianMsPerPage() : 0L,
+                new ArrayList<>(recentPageDurationsMs));
+        int remChMins = ReadingStatsCalculator.estimateRemainingMinutes(remChPages, msPerPage);
+        int remBkMins = ReadingStatsCalculator.estimateRemainingMinutes(remBkPages, msPerPage);
+        String remChStr = ReadingStatsCalculator.formatChapterRemainingFooter(remChPages, remChMins, remChMins > 0, false);
+        String remBkStr = (remBkMins > 0)
+                ? ReadingStatsCalculator.formatBookRemainingFooter(remBkPages, remBkMins, false)
+                : (remBkPages + " стр.");
 
         TextView infoView = new TextView(this);
         infoView.setTextSize(14);
@@ -3669,7 +3942,9 @@ public class ReaderActivity extends Activity {
         String info = "Книга: " + (bookTitle != null ? bookTitle : "") + "\n\n"
                 + String.format(Locale.getDefault(), "Прочитано: %.1f%%\n", percent)
                 + "Глава: " + (currentChapterIndex + 1) + " из " + totalCh + "\n"
-                + "Страница главы: " + (currentPageIndex + 1) + " из " + totalP + "\n\n"
+                + "Страница главы: " + (currentPageIndex + 1) + " из " + totalP + "\n"
+                + "До конца главы: " + remChStr + "\n"
+                + "До конца книги: " + remBkStr + "\n\n"
                 + (isLocalOnlyBook
                     ? "Встроенное офлайн-руководство.\nПозиция чтения сохраняется локально на устройстве."
                     : "Автосинхронизация срабатывает при открытии и закрытии книги.\nКнопка ниже сверяет позицию с облаком в обе стороны.");
@@ -5299,8 +5574,11 @@ public class ReaderActivity extends Activity {
                 (finalCharOff >= 0 && curPageStartOff > 0 && finalCharOff < curPageStartOff)
                 || (targetParagraph < curPar)
         );
-        // Подавляем ложное срабатывание при минимальной разнице позиций (< 1.5% / 1-2 страницы в той же главе)
-        if (Math.abs(cloudPercent - curPercent) < 1.5
+        // Подавляем ложное срабатывание при минимальной разнице позиций (< 1.5% / 1-2 страницы в той же главе),
+        // кроме осознанного отката назад, пришедшего с более свежим серверным timestamp (> +5с)
+        boolean deliberateNewerBackward = sameChapterEarlier && cloudTs > localTs + 5000L && localTs > 0L && cloudTs > 0L;
+        if (!deliberateNewerBackward
+                && Math.abs(cloudPercent - curPercent) < 1.5
                 && (targetChapter < 0 || targetChapter == currentChapterIndex)
                 && (sameChapterEarlier
                         ? ((curPageStartOff <= 0 || finalCharOff < 0 || (curPageStartOff - finalCharOff) <= 2500)
@@ -5344,6 +5622,24 @@ public class ReaderActivity extends Activity {
                         "На другом устройстве вы остановились дальше:\n%s (%.0f%%)\n\nПерейти к этому месту?",
                         targetChapterLabel, cloudPercent);
                 EinkNotice.showConfirm(ReaderActivity.this, "Синхронизация", msg, "Перейти", "Остаться",
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                navigateToResolvedProgress(cloudProgress, targetChapter, targetParagraph, cloudPercent, finalCharOff);
+                            }
+                        },
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                lastSavedCloudSignature = "";
+                                saveProgress();
+                            }
+                        });
+            } else if (isBackward && cloudTs > refLocalTs && cloudTs > 0) {
+                String msg = String.format(Locale.getDefault(),
+                        "На другом устройстве открыта более ранняя позиция:\n%s (%.0f%%)\n\nОткатиться назад к этому месту?",
+                        targetChapterLabel, cloudPercent);
+                EinkNotice.showConfirm(ReaderActivity.this, "Синхронизация", msg, "Откатиться", "Остаться",
                         new Runnable() {
                             @Override
                             public void run() {
@@ -5426,6 +5722,62 @@ public class ReaderActivity extends Activity {
         readerCanvas.setChapterQuotes(qList);
     }
 
+    private int[] resolveQuotePositionInBookSync(Quote q) {
+        if (q == null || chapters == null || chapters.isEmpty() || bookUuid == null || bookUuid.isEmpty()) {
+            return null;
+        }
+        int candCh = q.chapterIndex;
+        int hintOff = -1;
+        if (q.cfi != null && !q.cfi.isEmpty()) {
+            int[] cfiTarget = resolveCloudCfiTargetSync(q.cfi, candCh >= 0 ? candCh : 0, 0);
+            if (cfiTarget != null) {
+                candCh = cfiTarget[0];
+                hintOff = cfiTarget[2];
+            }
+        }
+        List<Integer> order = new ArrayList<>();
+        if (candCh >= 0 && candCh < chapters.size()) {
+            order.add(candCh);
+        }
+        for (int i = 0; i < chapters.size(); i++) {
+            if (i != candCh) {
+                order.add(i);
+            }
+        }
+        if (q.text != null && !q.text.trim().isEmpty()) {
+            for (int idx : order) {
+                String rawTxt = chapterTextMemoryCache.get(idx);
+                if (rawTxt == null && cacheManager != null) {
+                    rawTxt = cacheManager.loadChapter(bookUuid, chapters.get(idx).getId());
+                    if (rawTxt == null) {
+                        rawTxt = cacheManager.loadChapter(bookUuid, String.valueOf(idx));
+                    }
+                }
+                int[] range = EpubParser.findQuoteRangeInRawText(rawTxt, q.text);
+                if (range != null && range[1] > range[0]) {
+                    q.chapterIndex = idx;
+                    q.startOffset = range[0];
+                    q.endOffset = range[1];
+                    if (dbHelper != null && q.id > 0) {
+                        dbHelper.updateQuoteLocation(q.id, idx, range[0], range[1]);
+                    }
+                    return new int[]{idx, range[0], range[1]};
+                }
+            }
+        }
+        if (hintOff >= 0 && candCh >= 0 && candCh < chapters.size()) {
+            int endGuess = hintOff + (q.text != null ? Math.max(1, q.text.trim().length()) : 1);
+            q.chapterIndex = candCh;
+            q.startOffset = hintOff;
+            q.endOffset = endGuess;
+            if (dbHelper != null && q.id > 0) {
+                dbHelper.updateQuoteLocation(q.id, candCh, hintOff, endGuess);
+            }
+            return new int[]{candCh, hintOff, endGuess};
+        }
+        return null;
+    }
+
     private void loadBookQuotesCloudSyncAsync() {
         if (bookUuid == null || bookUuid.isEmpty() || apiClient == null || dbHelper == null) return;
         dbHelper.purgeLegacyCloudQuotesIfNeeded(appSettings);
@@ -5436,6 +5788,31 @@ public class ReaderActivity extends Activity {
                     dbHelper.replaceSyncedCloudQuotes(bookUuid, remoteQuotes);
                     invalidateChapterQuotesCache();
                     refreshCanvasChapterQuotes(true);
+                    submitExecutorTask(paginationExecutor, new Runnable() {
+                        @Override
+                        public void run() {
+                            List<Quote> stored = dbHelper.getQuotesForBook(bookUuid);
+                            boolean resolvedAny = false;
+                            for (int i = 0; i < stored.size(); i++) {
+                                Quote q = stored.get(i);
+                                if (q.endOffset <= q.startOffset && q.text != null && !q.text.trim().isEmpty()) {
+                                    if (resolveQuotePositionInBookSync(q) != null) {
+                                        resolvedAny = true;
+                                    }
+                                }
+                            }
+                            if (resolvedAny) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isFinishing() || isActivityDestroyedCompat()) return;
+                                        invalidateChapterQuotesCache();
+                                        refreshCanvasChapterQuotes(true);
+                                    }
+                                });
+                            }
+                        }
+                    });
                 }
             }
 
@@ -5743,9 +6120,19 @@ public class ReaderActivity extends Activity {
 
         int parIdx = calculateCurrentParagraphIndex();
         if (chapters != null && currentChapterIndex >= 0 && currentChapterIndex < chapters.size()) {
+            String rawChText = chapterTextMemoryCache.get(currentChapterIndex);
+            if (rawChText != null && !rawChText.isEmpty() && q.startOffset > 0) {
+                int pCount = 0;
+                int lim = Math.min(q.startOffset, rawChText.length());
+                for (int i = 0; i < lim; i++) {
+                    if (rawChText.charAt(i) == '\n') pCount++;
+                }
+                parIdx = pCount;
+            }
             int localOffset = calculateLocalOffsetInParagraph(q.startOffset);
             q.cfi = buildOutgoingCfiForOffset(currentChapterIndex, q.startOffset, parIdx, localOffset);
         }
+        q.percent = calculateCurrentGlobalPercent();
 
         final long localId = dbHelper.insertQuote(q);
         invalidateChapterQuotesCache();
@@ -6780,8 +7167,15 @@ public class ReaderActivity extends Activity {
                             recentPageDurationsMs.removeFirst();
                         }
                         if (readerCanvas != null) {
-                            readerCanvas.setChapterMedianMsPerPage(
-                                    ReadingStatsCalculator.computeMedianMsPerPage(new ArrayList<>(recentPageDurationsMs)));
+                            long persisted = appSettings != null ? appSettings.getMedianMsPerPage() : 0L;
+                            long blended = ReadingStatsCalculator.blendMedianMsPerPage(
+                                    persisted, new ArrayList<>(recentPageDurationsMs));
+                            if (blended > 0L) {
+                                if (appSettings != null) {
+                                    appSettings.setMedianMsPerPage(blended);
+                                }
+                                readerCanvas.setChapterMedianMsPerPage(blended);
+                            }
                         }
                     }
                 }
@@ -6886,47 +7280,37 @@ public class ReaderActivity extends Activity {
                 }
                 updateMenuControls();
                 Book nextInSeries = findNextBookInSeriesFromCache(bookUuid);
-                if (nextInSeries != null) {
-                    final Book targetNext = nextInSeries;
-                    String serLabel = (targetNext.getSeriesTitle() != null && !targetNext.getSeriesTitle().isEmpty())
-                            ? ("«" + targetNext.getSeriesTitle() + "»") : "серии";
-                    EinkNotice.showConfirm(
-                            this,
+                boolean hasLocalCache = (cacheManager != null && bookUuid != null && cacheManager.isBookDownloaded(bookUuid));
+                if (hasLocalCache || nextInSeries != null) {
+                    showBookCompletedDialog(
                             "Книга завершена",
-                            "Достигнут конец книги: отмечено 100% и перенесено в «Законченные».\n\nСледующая книга " + serLabel + ":\n" + targetNext.getTitle(),
-                            "Читать следующую →",
-                            "Закрыть",
-                            new Runnable() {
-                                @Override
-                                public void run() {
-                                    openNextBookInSeries(targetNext);
-                                }
-                            },
-                            null
-                    );
+                            "Достигнут конец книги: отмечено 100% и перенесено в «Законченные»."
+                                    + (nextInSeries != null
+                                    ? ("\n\nСледующая книга "
+                                        + ((nextInSeries.getSeriesTitle() != null && !nextInSeries.getSeriesTitle().isEmpty())
+                                            ? ("«" + nextInSeries.getSeriesTitle() + "»") : "серии")
+                                        + ":\n" + nextInSeries.getTitle())
+                                    : ""),
+                            nextInSeries,
+                            hasLocalCache);
                 } else {
                     EinkNotice.show(this, "Книга завершена", "Достигнут конец книги: отмечено 100% и перенесено на полку «Законченные».");
                 }
             } else {
                 Book nextInSeries = findNextBookInSeriesFromCache(bookUuid);
-                if (nextInSeries != null) {
-                    final Book targetNext = nextInSeries;
-                    String serLabel = (targetNext.getSeriesTitle() != null && !targetNext.getSeriesTitle().isEmpty())
-                            ? ("«" + targetNext.getSeriesTitle() + "»") : "серии";
-                    EinkNotice.showConfirm(
-                            this,
+                boolean hasLocalCache = (cacheManager != null && bookUuid != null && cacheManager.isBookDownloaded(bookUuid));
+                if (hasLocalCache || nextInSeries != null) {
+                    showBookCompletedDialog(
                             "Конец книги",
-                            "Достигнут конец книги.\n\nСледующая книга " + serLabel + ":\n" + targetNext.getTitle(),
-                            "Читать следующую →",
-                            "Закрыть",
-                            new Runnable() {
-                                @Override
-                                public void run() {
-                                    openNextBookInSeries(targetNext);
-                                }
-                            },
-                            null
-                    );
+                            "Достигнут конец книги."
+                                    + (nextInSeries != null
+                                    ? ("\n\nСледующая книга "
+                                        + ((nextInSeries.getSeriesTitle() != null && !nextInSeries.getSeriesTitle().isEmpty())
+                                            ? ("«" + nextInSeries.getSeriesTitle() + "»") : "серии")
+                                        + ":\n" + nextInSeries.getTitle())
+                                    : ""),
+                            nextInSeries,
+                            hasLocalCache);
                 } else {
                     EinkNotice.show(this, "Чтение", "Конец книги.");
                 }
@@ -6935,6 +7319,132 @@ public class ReaderActivity extends Activity {
             Log.e(TAG, "Error in markBookCompletedAtEnd", t);
             EinkNotice.show(this, "Чтение", "Конец книги.");
         }
+    }
+
+    private void showBookCompletedDialog(String title, String message, final Book nextInSeries, boolean hasLocalCache) {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        applyEinkDialogWindowFlags(dialog);
+
+        final float density = getResources().getDisplayMetrics().density;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.dialog_notice_bg);
+        int pad = Math.round(16 * density);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(15);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(Color.BLACK);
+        tvTitle.setGravity(Gravity.CENTER);
+        tvTitle.setPadding(0, 0, 0, Math.round(8 * density));
+        root.addView(tvTitle);
+
+        View div = new View(this);
+        div.setBackgroundColor(Color.BLACK);
+        root.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(density))));
+
+        TextView tvMsg = new TextView(this);
+        tvMsg.setText(message);
+        tvMsg.setTextSize(13.5f);
+        tvMsg.setTextColor(Color.BLACK);
+        tvMsg.setLineSpacing(3f, 1.18f);
+        tvMsg.setPadding(0, Math.round(12 * density), 0, Math.round(12 * density));
+        root.addView(tvMsg);
+
+        if (nextInSeries != null) {
+            Button btnNext = new Button(this);
+            btnNext.setText("Читать следующую →");
+            btnNext.setTextSize(12.5f);
+            btnNext.setTypeface(null, Typeface.BOLD);
+            btnNext.setTextColor(Color.BLACK);
+            btnNext.setBackgroundResource(R.drawable.btn_eink_primary);
+            LinearLayout.LayoutParams lpNext = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(42 * density));
+            lpNext.setMargins(0, 0, 0, Math.round(6 * density));
+            btnNext.setLayoutParams(lpNext);
+            btnNext.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    openNextBookInSeries(nextInSeries);
+                }
+            });
+            root.addView(btnNext);
+        }
+
+        if (hasLocalCache) {
+            Button btnDeleteCache = new Button(this);
+            btnDeleteCache.setText("Удалить файл из памяти");
+            btnDeleteCache.setTextSize(12.5f);
+            btnDeleteCache.setTypeface(null, Typeface.BOLD);
+            btnDeleteCache.setTextColor(Color.BLACK);
+            btnDeleteCache.setBackgroundResource(R.drawable.btn_eink);
+            LinearLayout.LayoutParams lpDel = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(42 * density));
+            lpDel.setMargins(0, 0, 0, Math.round(6 * density));
+            btnDeleteCache.setLayoutParams(lpDel);
+            btnDeleteCache.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    if (cacheManager != null && bookUuid != null) {
+                        cacheManager.deleteBookCache(bookUuid, null);
+                    }
+                    if (dbHelper != null && bookUuid != null) {
+                        dbHelper.updateBookDownloaded(bookUuid, false);
+                    }
+                    EinkNotice.show(ReaderActivity.this, "Память освобождена",
+                            "Файл книги удалён из памяти устройства. Книга остаётся на полке «Законченные».",
+                            "Закрыть",
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    finish();
+                                }
+                            });
+                }
+            });
+            root.addView(btnDeleteCache);
+        }
+
+        Button btnClose = new Button(this);
+        btnClose.setText("Закрыть");
+        btnClose.setTextSize(12.5f);
+        btnClose.setTypeface(null, Typeface.BOLD);
+        btnClose.setTextColor(Color.BLACK);
+        btnClose.setBackgroundResource(R.drawable.btn_eink);
+        btnClose.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(40 * density)));
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        root.addView(btnClose);
+
+        com.onyx.yandexbooks.core.ui.UiScaleHelper.enhanceEinkContrast(root);
+        dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final int targetW = Math.min((int) (dm.widthPixels * 0.90f), Math.round(480 * density));
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                activeDialogs.remove(dialog);
+                forceEpdRefresh();
+            }
+        });
+        registerActiveDialog(dialog);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.WHITE));
+            dialog.getWindow().setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        EpdController.requestFullRefresh(this, root);
     }
 
     private void prefetchBookSeriesCacheAsync() {

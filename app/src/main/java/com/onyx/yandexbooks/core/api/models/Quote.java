@@ -20,6 +20,7 @@ public class Quote implements Serializable {
     public @Nullable String note;
     public long createdAt;
     public boolean synced;
+    public double percent; // Процент позиции в книге (0.0..100.0) для совместимости с официальным приложением
 
     public Quote() {
     }

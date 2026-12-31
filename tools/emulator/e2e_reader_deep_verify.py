@@ -700,7 +700,23 @@ def _run_tests(args):
     tap_node(find_node(dump_ui(), text_contains="Literata"), "Restore Literata font")
     time.sleep(1.0)
 
-    # Custom 3x3 tap zones + Fullscreen
+    # Subtab [Текст] (btn_subtab_view): Bold, Bionic, Hyphenation, EPUB fonts
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_contrast"), "Toggle Bold text")
+    bionic_btn = find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading")
+    if bionic_btn:
+        tap_node(bionic_btn, "Toggle Bionic reading ON")
+        wait_for_node(res_id_contains="btn_toggle_bionic_reading", text_contains="Включён", timeout=6)
+        tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading"), "Toggle Bionic reading OFF")
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_hyphenation"), "Toggle Hyphenation")
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_epub_fonts"), "Toggle EPUB embedded fonts")
+    time.sleep(0.5)
+    dismiss_notices()
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_hyphenation"), "Restore Hyphenation")
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_contrast"), "Restore Text Weight")
+
+    # Subtab [Экран] (btn_subtab_spacing): Custom 3x3 tap zones, Fullscreen, E-Ink Contrast
+    tap_node(find_node(dump_ui(), res_id_contains="btn_subtab_spacing"), "Subtab [Экран]")
+    wait_for_node(res_id_contains="btn_toggle_tap_zones", timeout=8)
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_tap_zones"), "Open Tap Zones dialog")
     wait_for_node(text_contains="Настроить сетку 3", timeout=8)
     tap_node(find_node(dump_ui(), text_contains="Настроить сетку 3"), "Open 3x3 custom grid")
@@ -709,30 +725,26 @@ def _run_tests(args):
     tap_node(find_node(dump_ui(), text_contains="Сохранить и включить"), "Save Custom 3x3 Grid")
     wait_for_node(res_id_contains="btn_toggle_tap_zones", text_contains="3×3", timeout=8)
     print("[check] Custom 3x3 tap grid saved & activated: OK")
-    # Restore standard tap zone mode
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_tap_zones"), "Reopen Tap Zones dialog")
     wait_for_node(text_contains="Стандарт", timeout=8)
     tap_node(find_node(dump_ui(), text_contains="Стандарт"), "Restore Standard tap zones")
     time.sleep(0.8)
 
-    # Fullscreen toggle
+    # Fullscreen toggle & E-Ink contrast
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_fullscreen"), "Toggle Fullscreen ON")
     wait_for_node(res_id_contains="btn_toggle_fullscreen", text_contains="Скрыт", timeout=8)
     screencap(os.path.join(args.artifacts, f"{args.tag}_deep_07_fullscreen_on.png"))
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_fullscreen"), "Toggle Fullscreen OFF")
     time.sleep(0.8)
-
-    # Subtab [Формат]: Bold, Bionic, Hyphenation, Contrast, EPUB fonts, Night mode pixel check
-    tap_node(find_node(dump_ui(), res_id_contains="btn_subtab_format"), "Subtab [Формат]")
-    wait_for_node(res_id_contains="btn_toggle_night_mode", timeout=8)
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_contrast"), "Toggle Bold text")
-    bionic_btn = find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading")
-    if bionic_btn:
-        tap_node(bionic_btn, "Toggle Bionic reading ON")
-        wait_for_node(res_id_contains="btn_toggle_bionic_reading", text_contains="Включён", timeout=6)
-        tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading"), "Toggle Bionic reading OFF")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_hyphenation"), "Toggle Hyphenation")
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_eink_contrast"), "Toggle E-Ink High Contrast")
+
+    # Subtab [Страница] (btn_subtab_format): Line spacing, margins, footer offset, Night mode pixel check
+    tap_node(find_node(dump_ui(), res_id_contains="btn_subtab_format"), "Subtab [Страница]")
+    wait_for_node(res_id_contains="btn_toggle_night_mode", timeout=8)
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_line_spacing"), "Cycle Line Spacing")
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_margins"), "Cycle Side Margins")
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_vert_margins"), "Cycle Top/Bottom Margins")
+    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_footer_offset"), "Cycle Footer Offset")
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_night_mode"), "Toggle Night Mode ON")
     time.sleep(0.6)
     tap_node(find_node(dump_ui(), res_id_contains="btn_reader_close_overlay"), "Close overlay to verify Night canvas")
@@ -744,28 +756,20 @@ def _run_tests(args):
     if night_luma > 70.0:
         raise AssertionError(f"Night Mode failed to invert canvas to dark! luma={night_luma:.1f}")
 
-    # Reopen overlay & open [Формат] -> [Формат] subtab, toggle Night Mode back OFF
+    # Reopen overlay & open [Настройки] -> [Страница] subtab, toggle Night Mode back OFF
     shell(f"input tap {screen_w // 2} {screen_h // 2}")
     _, fmt_tab = wait_for_node(res_id_contains="btn_tab_format", timeout=8)
-    tap_node(fmt_tab, "Reopen [Формат] tab")
+    tap_node(fmt_tab, "Reopen [Настройки] tab")
     _, subfmt_tab = wait_for_node(res_id_contains="btn_subtab_format", timeout=8)
-    tap_node(subfmt_tab, "Open [Формат] subtab")
+    tap_node(subfmt_tab, "Open [Страница] subtab")
     wait_for_node(res_id_contains="btn_toggle_night_mode", timeout=8)
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_night_mode"), "Toggle Night Mode OFF")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_hyphenation"), "Restore Hyphenation")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_contrast"), "Restore Text Weight")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_epub_fonts"), "Toggle EPUB embedded fonts")
-    time.sleep(1.0)
-    dismiss_notices()
+    time.sleep(0.8)
 
-    # Subtab [Между строк]: Line spacing, margins, footer offset, Landscape layout non-overflow
-    tap_node(find_node(dump_ui(), res_id_contains="btn_subtab_spacing"), "Subtab [Между строк]")
+    # Subtab [Экран] (btn_subtab_spacing): Landscape rotation non-overflow check
+    tap_node(find_node(dump_ui(), res_id_contains="btn_subtab_spacing"), "Subtab [Экран]")
     wait_for_node(res_id_contains="btn_toggle_orientation", timeout=8)
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_line_spacing"), "Cycle Line Spacing")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_margins"), "Cycle Side Margins")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_vert_margins"), "Cycle Top/Bottom Margins")
-    tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_footer_offset"), "Cycle Footer Offset")
-    time.sleep(1.0)
+    time.sleep(0.6)
 
     # Rotate to Landscape & assert format subtabs do NOT clip off top of screen!
     tap_node(find_node(dump_ui(), res_id_contains="btn_toggle_orientation"), "Rotate Portrait -> Landscape")

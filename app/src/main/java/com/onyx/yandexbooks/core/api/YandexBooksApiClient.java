@@ -2466,7 +2466,8 @@ public class YandexBooksApiClient {
             }
             book.setUserBook(true);
             if (!"reading".equals(book.getShelfType()) && !"done".equals(book.getShelfType())) {
-                book.setShelfType("user_books");
+                // Непрочитанные загруженные файлы показываются и в «Хочу прочитать», и в «Мои файлы» (по флагу is_user_book=1)
+                book.setShelfType("to_read");
             }
             if (!fileUrl.isEmpty()) {
                 book.setFileUrl(fileUrl);
@@ -5280,15 +5281,21 @@ public class YandexBooksApiClient {
                             BASE_URL + "/profile/quotes?book_uuid=" + bookUuid, bookUuid, mine, seen);
 
                     // 2. Fallback: эндпоинт личных цитат текущего пользователя (/users/{login}/quotes)
+                    boolean usersEndpointOk = false;
                     if (!profileEndpointOk) {
                         String login = ensureUserLoginSync();
                         if (login != null && !login.isEmpty()) {
                             String encLogin = java.net.URLEncoder.encode(login, "UTF-8").replace("+", "%20");
-                            fetchPersonalQuotesPagedSync(
+                            usersEndpointOk = fetchPersonalQuotesPagedSync(
                                     BASE_URL + "/users/" + encLogin + "/quotes", bookUuid, mine, seen);
                         }
                     }
 
+                    if (!profileEndpointOk && !usersEndpointOk) {
+                        // Не затираем локально сохранённые облачные цитаты при сбое сети / API!
+                        postErrorIfEpoch(callback, "Не удалось загрузить цитаты с сервера", requestEpoch);
+                        return;
+                    }
                     postSuccessIfEpoch(callback, mine, requestEpoch);
                 } catch (Exception e) {
                     postErrorIfEpoch(callback, "Ошибка загрузки личных цитат: " + e.getMessage(), requestEpoch);
@@ -5435,6 +5442,9 @@ public class YandexBooksApiClient {
             }
             if (quote.note != null && !quote.note.trim().isEmpty()) {
                 quoteObj.put("comment", quote.note.trim());
+            }
+            if (quote.percent > 0.0 && quote.percent <= 100.0) {
+                quoteObj.put("percent", Math.round(quote.percent * 100.0) / 100.0);
             }
             JSONObject payload = new JSONObject();
             payload.put("quote", quoteObj);

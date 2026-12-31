@@ -507,32 +507,24 @@ def _test_reader_formatting_and_resize(args, uid=None):
     shell(f"input tap {w_px // 2} {h_px // 2}")
     time.sleep(1.5)
 
-    # Open 'Формат' panel
-    root, btn_format = wait_for_node(text_contains="Формат", clickable_only=True, timeout=10)
-    tap_node(btn_format, "Reader Format panel button")
+    # Open 'Настройки' panel (keeps resource-id btn_tab_format)
+    root, btn_format = wait_for_node(text_contains="Настройки", clickable_only=True, timeout=10)
+    tap_node(btn_format, "Reader Settings panel button")
     time.sleep(1.0)
 
-    # Tap 'Формат' subtab -> verify 'Выравнивание' and 'Переносы слов' (no '(TeX)')
+    # Active subtab is 'Текст' (btn_subtab_view) -> verify 'Выравнивание' and 'Переносы слов' (no '(TeX)')
     root_sub = dump_ui()
-    btn_sub_fmt = find_node(root_sub, res_id_contains="btn_subtab_format") or find_node(root_sub, text_equals="Формат", clickable_only=True)
-    if not btn_sub_fmt:
-        raise RuntimeError(f"Format subtab not found; visible={all_visible_texts(root_sub)}")
-    tap_node(btn_sub_fmt, "Format subtab")
-    time.sleep(1.0)
-    fmt_texts = " | ".join(all_visible_texts(dump_ui()))
+    btn_sub_view = find_node(root_sub, res_id_contains="btn_subtab_view") or find_node(root_sub, text_equals="Текст", clickable_only=True)
+    if not btn_sub_view:
+        raise RuntimeError(f"Text subtab not found; visible={all_visible_texts(root_sub)}")
+    fmt_texts = " | ".join(all_visible_texts(root_sub))
     if "Выравнивание" not in fmt_texts:
-        raise AssertionError(f"'Выравнивание' missing in Format subtab: {fmt_texts}")
+        raise AssertionError(f"'Выравнивание' missing in Текст subtab: {fmt_texts}")
     if "Переносы слов" not in fmt_texts or "Переносы слов (TeX)" in fmt_texts:
-        raise AssertionError(f"Unexpected hyphenation label in Format subtab: {fmt_texts}")
+        raise AssertionError(f"Unexpected hyphenation label in Текст subtab: {fmt_texts}")
     screencap(os.path.join(args.artifacts, f"{args.tag}_02c_reader_format_tab.png"))
 
-    # Switch back to 'Вид' subtab -> rapidly tap '+' font size 4 times -> verify zero crash!
-    root_v = dump_ui()
-    btn_sub_view = find_node(root_v, res_id_contains="btn_subtab_view") or find_node(root_v, text_equals="Вид", clickable_only=True)
-    if not btn_sub_view:
-        raise RuntimeError(f"View subtab not found; visible={all_visible_texts(root_v)}")
-    tap_node(btn_sub_view, "View subtab")
-    time.sleep(0.8)
+    # Rapidly tap '+' font size 4 times on 'Текст' subtab -> verify zero crash!
     root_inc = dump_ui()
     btn_inc = find_node(root_inc, res_id_contains="btn_font_increase") or find_node(root_inc, text_equals="+", clickable_only=True)
     if not btn_inc:

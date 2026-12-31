@@ -137,7 +137,7 @@
                 android:layout_marginLeft="6dp" />
         </LinearLayout>
 
-        <!-- Панель настроек формата (показывается при нажатии [ Формат ]) -->
+        <!-- Панель настроек книги (показывается при нажатии [ Настройки ]) -->
         <LinearLayout
             android:id="@+id/reader_format_panel"
             android:layout_width="match_parent"
@@ -155,7 +155,7 @@
                 android:background="@color/eink_black"
                 android:layout_marginBottom="4dp" />
 
-            <!-- Верхняя панель подвкладок панели Формат: Вид | Формат | Между строк -->
+            <!-- Верхняя панель подвкладок панели Настройки: Текст | Страница | Экран -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="40dp"
@@ -168,7 +168,7 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:minHeight="38dp"
-                    android:text="Вид"
+                    android:text="Текст"
                     android:textSize="12sp"
                     android:textStyle="bold"
                     android:textColor="@color/eink_white"
@@ -182,7 +182,7 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:minHeight="38dp"
-                    android:text="Формат"
+                    android:text="Страница"
                     android:textSize="12sp"
                     android:textStyle="bold"
                     android:textColor="@color/eink_black"
@@ -197,7 +197,7 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:minHeight="38dp"
-                    android:text="Между строк"
+                    android:text="Экран"
                     android:textSize="12sp"
                     android:textStyle="bold"
                     android:singleLine="true"
@@ -215,7 +215,7 @@
                     android:minHeight="38dp"
                     android:minWidth="38dp"
                     android:text="&#x2715;"
-                    android:contentDescription="Свернуть формат"
+                    android:contentDescription="Свернуть настройки"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:textColor="@color/btn_eink_text_color"
@@ -250,7 +250,7 @@
                 android:paddingRight="4dp"
                 android:orientation="vertical">
 
-            <!-- Контейнер подвкладки 1: Вид -->
+            <!-- Контейнер подвкладки 1: Текст (7 строк) -->
             <LinearLayout
                 android:id="@+id/layout_subtab_view_container"
                 android:layout_width="match_parent"
@@ -260,7 +260,7 @@
                 android:focusable="true"
                 android:visibility="visible">
 
-                <!-- Размер шрифта: ползунок со стрелками/кнопками — и + -->
+                <!-- 1. Размер шрифта -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
@@ -322,7 +322,7 @@
                         android:textColor="@color/eink_black" />
                 </LinearLayout>
 
-                <!-- Вид шрифта (Font Family: Serif, Sans-Serif, Monospace) -->
+                <!-- 2. Вид шрифта -->
                 <LinearLayout
                     android:id="@+id/row_toggle_font_family"
                     android:layout_width="match_parent"
@@ -356,9 +356,9 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- Полноэкранный режим (скрыть верхний системный статус-бар Android) -->
+                <!-- 3. Шрифт книги (EPUB) -->
                 <LinearLayout
-                    android:id="@+id/row_toggle_fullscreen"
+                    android:id="@+id/row_toggle_epub_fonts"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:orientation="horizontal"
@@ -371,18 +371,18 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Полный экран"
+                        android:text="Шрифт книги (EPUB)"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:textColor="@color/eink_black" />
 
                     <Button
-                        android:id="@+id/btn_toggle_fullscreen"
+                        android:id="@+id/btn_toggle_epub_fonts"
                         android:layout_width="140dp"
                         android:layout_height="36dp"
                         android:minHeight="36dp"
                         android:minWidth="36dp"
-                        android:text="Выкл"
+                        android:text="Из настроек"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:textColor="@color/btn_eink_text_color"
@@ -390,7 +390,187 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- Красная строка / Абзац -->
+                <!-- 4. Жирность текста -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_contrast"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Жирность текста"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_contrast"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Жирный"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 5. Бионический текст -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_bionic_reading"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Бионический текст"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_bionic_reading"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Выключен"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 6. Выравнивание текста -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_text_align"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Выравнивание"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_text_align"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="По ширине"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 7. Переносы слов -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_hyphenation"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Переносы слов"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_hyphenation"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Включены"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Контейнер подвкладки 2: Страница (7 строк) -->
+            <LinearLayout
+                android:id="@+id/layout_subtab_format_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone">
+
+                <!-- 1. Межстрочный интервал -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_line_spacing"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Межстрочный интервал"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_line_spacing"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="1.25x"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 2. Абзацный отступ -->
                 <LinearLayout
                     android:id="@+id/row_toggle_indent"
                     android:layout_width="match_parent"
@@ -424,7 +604,255 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- Зоны касания экрана (Стандарт / Для левшей / Верх-Низ) -->
+                <!-- 3. Боковые поля страницы -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_margins"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Боковые поля (Л/П)"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_margins"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Узкие (18)"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 4. Верхние и нижние поля -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_vert_margins"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Верх/низ поля"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_vert_margins"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Стандарт"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 5. Отступ нижнего колонтитула от края/бортика -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_footer_offset"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Отступ снизу (часы)"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_footer_offset"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="16 dp (Darwin)"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 6. Остаток страниц / времени до конца главы или книги -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_chapter_remaining"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Остаток главы / книги"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_chapter_remaining"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Выключен"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 7. Цветовая тема (Светлая / Тёмная) -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_night_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Цветовая тема"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_night_mode"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Светлая"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Контейнер подвкладки 3: Экран (7 видимых строк + опциональная аудиосинхр.) -->
+            <LinearLayout
+                android:id="@+id/layout_subtab_spacing_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone">
+
+                <!-- 1. Ориентация экрана -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_orientation"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Ориентация"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_orientation"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Портрет"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 2. Полноэкранный режим -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_fullscreen"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Полный экран"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_fullscreen"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Выкл"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 3. Зоны касания экрана -->
                 <LinearLayout
                     android:id="@+id/row_toggle_tap_zones"
                     android:layout_width="match_parent"
@@ -458,7 +886,7 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- Боковые кнопки перелистывания (для переворота 180°) -->
+                <!-- 4. Боковые кнопки перелистывания -->
                 <LinearLayout
                     android:id="@+id/row_toggle_side_buttons"
                     android:layout_width="match_parent"
@@ -492,7 +920,7 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- Вертикальный свайп подсветки по узким краям экрана (без конфликта с тап-зонами) -->
+                <!-- 5. Подсветка по краям экрана -->
                 <LinearLayout
                     android:id="@+id/row_toggle_edge_brightness"
                     android:layout_width="match_parent"
@@ -526,7 +954,7 @@
                         android:includeFontPadding="false" />
                 </LinearLayout>
 
-                <!-- Частота полного обновления экрана E-Ink (сброс гостинга) -->
+                <!-- 6. Частота полного обновления экрана E-Ink -->
                 <LinearLayout
                     android:id="@+id/row_toggle_epd_refresh"
                     android:layout_width="match_parent"
@@ -553,6 +981,40 @@
                         android:minHeight="36dp"
                         android:minWidth="36dp"
                         android:text="Каждые 8 стр."
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/btn_eink_text_color"
+                        android:background="@drawable/btn_eink"
+                        android:includeFontPadding="false" />
+                </LinearLayout>
+
+                <!-- 7. Контрастность E-Ink -->
+                <LinearLayout
+                    android:id="@+id/row_toggle_eink_contrast"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:layout_marginTop="2dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Контраст E-Ink"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/eink_black" />
+
+                    <Button
+                        android:id="@+id/btn_toggle_eink_contrast"
+                        android:layout_width="140dp"
+                        android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:minWidth="36dp"
+                        android:text="Высокий"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:textColor="@color/btn_eink_text_color"
@@ -588,466 +1050,6 @@
                         android:minHeight="36dp"
                         android:minWidth="36dp"
                         android:text="Спрашивать"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Контейнер подвкладки 2: Формат -->
-            <LinearLayout
-                android:id="@+id/layout_subtab_format_container"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone">
-
-                <!-- Жирность шрифта -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_contrast"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Жирность текста"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_contrast"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Жирный"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Бионический текст (выделение начала каждого слова для быстрого чтения) -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_bionic_reading"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Бионический текст"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_bionic_reading"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Выключен"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Выравнивание текста -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_text_align"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Выравнивание"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_text_align"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="По ширине"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Переносы слов -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_hyphenation"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Переносы слов"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_hyphenation"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Включены"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Контрастность E-Ink -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_eink_contrast"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Контраст E-Ink"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_eink_contrast"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Высокий"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Цветовая тема (Светлая / Тёмная) -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_night_mode"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Цветовая тема"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_night_mode"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Светлая"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Гибридный переключатель встроенных шрифтов EPUB (v1.7.0) -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_epub_fonts"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Шрифт книги (EPUB)"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_epub_fonts"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Из настроек"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Контейнер подвкладки 3: Между строк -->
-            <LinearLayout
-                android:id="@+id/layout_subtab_spacing_container"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:visibility="gone">
-
-                <!-- Межстрочный интервал -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_line_spacing"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Межстрочный интервал"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_line_spacing"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="1.25x"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Боковые поля страницы -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_margins"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Боковые поля (Л/П)"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_margins"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Узкие (18)"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Верхние и нижние поля -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_vert_margins"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Верх/низ поля"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_vert_margins"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Стандарт"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Отступ нижнего колонтитула от края/бортика -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_footer_offset"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Отступ снизу (часы)"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_footer_offset"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="16 dp (Darwin)"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Остаток страниц / времени до конца главы -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_chapter_remaining"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Остаток главы"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_chapter_remaining"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Выключен"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/btn_eink_text_color"
-                        android:background="@drawable/btn_eink"
-                        android:includeFontPadding="false" />
-                </LinearLayout>
-
-                <!-- Ориентация экрана (Портрет / Ландшафт) -->
-                <LinearLayout
-                    android:id="@+id/row_toggle_orientation"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Ориентация"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/eink_black" />
-
-                    <Button
-                        android:id="@+id/btn_toggle_orientation"
-                        android:layout_width="140dp"
-                        android:layout_height="36dp"
-                        android:minHeight="36dp"
-                        android:minWidth="36dp"
-                        android:text="Портрет"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:textColor="@color/btn_eink_text_color"
@@ -1172,7 +1174,7 @@
                 android:layout_marginLeft="2dp"
                 android:layout_marginRight="2dp" />
 
-            <!-- Вкладка 3: Формат -->
+            <!-- Вкладка 3: Настройки -->
             <Button
                 android:id="@+id/btn_tab_format"
                 android:layout_width="0dp"
@@ -1180,7 +1182,7 @@
                 android:layout_weight="1"
                 android:minHeight="40dp"
                 android:minWidth="40dp"
-                android:text="Формат"
+                android:text="Настройки"
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:singleLine="true"

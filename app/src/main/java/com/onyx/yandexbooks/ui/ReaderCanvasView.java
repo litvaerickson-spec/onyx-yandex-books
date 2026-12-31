@@ -76,6 +76,40 @@ public final class ReaderCanvasView extends View {
         void onLinkTap(String target, String label);
     }
 
+    public interface OnImageTapListener {
+        void onImageTap(String imagePath);
+    }
+
+    private static final class ImageHitbox {
+        final RectF bounds;
+        final String imagePath;
+
+        ImageHitbox(RectF bounds, String imagePath) {
+            this.bounds = bounds;
+            this.imagePath = imagePath;
+        }
+    }
+
+    private static boolean isStretchableSpace(char ch) {
+        return ch == ' ' || ch == '\u00A0' || ch == '\u202F';
+    }
+
+    private static boolean containsStretchableSpace(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (isStretchableSpace(s.charAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static int findNextStretchableSpace(String s, int from) {
+        int len = s.length();
+        for (int i = from; i < len; i++) {
+            if (isStretchableSpace(s.charAt(i))) return i;
+        }
+        return -1;
+    }
+
     public interface OnEdgeBrightnessGestureListener {
         void onEdgeBrightnessChanged(boolean isWarmEdge, int newPercent);
     }
@@ -132,6 +166,7 @@ public final class ReaderCanvasView extends View {
     private OnCanvasSizeChangeListener sizeChangeListener;
     private OnFootnoteTapListener footnoteTapListener;
     private OnLinkTapListener linkTapListener;
+    private OnImageTapListener imageTapListener;
     private OnEdgeBrightnessGestureListener edgeBrightnessListener;
     private OnExtraTapActionListener extraTapActionListener;
     private OnTextSelectionListener textSelectionListener;
@@ -139,6 +174,7 @@ public final class ReaderCanvasView extends View {
     private Map<String, String> footnotesMap;
     private final List<FootnoteHitbox> footnoteHitboxes = new ArrayList<>();
     private final List<LinkHitbox> linkHitboxes = new ArrayList<>();
+    private final List<ImageHitbox> imageHitboxes = new ArrayList<>();
     private final List<RenderedWordBox> renderedWordBoxes = new ArrayList<>();
     private final List<Quote> chapterQuotes = new ArrayList<>();
     private boolean isSelectingText = false;
@@ -471,6 +507,10 @@ public final class ReaderCanvasView extends View {
         this.linkTapListener = listener;
     }
 
+    public void setOnImageTapListener(OnImageTapListener listener) {
+        this.imageTapListener = listener;
+    }
+
     public void setOnExtraTapActionListener(OnExtraTapActionListener listener) {
         this.extraTapActionListener = listener;
     }
@@ -609,6 +649,7 @@ public final class ReaderCanvasView extends View {
         canvas.drawColor(bgColor);
         footnoteHitboxes.clear();
         linkHitboxes.clear();
+        imageHitboxes.clear();
         renderedWordBoxes.clear();
         decorPaint.setColor(textColor);
         decorPaint.setStyle(Paint.Style.STROKE);
@@ -622,12 +663,62 @@ public final class ReaderCanvasView extends View {
             return;
         }
 
-        // 1. Верхний колонтитул: Название текущей главы
+        // Расчёт опционального остатка главы / книги (вне горячего цикла отрисовки строк)
+        String remMode = (config != null) ? config.getChapterRemainingMode() : AppSettings.CHAPTER_REMAINING_OFF;
+        String remPos = (config != null) ? config.getChapterRemainingPosition() : AppSettings.REMAINING_POS_BOTTOM_RIGHT;
+        boolean remEnabled = !AppSettings.CHAPTER_REMAINING_OFF.equalsIgnoreCase(remMode);
+        boolean showCh = AppSettings.CHAPTER_REMAINING_PAGES.equalsIgnoreCase(remMode)
+                || AppSettings.CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(remMode)
+                || AppSettings.CHAPTER_REMAINING_CHAPTER_AND_BOOK.equalsIgnoreCase(remMode);
+        boolean showChTime = AppSettings.CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(remMode)
+                || AppSettings.CHAPTER_REMAINING_CHAPTER_AND_BOOK.equalsIgnoreCase(remMode);
+        boolean showBook = AppSettings.CHAPTER_REMAINING_BOOK_TIME.equalsIgnoreCase(remMode)
+                || AppSettings.CHAPTER_REMAINING_CHAPTER_AND_BOOK.equalsIgnoreCase(remMode);
+        int remPages = Math.max(0, chapterTotalPages - chapterPageIndex);
+        int remBookPages = Math.max(0, totalBookPages - globalPageIndex);
+        int remMinutes = showChTime ? ReadingStatsCalculator.estimateRemainingMinutes(remPages, chapterMedianMsPerPage) : -1;
+        int remBookMinutes = showBook ? ReadingStatsCalculator.estimateRemainingMinutes(remBookPages, chapterMedianMsPerPage) : -1;
+
+        String remFullText = "";
+        String remCompactText = "";
+        String remMinimalText = "";
+        if (remEnabled) {
+            String chFull = (showCh && chapterTotalPages > 0)
+                    ? ReadingStatsCalculator.formatChapterRemainingFooter(remPages, remMinutes, showChTime, false) : "";
+            String chComp = (showCh && chapterTotalPages > 0)
+                    ? ReadingStatsCalculator.formatChapterRemainingFooter(remPages, remMinutes, showChTime, true) : "";
+            String chMin = (showCh && chapterTotalPages > 0)
+                    ? ReadingStatsCalculator.formatChapterRemainingFooter(remPages, -1, false, true) : "";
+            String bkFull = showBook
+                    ? ReadingStatsCalculator.formatBookRemainingFooter(remBookPages, remBookMinutes, false) : "";
+            String bkComp = showBook
+                    ? ReadingStatsCalculator.formatBookRemainingFooter(remBookPages, remBookMinutes, true) : "";
+
+            remFullText = (!chFull.isEmpty() && !bkFull.isEmpty()) ? (chFull + " · " + bkFull) : (!chFull.isEmpty() ? chFull : bkFull);
+            remCompactText = (!chComp.isEmpty() && !bkComp.isEmpty()) ? (chComp + " · " + bkComp) : (!chComp.isEmpty() ? chComp : bkComp);
+            remMinimalText = !chMin.isEmpty() ? chMin : bkComp;
+        }
+        boolean drawRemTopRight = remEnabled && AppSettings.REMAINING_POS_TOP_RIGHT.equalsIgnoreCase(remPos) && !remCompactText.isEmpty();
+        boolean drawRemBottomCenter = remEnabled && AppSettings.REMAINING_POS_BOTTOM_CENTER.equalsIgnoreCase(remPos) && !remCompactText.isEmpty();
+        boolean drawRemBottomRight = remEnabled && !drawRemTopRight && !drawRemBottomCenter && !remCompactText.isEmpty();
+
+        // 1. Верхний колонтитул: Название текущей главы (+ опциональный остаток справа вверху)
         float headerY = config.getPaddingTopPx() + 16;
+        float headerAvailW = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
+        float topRemWidth = 0f;
+        if (drawRemTopRight) {
+            String topRemLabel = (headerPaint.measureText(remFullText) <= headerAvailW * 0.45f)
+                    ? remFullText
+                    : ((headerPaint.measureText(remCompactText) <= headerAvailW * 0.45f) ? remCompactText : remMinimalText);
+            topRemWidth = headerPaint.measureText(topRemLabel);
+            float drawTopRemX = getWidth() - config.getPaddingRightPx() - topRemWidth;
+            canvas.drawText(topRemLabel, Math.round(drawTopRemX), Math.round(headerY), headerPaint);
+            topRemWidth += dpToPx(12f);
+        }
         if (chapterTitle != null && !chapterTitle.trim().isEmpty()) {
             String fullTitle = chapterTitle.trim();
             String titleText = fullTitle;
-            float maxHeaderWidth = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
+            float maxHeaderWidth = Math.max(40f, headerAvailW - topRemWidth);
             if (headerPaint.measureText(titleText) > maxHeaderWidth) {
                 while (titleText.length() > 3 && headerPaint.measureText(titleText + "…") > maxHeaderWidth) {
                     titleText = titleText.substring(0, titleText.length() - 1);
@@ -680,6 +771,7 @@ public final class ReaderCanvasView extends View {
                 drawSrcRect.set(0, 0, (int) bw, (int) bh);
                 drawDstRectF.set(destX, destY, destX + destW, destY + destH);
                 canvas.drawBitmap(bmp, drawSrcRect, drawDstRectF, inlineImagePaint);
+                addFullPageImageHitbox(drawDstRectF, isCoverImage ? "__COVER__" : imgPath);
             } else {
                 // Fallback: аккуратная плашка иллюстрации
                 String label = "Иллюстрация";
@@ -704,6 +796,7 @@ public final class ReaderCanvasView extends View {
                 drawSrcRect.set(0, 0, (int) bw, (int) bh);
                 drawDstRectF.set(destX, destY, destX + destW, destY + destH);
                 canvas.drawBitmap(coverBmp, drawSrcRect, drawDstRectF, inlineImagePaint);
+                addFullPageImageHitbox(drawDstRectF, "__COVER__");
             } else if (chapterTitle != null && !chapterTitle.trim().isEmpty()) {
                 float textW = textPaint.measureText(chapterTitle.trim());
                 float textX = Math.max(config.getPaddingLeftPx(), (getWidth() - textW) / 2f);
@@ -751,6 +844,7 @@ public final class ReaderCanvasView extends View {
                         drawSrcRect.set(0, 0, bmp.getWidth(), bmp.getHeight());
                         drawDstRectF.set(destX, imgTopY, destX + line.inlineImageW, imgBottomY);
                         canvas.drawBitmap(bmp, drawSrcRect, drawDstRectF, inlineImagePaint);
+                        imageHitboxes.add(new ImageHitbox(new RectF(drawDstRectF), line.inlineImagePath));
                     }
                     currentY += topGapImg + line.inlineImageH + line.extraBottomPx;
                     isFirstRenderedLine = false;
@@ -856,11 +950,11 @@ public final class ReaderCanvasView extends View {
                     Paint.FontMetrics rfm = runPaint.getFontMetrics();
                     float segStartX = curX;
 
-                    if (isJustified && runText.indexOf(' ') >= 0) {
+                    if (isJustified && containsStretchableSpace(runText)) {
                         int segPos = 0;
                         int rLen = runText.length();
                         while (segPos < rLen) {
-                            int spIdx = runText.indexOf(' ', segPos);
+                            int spIdx = findNextStretchableSpace(runText, segPos);
                             if (spIdx < 0) {
                                 String part = runText.substring(segPos);
                                 canvas.drawText(part, Math.round(curX), drawY, runPaint);
@@ -874,7 +968,8 @@ public final class ReaderCanvasView extends View {
                                     collectWordFootnoteHitboxes(canvas, part, curX, drawY, runPaint, rfm);
                                     curX += runPaint.measureText(part);
                                 }
-                                curX += runPaint.measureText(" ") + line.wordSpacing;
+                                String spStr = String.valueOf(runText.charAt(spIdx));
+                                curX += runPaint.measureText(spStr) + line.wordSpacing;
                                 segPos = spIdx + 1;
                             }
                         }
@@ -929,25 +1024,42 @@ public final class ReaderCanvasView extends View {
 
         String pageInfo = "Стр. " + globalPageIndex + " из " + totalBookPages
                 + String.format(java.util.Locale.getDefault(), " (%.0f%%)", globalPercent);
-        String remMode = (config != null) ? config.getChapterRemainingMode() : AppSettings.CHAPTER_REMAINING_OFF;
-        boolean showRem = !AppSettings.CHAPTER_REMAINING_OFF.equalsIgnoreCase(remMode) && chapterTotalPages > 0;
-        boolean showRemTime = AppSettings.CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(remMode);
-        int remPages = Math.max(0, chapterTotalPages - chapterPageIndex);
-        int remMinutes = showRemTime ? ReadingStatsCalculator.estimateRemainingMinutes(remPages, chapterMedianMsPerPage) : -1;
-
         float leftWidth = footerPaint.measureText(leftStatus);
         float availFooterW = getWidth() - config.getPaddingLeftPx() - config.getPaddingRightPx();
         String compactPageInfo = globalPageIndex + "/" + totalBookPages
                 + String.format(java.util.Locale.getDefault(), " (%.0f%%)", globalPercent);
 
-        if (showRem) {
-            String fullSuffix = " · " + ReadingStatsCalculator.formatChapterRemainingFooter(remPages, remMinutes, showRemTime, false);
-            String compactSuffix = " · " + ReadingStatsCalculator.formatChapterRemainingFooter(remPages, remMinutes, showRemTime, true);
-            String pagesOnlySuffix = " · " + ReadingStatsCalculator.formatChapterRemainingFooter(remPages, -1, false, true);
+        if (drawRemBottomCenter) {
+            float fullRightW = footerPaint.measureText(pageInfo);
+            float compRightW = footerPaint.measureText(compactPageInfo);
+            String useRight = (leftWidth + fullRightW + footerPaint.measureText(remCompactText) + 28f <= availFooterW)
+                    ? pageInfo : compactPageInfo;
+            float useRightW = useRight.equals(pageInfo) ? fullRightW : compRightW;
+            float freeCenterW = availFooterW - leftWidth - useRightW - 24f;
+            String centerText = "";
+            if (freeCenterW >= footerPaint.measureText(remFullText)) {
+                centerText = remFullText;
+            } else if (freeCenterW >= footerPaint.measureText(remCompactText)) {
+                centerText = remCompactText;
+            } else if (freeCenterW >= footerPaint.measureText(remMinimalText)) {
+                centerText = remMinimalText;
+            }
+            if (!centerText.isEmpty()) {
+                float cStart = config.getPaddingLeftPx() + leftWidth + 12f;
+                float cEnd = getWidth() - config.getPaddingRightPx() - useRightW - 12f;
+                float cw = footerPaint.measureText(centerText);
+                float cx = cStart + Math.max(0f, ((cEnd - cStart) - cw) / 2f);
+                canvas.drawText(centerText, Math.round(cx), drawFooterY, footerPaint);
+            }
+            pageInfo = useRight;
+        } else if (drawRemBottomRight) {
+            String fullSuffix = " · " + remFullText;
+            String compactSuffix = " · " + remCompactText;
+            String minSuffix = " · " + remMinimalText;
             String cand1 = pageInfo + fullSuffix;
             String cand2 = compactPageInfo + fullSuffix;
             String cand3 = compactPageInfo + compactSuffix;
-            String cand4 = compactPageInfo + pagesOnlySuffix;
+            String cand4 = compactPageInfo + minSuffix;
             if (leftWidth + footerPaint.measureText(cand1) + 16f <= availFooterW) {
                 pageInfo = cand1;
             } else if (leftWidth + footerPaint.measureText(cand2) + 16f <= availFooterW) {
@@ -1326,6 +1438,15 @@ public final class ReaderCanvasView extends View {
                                     }
                                 }
                             }
+                            if (imageTapListener != null) {
+                                for (int i = imageHitboxes.size() - 1; i >= 0; i--) {
+                                    ImageHitbox ihb = imageHitboxes.get(i);
+                                    if (ihb.bounds.contains(upX, upY)) {
+                                        imageTapListener.onImageTap(ihb.imagePath);
+                                        return true;
+                                    }
+                                }
+                            }
                         }
 
                         String tapMode = (config != null) ? config.getTapZoneMode() : "standard";
@@ -1372,6 +1493,22 @@ public final class ReaderCanvasView extends View {
                 return true;
         }
         return true;
+    }
+
+    private void addFullPageImageHitbox(RectF drawnRect, String imagePath) {
+        if (drawnRect == null || imagePath == null || imagePath.isEmpty()) return;
+        float minLeft = getWidth() * 0.25f;
+        float maxRight = getWidth() * 0.75f;
+        RectF hitRect = new RectF(
+                Math.max(drawnRect.left, minLeft),
+                drawnRect.top,
+                Math.min(drawnRect.right, maxRight),
+                drawnRect.bottom
+        );
+        float minSide = dpToPx(24f);
+        if (hitRect.width() > minSide && hitRect.height() > minSide) {
+            imageHitboxes.add(new ImageHitbox(hitRect, imagePath));
+        }
     }
 
     private void dispatchCustomTapAction(String action) {

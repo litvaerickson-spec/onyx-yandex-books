@@ -1277,14 +1277,15 @@ public class CacheManager {
      * а экспорт копии в /sdcard/Books/YandexBooks/ выполняется асинхронно после открытия книги.
      */
     public void downloadBookAsync(final String bookUuid, final String bookTitle, final DownloadProgressCallback callback) {
-        final File epubFile = getEpubFile(bookUuid);
+        final File targetBookDir = resolveBookDir(bookUuid, true);
+        final File epubFile = new File(targetBookDir, "book.epub");
         final long startEpoch = getDeleteEpoch(bookUuid);
         final long myGen = nextPrepGeneration(bookUuid);
         final java.util.concurrent.atomic.AtomicBoolean cancelFlag = createFreshCancelFlag(bookUuid);
         Book bookMeta = dbHelper.getBookByUuid(bookUuid);
         String directFileUrl = bookMeta != null ? bookMeta.getFileUrl() : null;
         boolean isUserBook = bookMeta != null && (bookMeta.isUserBook() || "user_books".equals(bookMeta.getShelfType()));
-        final File genTempFile = new File(resolveBookDir(bookUuid, true), "book." + myGen + ".epub.tmp");
+        final File genTempFile = new File(targetBookDir, "book." + myGen + ".epub.tmp");
 
         notifyInFlightStage(bookUuid, "Скачивание файла книги...");
         apiClient.downloadBookEpub(bookUuid, directFileUrl, isUserBook, genTempFile, new YandexBooksApiClient.ApiCallback<File>() {
@@ -2301,12 +2302,175 @@ public class CacheManager {
         }
     }
 
+    private static final int MAX_CACHED_IMAGE_SIDE_PX = 1600;
+
+    private File resolveCompressedImageCacheFile(String bookUuid, String imagePath) {
+        File dir = new File(resolveBookDir(bookUuid, false), "img_cache");
+        String safeHash = Integer.toHexString(imagePath != null ? imagePath.hashCode() : 0) + "_" + Math.abs(imagePath != null ? imagePath.length() : 0);
+        String lower = imagePath != null ? imagePath.toLowerCase(java.util.Locale.US) : "";
+        String ext = lower.endsWith(".png") ? ".png" : ".jpg";
+        return new File(dir, "img_" + safeHash + ext);
+    }
+
+    private void saveDownscaledImageCache(File dest, Bitmap bmp, boolean preferPng) {
+        if (dest == null || bmp == null || bmp.isRecycled()) return;
+        FileOutputStream fos = null;
+        File tmp = null;
+        try {
+            File parent = dest.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) return;
+            tmp = new File(parent, dest.getName() + ".tmp");
+            fos = new FileOutputStream(tmp);
+            bmp.compress(preferPng ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 82, fos);
+            fos.flush();
+            com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
+            fos = null;
+            if (dest.exists() && !dest.delete()) {
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+                return;
+            }
+            if (!tmp.renameTo(dest)) {
+                com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+            }
+        } catch (Throwable t) {
+            com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "saveDownscaledImageCache failed: " + t.getMessage());
+            if (tmp != null) com.onyx.yandexbooks.core.util.IoQuietly.delete(tmp);
+        } finally {
+            if (fos != null) com.onyx.yandexbooks.core.util.IoQuietly.close(fos);
+        }
+    }
+
+    /**
+     * Загружает ограниченную по размеру (<= maxSidePx) копию изображения для полноэкранного просмотрщика.
+     * Не помещает крупный Bitmap в общий LruCache, чтобы просмотрщик мог безопасно вызвать recycle().
+     */
+    public Bitmap loadImageForViewer(String bookUuid, String zipPath, int maxSidePx) {
+        if (bookUuid == null || zipPath == null || zipPath.trim().isEmpty()) return null;
+        String trimmed = zipPath.trim();
+        if ("__COVER__".equals(trimmed)) {
+            return loadCoverForViewer(bookUuid, maxSidePx);
+        }
+        int cap = Math.max(400, Math.min(MAX_CACHED_IMAGE_SIDE_PX, maxSidePx));
+        File cachedDownscaled = resolveCompressedImageCacheFile(bookUuid, trimmed);
+        if (cachedDownscaled.exists() && cachedDownscaled.length() > 0L) {
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                Bitmap b = BitmapFactory.decodeFile(cachedDownscaled.getAbsolutePath(), o);
+                if (b != null) return b;
+            } catch (OutOfMemoryError oom) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "loadImageForViewer cached OOM: " + oom.getMessage());
+            }
+        }
+        Bitmap res = loadImageFromEpubInternal(bookUuid, trimmed, cap, cap, false);
+        if (res == null && trimmed.toLowerCase(java.util.Locale.US).contains("cover")) {
+            return loadCoverForViewer(bookUuid, maxSidePx);
+        }
+        return res;
+    }
+
+    /**
+     * Загружает отдельную некэшируемую копию обложки (<= maxSidePx) для полноэкранного просмотрщика.
+     * Никогда не читает и не пишет imageCache, чтобы просмотрщик мог безопасно вызвать recycle().
+     */
+    public Bitmap loadCoverForViewer(String bookUuid, int maxSidePx) {
+        if (bookUuid == null || bookUuid.trim().isEmpty()) return null;
+        int cap = Math.max(400, Math.min(MAX_CACHED_IMAGE_SIDE_PX, maxSidePx));
+        String safeUuid = bookUuid.replaceAll("[^A-Za-z0-9._-]", "_");
+        File[] candidates = new File[]{
+                resolvePersistentCoverFile(context, bookUuid),
+                new File(context.getFilesDir(), "library_covers/" + safeUuid + ".jpg"),
+                new File(context.getCacheDir(), "book_covers/" + safeUuid + ".jpg"),
+                new File(context.getCacheDir(), "covers/" + safeUuid + ".jpg")
+        };
+        for (File diskCover : candidates) {
+            if (diskCover == null || !diskCover.exists() || diskCover.length() <= 0L) continue;
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(diskCover.getAbsolutePath(), opts);
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    opts.inSampleSize = calculateInSampleSize(opts, cap, cap);
+                    opts.inJustDecodeBounds = false;
+                    opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                    Bitmap bmp = BitmapFactory.decodeFile(diskCover.getAbsolutePath(), opts);
+                    if (bmp != null) return bmp;
+                }
+            } catch (OutOfMemoryError oom) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "loadCoverForViewer OOM: " + oom.getMessage());
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "loadCoverForViewer disk decode failed: " + t.getMessage());
+            }
+        }
+
+        String fb2CoverRef = AtomicFileCompat.readUtf8(getBookFile(bookUuid, "fb2_cover.txt"), 1024);
+        if (fb2CoverRef != null && fb2CoverRef.trim().startsWith("fb2_bin:")) {
+            Bitmap fb2Bmp = loadImageForViewer(bookUuid, fb2CoverRef.trim(), cap);
+            if (fb2Bmp != null) return fb2Bmp;
+        }
+
+        File epubFile = getEpubFile(bookUuid);
+        if (epubFile.exists() && epubFile.length() > 0L) {
+            ZipFile zip = null;
+            try {
+                zip = EpubParser.openZipFileSafe(epubFile);
+                Enumeration<? extends ZipEntry> en = zip.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry ze = en.nextElement();
+                    String name = ze.getName().toLowerCase(java.util.Locale.US);
+                    if ((name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png")) && name.contains("cover")) {
+                        Bitmap bmp = loadImageFromEpubInternal(bookUuid, ze.getName(), cap, cap, false);
+                        if (bmp != null) return bmp;
+                    }
+                }
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "loadCoverForViewer EPUB decode failed: " + t.getMessage());
+            } finally {
+                if (zip != null) {
+                    com.onyx.yandexbooks.core.util.IoQuietly.close(zip);
+                }
+            }
+        }
+        return null;
+    }
+
     public Bitmap loadImageFromEpub(String bookUuid, String zipPath, int reqWidth, int reqHeight) {
+        return loadImageFromEpubInternal(bookUuid, zipPath, reqWidth, reqHeight, true);
+    }
+
+    private Bitmap loadImageFromEpubInternal(String bookUuid, String zipPath, int reqWidth, int reqHeight, boolean useMemCache) {
         if (bookUuid == null || zipPath == null || zipPath.trim().isEmpty()) return null;
         String key = bookUuid + ":" + zipPath.trim();
-        Bitmap cached = imageCache.get(key);
-        if (cached != null && !cached.isRecycled()) {
-            return cached;
+        if (useMemCache) {
+            Bitmap cached = imageCache.get(key);
+            if (cached != null && !cached.isRecycled()) {
+                return cached;
+            }
+        }
+
+        File compressedFile = resolveCompressedImageCacheFile(bookUuid, zipPath.trim());
+        if (compressedFile.exists() && compressedFile.length() > 0L) {
+            try {
+                BitmapFactory.Options co = new BitmapFactory.Options();
+                co.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(compressedFile.getAbsolutePath(), co);
+                if (co.outWidth > 0 && co.outHeight > 0) {
+                    int safeReqW = Math.min(MAX_CACHED_IMAGE_SIDE_PX, Math.max(100, reqWidth));
+                    int safeReqH = Math.min(MAX_CACHED_IMAGE_SIDE_PX, Math.max(100, reqHeight));
+                    co.inSampleSize = calculateInSampleSize(co, safeReqW, safeReqH);
+                    co.inJustDecodeBounds = false;
+                    co.inPreferredConfig = Bitmap.Config.RGB_565;
+                    Bitmap cb = BitmapFactory.decodeFile(compressedFile.getAbsolutePath(), co);
+                    if (cb != null) {
+                        if (useMemCache && (cb.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+                            imageCache.put(key, cb);
+                        }
+                        return cb;
+                    }
+                }
+            } catch (Throwable t) {
+                com.onyx.yandexbooks.core.diag.DiagLogger.w(TAG, "Compressed image cache decode failed: " + t.getMessage());
+            }
         }
 
         if (zipPath.trim().startsWith("fb2_bin:")) {
@@ -2320,8 +2484,9 @@ public class CacheManager {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) {
                 return null;
             }
-            int safeReqW = Math.min(1024, Math.max(100, reqWidth));
-            int safeReqH = Math.min(1024, Math.max(100, reqHeight));
+            boolean oversized = opts.outWidth > MAX_CACHED_IMAGE_SIDE_PX || opts.outHeight > MAX_CACHED_IMAGE_SIDE_PX;
+            int safeReqW = Math.min(MAX_CACHED_IMAGE_SIDE_PX, Math.max(100, reqWidth));
+            int safeReqH = Math.min(MAX_CACHED_IMAGE_SIDE_PX, Math.max(100, reqHeight));
             opts.inSampleSize = calculateInSampleSize(opts, safeReqW, safeReqH);
             opts.inJustDecodeBounds = false;
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
@@ -2332,7 +2497,10 @@ public class CacheManager {
                 opts.inSampleSize = Math.max(4, opts.inSampleSize * 2);
                 bmp = BitmapFactory.decodeFile(fb2Img.getAbsolutePath(), opts);
             }
-            if (bmp != null && (bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+            if (bmp != null && oversized) {
+                saveDownscaledImageCache(compressedFile, bmp, false);
+            }
+            if (useMemCache && bmp != null && (bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
                 imageCache.put(key, bmp);
             }
             return bmp;
@@ -2349,7 +2517,6 @@ public class CacheManager {
             com.onyx.yandexbooks.core.epub.ArchiveSafetyGuard.validateZipArchive(zip);
             ZipEntry entry = zip.getEntry(zipPath.trim());
             if (entry == null) {
-                // Fallback: регистронезависимый поиск или поиск по имени файла
                 String cleanTarget = zipPath.trim().toLowerCase();
                 String targetFileName = cleanTarget.contains("/") ? cleanTarget.substring(cleanTarget.lastIndexOf('/') + 1) : cleanTarget;
                 Enumeration<? extends ZipEntry> en = zip.entries();
@@ -2368,7 +2535,6 @@ public class CacheManager {
                 return null;
             }
 
-            // 1. Быстрый замер размеров изображения без аллокации пикселей
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
             InputStream is = null;
@@ -2383,10 +2549,10 @@ public class CacheManager {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) {
                 return null;
             }
+            boolean oversized = opts.outWidth > MAX_CACHED_IMAGE_SIDE_PX || opts.outHeight > MAX_CACHED_IMAGE_SIDE_PX;
 
-            // 2. Расчет коэффициента дискретизации и декодирование в RGB_565 для экономии RAM на Onyx
-            int safeReqW = Math.min(1024, Math.max(100, reqWidth));
-            int safeReqH = Math.min(1024, Math.max(100, reqHeight));
+            int safeReqW = Math.min(MAX_CACHED_IMAGE_SIDE_PX, Math.max(100, reqWidth));
+            int safeReqH = Math.min(MAX_CACHED_IMAGE_SIDE_PX, Math.max(100, reqHeight));
             opts.inSampleSize = calculateInSampleSize(opts, safeReqW, safeReqH);
             opts.inJustDecodeBounds = false;
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
@@ -2409,7 +2575,11 @@ public class CacheManager {
                 }
             }
 
-            if (bmp != null && (bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
+            if (bmp != null && oversized) {
+                boolean isPng = zipPath.trim().toLowerCase(java.util.Locale.US).endsWith(".png");
+                saveDownscaledImageCache(compressedFile, bmp, isPng);
+            }
+            if (useMemCache && bmp != null && (bmp.getByteCount() / 1024) <= Math.max(256, imageCache.maxSize() / 2)) {
                 imageCache.put(key, bmp);
             }
             return bmp;

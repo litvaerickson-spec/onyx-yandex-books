@@ -64,6 +64,15 @@ public class AppSettings {
     public static final String CHAPTER_REMAINING_OFF = "off";
     public static final String CHAPTER_REMAINING_PAGES = "pages";
     public static final String CHAPTER_REMAINING_PAGES_TIME = "pages_time";
+    public static final String CHAPTER_REMAINING_BOOK_TIME = "book_time";
+    public static final String CHAPTER_REMAINING_CHAPTER_AND_BOOK = "chapter_and_book";
+
+    public static final String KEY_CHAPTER_REMAINING_POSITION = "chapter_remaining_position";
+    public static final String REMAINING_POS_BOTTOM_RIGHT = "bottom_right";
+    public static final String REMAINING_POS_BOTTOM_CENTER = "bottom_center";
+    public static final String REMAINING_POS_TOP_RIGHT = "top_right";
+
+    public static final String KEY_MEDIAN_MS_PER_PAGE = "median_ms_per_page";
 
     public static final String KEY_UI_SCALE = "app_ui_scale";
     public static final float UI_SCALE_DEFAULT = 1.0f;      // 100%
@@ -236,6 +245,7 @@ public class AppSettings {
     public static final String KEY_LIBRARY_SORT = "library_sort";
     public static final String LIBRARY_SORT_UPDATED_AT = "UPDATED_AT";
     public static final String LIBRARY_SORT_ADDED_AT = "ADDED_AT";
+    public static final String LIBRARY_SORT_TITLE = "TITLE";
     public static final String KEY_SUBSCRIPTION_EXPIRES_AT_MS = "subscription_expires_at_ms";
     public static final long OFFLINE_GRACE_PERIOD_MS = 28L * 86_400_000L;
 
@@ -411,11 +421,15 @@ public class AppSettings {
 
     public String getLibrarySort() {
         String val = prefs.getString(KEY_LIBRARY_SORT, LIBRARY_SORT_UPDATED_AT);
-        return LIBRARY_SORT_ADDED_AT.equals(val) ? LIBRARY_SORT_ADDED_AT : LIBRARY_SORT_UPDATED_AT;
+        if (LIBRARY_SORT_ADDED_AT.equals(val)) return LIBRARY_SORT_ADDED_AT;
+        if (LIBRARY_SORT_TITLE.equals(val)) return LIBRARY_SORT_TITLE;
+        return LIBRARY_SORT_UPDATED_AT;
     }
 
     public void setLibrarySort(String sort) {
-        String safe = LIBRARY_SORT_ADDED_AT.equals(sort) ? LIBRARY_SORT_ADDED_AT : LIBRARY_SORT_UPDATED_AT;
+        String safe = LIBRARY_SORT_UPDATED_AT;
+        if (LIBRARY_SORT_ADDED_AT.equals(sort)) safe = LIBRARY_SORT_ADDED_AT;
+        else if (LIBRARY_SORT_TITLE.equals(sort)) safe = LIBRARY_SORT_TITLE;
         prefs.edit().putString(KEY_LIBRARY_SORT, safe).apply();
     }
 
@@ -464,6 +478,8 @@ public class AppSettings {
         String val = prefs.getString(KEY_CHAPTER_REMAINING_MODE, CHAPTER_REMAINING_OFF);
         if (CHAPTER_REMAINING_PAGES.equalsIgnoreCase(val)) return CHAPTER_REMAINING_PAGES;
         if (CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(val)) return CHAPTER_REMAINING_PAGES_TIME;
+        if (CHAPTER_REMAINING_BOOK_TIME.equalsIgnoreCase(val)) return CHAPTER_REMAINING_BOOK_TIME;
+        if (CHAPTER_REMAINING_CHAPTER_AND_BOOK.equalsIgnoreCase(val)) return CHAPTER_REMAINING_CHAPTER_AND_BOOK;
         return CHAPTER_REMAINING_OFF;
     }
 
@@ -471,7 +487,33 @@ public class AppSettings {
         String safe = CHAPTER_REMAINING_OFF;
         if (CHAPTER_REMAINING_PAGES.equalsIgnoreCase(mode)) safe = CHAPTER_REMAINING_PAGES;
         else if (CHAPTER_REMAINING_PAGES_TIME.equalsIgnoreCase(mode)) safe = CHAPTER_REMAINING_PAGES_TIME;
+        else if (CHAPTER_REMAINING_BOOK_TIME.equalsIgnoreCase(mode)) safe = CHAPTER_REMAINING_BOOK_TIME;
+        else if (CHAPTER_REMAINING_CHAPTER_AND_BOOK.equalsIgnoreCase(mode)) safe = CHAPTER_REMAINING_CHAPTER_AND_BOOK;
         prefs.edit().putString(KEY_CHAPTER_REMAINING_MODE, safe).apply();
+    }
+
+    public String getChapterRemainingPosition() {
+        String val = prefs.getString(KEY_CHAPTER_REMAINING_POSITION, REMAINING_POS_BOTTOM_RIGHT);
+        if (REMAINING_POS_TOP_RIGHT.equalsIgnoreCase(val)) return REMAINING_POS_TOP_RIGHT;
+        if (REMAINING_POS_BOTTOM_CENTER.equalsIgnoreCase(val)) return REMAINING_POS_BOTTOM_CENTER;
+        return REMAINING_POS_BOTTOM_RIGHT;
+    }
+
+    public void setChapterRemainingPosition(String pos) {
+        String safe = REMAINING_POS_BOTTOM_RIGHT;
+        if (REMAINING_POS_TOP_RIGHT.equalsIgnoreCase(pos)) safe = REMAINING_POS_TOP_RIGHT;
+        else if (REMAINING_POS_BOTTOM_CENTER.equalsIgnoreCase(pos)) safe = REMAINING_POS_BOTTOM_CENTER;
+        prefs.edit().putString(KEY_CHAPTER_REMAINING_POSITION, safe).apply();
+    }
+
+    public long getMedianMsPerPage() {
+        long v = prefs.getLong(KEY_MEDIAN_MS_PER_PAGE, 0L);
+        return (v >= 3_000L && v <= 600_000L) ? v : 0L;
+    }
+
+    public void setMedianMsPerPage(long msPerPage) {
+        long safe = (msPerPage >= 3_000L && msPerPage <= 600_000L) ? msPerPage : 0L;
+        prefs.edit().putLong(KEY_MEDIAN_MS_PER_PAGE, safe).apply();
     }
 
     /**

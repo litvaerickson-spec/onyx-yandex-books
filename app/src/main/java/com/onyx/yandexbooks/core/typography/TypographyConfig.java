@@ -48,7 +48,8 @@ public class TypographyConfig implements Serializable {
     };
     private boolean useEpubFonts = false; // Использовать встроенные в EPUB шрифты (гибрид v1.7.0)
     private float densityScale = 1.0f; // Масштаб экрана для согласованного красного абзаца на 300 DPI
-    private String chapterRemainingMode = "off"; // off, pages, pages_time
+    private String chapterRemainingMode = "off"; // off, pages, pages_time, book_time, chapter_and_book
+    private String chapterRemainingPosition = "bottom_right"; // bottom_right, bottom_center, top_right
 
     public TypographyConfig() {}
 
@@ -185,8 +186,26 @@ public class TypographyConfig implements Serializable {
             this.chapterRemainingMode = "pages";
         } else if ("pages_time".equalsIgnoreCase(mode)) {
             this.chapterRemainingMode = "pages_time";
+        } else if ("book_time".equalsIgnoreCase(mode)) {
+            this.chapterRemainingMode = "book_time";
+        } else if ("chapter_and_book".equalsIgnoreCase(mode)) {
+            this.chapterRemainingMode = "chapter_and_book";
         } else {
             this.chapterRemainingMode = "off";
+        }
+    }
+
+    public String getChapterRemainingPosition() {
+        return chapterRemainingPosition != null ? chapterRemainingPosition : "bottom_right";
+    }
+
+    public void setChapterRemainingPosition(String pos) {
+        if ("top_right".equalsIgnoreCase(pos)) {
+            this.chapterRemainingPosition = "top_right";
+        } else if ("bottom_center".equalsIgnoreCase(pos)) {
+            this.chapterRemainingPosition = "bottom_center";
+        } else {
+            this.chapterRemainingPosition = "bottom_right";
         }
     }
 

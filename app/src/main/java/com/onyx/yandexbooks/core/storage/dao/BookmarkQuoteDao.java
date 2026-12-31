@@ -310,6 +310,23 @@ public final class BookmarkQuoteDao {
         }
     }
 
+    public void updateQuoteLocation(long id, int chapterIndex, int startOffset, int endOffset) {
+        if (id <= 0L) return;
+        synchronized (openHelper) {
+            try {
+                SQLiteDatabase db = openHelper.getWritableDatabase();
+                ensureQuotesTable(db);
+                ContentValues cv = new ContentValues();
+                cv.put("chapter_index", Math.max(0, chapterIndex));
+                cv.put("start_offset", Math.max(0, startOffset));
+                cv.put("end_offset", Math.max(Math.max(0, startOffset), endOffset));
+                db.update("quotes", cv, "id = ?", new String[]{String.valueOf(id)});
+            } catch (Exception e) {
+                DiagLogger.w(TAG, "updateQuoteLocation failed: " + e.getMessage());
+            }
+        }
+    }
+
     public void replaceSyncedCloudQuotes(@Nullable String bookUuid, @Nullable List<Quote> personalCloudQuotes) {
         if (bookUuid == null || bookUuid.isEmpty()) return;
         synchronized (openHelper) {
@@ -318,6 +335,35 @@ public final class BookmarkQuoteDao {
                 db = openHelper.getWritableDatabase();
                 db.beginTransaction();
                 ensureQuotesTable(db);
+                // Сохраняем уже вычисленные точные смещения, чтобы облачная сверка не сбрасывала подсветку и прыжки
+                java.util.Map<String, int[]> prevLocByUuid = new java.util.HashMap<>();
+                java.util.Map<String, int[]> prevLocByText = new java.util.HashMap<>();
+                List<Quote> existing = getQuotesForBook(bookUuid);
+                for (Quote ex : existing) {
+                    if (ex == null || ex.startOffset <= 0) continue;
+                    int[] loc = new int[]{ex.chapterIndex, ex.startOffset, ex.endOffset};
+                    if (ex.quoteUuid != null && !ex.quoteUuid.isEmpty()) {
+                        prevLocByUuid.put(ex.quoteUuid, loc);
+                    }
+                    if (ex.text != null && !ex.text.trim().isEmpty()) {
+                        prevLocByText.put(ex.text.trim(), loc);
+                    }
+                }
+                if (personalCloudQuotes != null) {
+                    for (Quote cq : personalCloudQuotes) {
+                        if (cq == null || cq.startOffset > 0) continue;
+                        int[] prev = (cq.quoteUuid != null && !cq.quoteUuid.isEmpty())
+                                ? prevLocByUuid.get(cq.quoteUuid) : null;
+                        if (prev == null && cq.text != null && !cq.text.trim().isEmpty()) {
+                            prev = prevLocByText.get(cq.text.trim());
+                        }
+                        if (prev != null) {
+                            cq.chapterIndex = prev[0];
+                            cq.startOffset = prev[1];
+                            cq.endOffset = prev[2];
+                        }
+                    }
+                }
                 db.delete("quotes", "book_uuid = ? AND synced = 1", new String[]{bookUuid});
                 if (personalCloudQuotes != null && !personalCloudQuotes.isEmpty()) {
                     upsertCloudQuotes(bookUuid, personalCloudQuotes);

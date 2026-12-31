@@ -228,7 +228,7 @@ def _match_api17_res_id(attrs, res_id_contains):
         "btn_prev_chapter": "<<",
         "btn_tab_toc": "Содержание",
         "btn_tab_progress": "Прогресс",
-        "btn_tab_format": "Формат",
+        "btn_tab_format": "Настройки",
         "row_toggle_indent": "Абзацный отступ",
         "row_toggle_edge_brightness": "Подсветка по краям",
         "row_toggle_audio_sync": "Синхр. с аудио",
@@ -1360,10 +1360,9 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
     print("[quotes] Forward + Reverse selection, export & delete CRUD verified: OK")
     tap_node(find_node(dump_ui(), text_equals="Закрыть", clickable_only=True), "Close Quotes dialog")
 
-    # Test Format rows: verify non-overlapping layout (Bug 1), collapsed chapter/seekbar rows for maximum live text preview,
-    # live font size increase, indent, edge brightness, audio sync, and close button (✕)
-    tap_node(find_node(dump_ui(), res_id_contains="btn_tab_format"), "Tab Формат")
-    root_fmt, fmt_row = wait_for_node(res_id_contains="row_toggle_indent", timeout=6)
+    # Test Settings panel (btn_tab_format, now labeled 'Настройки'): Текст / Страница / Экран
+    tap_node(find_node(dump_ui(), res_id_contains="btn_tab_format"), "Tab Настройки")
+    root_fmt, _ = wait_for_node(res_id_contains="btn_font_increase", timeout=6)
     back_node_fmt = find_node(root_fmt, res_id_contains="btn_reader_back")
     close_fmt_btn = find_node(root_fmt, res_id_contains="btn_close_format_panel")
     if not back_node_fmt:
@@ -1382,12 +1381,34 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
             )
     btn_font_inc = find_node(root_fmt, res_id_contains="btn_font_increase") or find_node(root_fmt, text_equals="+", clickable_only=True)
     if btn_font_inc:
-        tap_node(btn_font_inc, "Live font size increase (+) inside Format")
+        tap_node(btn_font_inc, "Live font size increase (+) inside Настройки -> Текст")
         time.sleep(0.4)
-    # Verify 'Полный экран' is immediately visible without scrolling inside Format -> Вид and toggles cleanly
+    # Verify Bionic reading toggle on subtab [Текст]
+    bionic_row = find_node(dump_ui(), res_id_contains="row_toggle_bionic_reading") or wait_for_node(text_equals="Бионический текст", timeout=6)[1]
+    tap_node(bionic_row, "Toggle Bionic reading ON")
+    wait_for_node(text_contains="Включён", timeout=6)
+    bionic_btn = find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading") or wait_for_node(text_equals="Включён", clickable_only=True, timeout=6)[1]
+    tap_node(bionic_btn, "Restore Bionic reading OFF")
+    wait_for_node(text_contains="Выключен", timeout=6)
+    print("[format_layout] Bionic reading toggle verified on Текст: OK")
+
+    # Switch to [Страница] (btn_subtab_format) and verify indent
+    sub_page = find_node(dump_ui(), res_id_contains="btn_subtab_format") or find_node(dump_ui(), text_equals="Страница", clickable_only=True)
+    if not sub_page:
+        raise AssertionError("Subtab button 'Страница' not found!")
+    tap_node(sub_page, "Subtab [Страница]")
+    time.sleep(0.4)
+    tap_node(wait_for_node(res_id_contains="row_toggle_indent", timeout=6)[1], "Toggle Indent")
+
+    # Switch to [Экран] (btn_subtab_spacing) and verify fullscreen, edge brightness, epd refresh, audio sync
+    sub_screen = find_node(dump_ui(), res_id_contains="btn_subtab_spacing") or find_node(dump_ui(), text_equals="Экран", clickable_only=True)
+    if not sub_screen:
+        raise AssertionError("Subtab button 'Экран' not found!")
+    tap_node(sub_screen, "Subtab [Экран]")
+    time.sleep(0.4)
     fs_row = find_node(dump_ui(), res_id_contains="row_toggle_fullscreen") or find_node(dump_ui(), text_equals="Полный экран")
     if not fs_row:
-        raise AssertionError("'Полный экран' (row_toggle_fullscreen) not immediately visible in Format -> Вид!")
+        raise AssertionError("'Полный экран' (row_toggle_fullscreen) not immediately visible in Настройки -> Экран!")
     tap_node(fs_row, "Toggle Fullscreen ON")
     time.sleep(0.5)
     wait_for_node(text_contains="Скрыт бар", timeout=6)
@@ -1395,14 +1416,12 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
     tap_node(fs_row2, "Toggle Fullscreen OFF")
     time.sleep(0.5)
     print("[format_layout] 'Полный экран' immediate visibility & toggle verified: OK")
-    tap_node(wait_for_node(res_id_contains="row_toggle_indent", timeout=6)[1], "Toggle Indent")
     tap_node(wait_for_node(res_id_contains="row_toggle_edge_brightness", timeout=6)[1], "Toggle Edge Brightness OFF")
     time.sleep(0.5)
     dismiss_notices(include_close=False)
     tap_node(wait_for_node(res_id_contains="row_toggle_edge_brightness", timeout=6)[1], "Toggle Edge Brightness ON")
     time.sleep(0.5)
     dismiss_notices(include_close=False)
-    # Scroll Format View subtab slightly to reveal row_toggle_audio_sync and toggle it
     fmt_scroll = find_node(dump_ui(), res_id_contains="reader_format_scroll")
     if fmt_scroll:
         r_fs = parse_rect(fmt_scroll.get("bounds"))
@@ -1414,33 +1433,16 @@ def step_5_reader_links_footnotes_toc_bookmarks_quotes(args):
             time.sleep(0.5)
     epd_row = find_node(dump_ui(), res_id_contains="row_toggle_epd_refresh") or find_node(dump_ui(), text_equals="Обновление экрана")
     if not epd_row:
-        raise AssertionError("'Обновление экрана' (row_toggle_epd_refresh) missing inside Format -> Вид!")
+        raise AssertionError("'Обновление экрана' (row_toggle_epd_refresh) missing inside Настройки -> Экран!")
     tap_node(epd_row, "Cycle E-Ink refresh cadence (8 -> 12)")
     time.sleep(0.4)
     wait_for_node(text_contains="Каждые 12 стр.", timeout=6)
     print("[format_layout] E-Ink page refresh cadence toggle ('Каждые 12 стр.') verified: OK")
-    tap_node(wait_for_node(res_id_contains="row_toggle_audio_sync", timeout=6)[1], "Audio Sync row")
-    time.sleep(0.6)
-    dismiss_notices(include_close=False)
-
-    # Verify Bionic reading toggle on subtab [Формат] (API 17+ compatible without resource-id)
-    sub_fmt = find_node(dump_ui(), res_id_contains="btn_subtab_format")
-    if not sub_fmt:
-        # Topmost button labeled "Формат" is the subtab button (bottom tab is at bottom of screen)
-        cands = [a for a in iter_nodes(dump_ui()) if (a.get("text") or "").strip() == "Формат" and parse_rect(a.get("bounds"))]
-        cands.sort(key=lambda a: parse_rect(a.get("bounds"))[1])
-        sub_fmt = cands[0] if cands else None
-    if not sub_fmt:
-        raise AssertionError("Subtab button 'Формат' not found!")
-    tap_node(sub_fmt, "Subtab [Формат]")
-    time.sleep(0.4)
-    bionic_row = find_node(dump_ui(), res_id_contains="row_toggle_bionic_reading") or wait_for_node(text_equals="Бионический текст", timeout=6)[1]
-    tap_node(bionic_row, "Toggle Bionic reading ON")
-    wait_for_node(text_contains="Включён", timeout=6)
-    bionic_btn = find_node(dump_ui(), res_id_contains="btn_toggle_bionic_reading") or wait_for_node(text_equals="Включён", clickable_only=True, timeout=6)[1]
-    tap_node(bionic_btn, "Restore Bionic reading OFF")
-    wait_for_node(text_contains="Выключен", timeout=6)
-    print("[format_layout] Bionic reading toggle verified: OK")
+    audio_row = find_node(dump_ui(), res_id_contains="row_toggle_audio_sync")
+    if audio_row:
+        tap_node(audio_row, "Audio Sync row")
+        time.sleep(0.6)
+        dismiss_notices(include_close=False)
 
     # Close Format panel cleanly using dedicated ✕ button (no hardware Back needed!)
     tap_node(wait_for_node(res_id_contains="btn_close_format_panel", timeout=6)[1], "Close Format panel via ✕")

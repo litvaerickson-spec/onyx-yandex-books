@@ -1074,12 +1074,27 @@ public class TextPaginator {
         }
 
         float wordSpacing = 0f;
-        if (alignment == ALIGN_JUSTIFY && !isLastLineOfParagraph && nWords > 1) {
+        if (alignment == ALIGN_JUSTIFY && !isLastLineOfParagraph && nWords > 0) {
             float targetWidth = effectiveAvailableWidth - indentPx;
             float delta = targetWidth - totalActualWidth;
-            int spaceCount = nWords - 1;
-            if (delta > 0f && delta < targetWidth * 0.55f && spaceCount > 0) {
-                wordSpacing = delta / spaceCount;
+            int internalNbspCount = 0;
+            for (int i = 0; i < nWords; i++) {
+                String wtPlain = lineWords.get(i).getPlainText();
+                for (int ci = 0; ci < wtPlain.length(); ci++) {
+                    char ch = wtPlain.charAt(ci);
+                    if (ch == '\u00A0' || ch == '\u202F') {
+                        internalNbspCount++;
+                    }
+                }
+            }
+            int spaceCount = Math.max(0, nWords - 1) + internalNbspCount;
+            if (delta > 0f && delta < targetWidth * 0.45f && spaceCount > 0) {
+                float normalSpaceW = Math.max(4f, measurer.measureSpace(STYLE_NORMAL, fontScale));
+                float candidate = delta / spaceCount;
+                float maxAllowedStretch = Math.max(normalSpaceW * 2.2f, 14f);
+                if (candidate <= maxAllowedStretch) {
+                    wordSpacing = candidate;
+                }
             }
         }
 
@@ -1091,8 +1106,17 @@ public class TextPaginator {
                 xCursor += spaceWidths[i] + wordSpacing;
             }
             float wStart = xCursor;
-            float wEnd = wStart + wordWidths[i];
             String wordText = wt.getPlainText();
+            int nbspInTok = 0;
+            if (wordSpacing > 0f) {
+                for (int ci = 0; ci < wordText.length(); ci++) {
+                    char ch = wordText.charAt(ci);
+                    if (ch == '\u00A0' || ch == '\u202F') {
+                        nbspInTok++;
+                    }
+                }
+            }
+            float wEnd = wStart + wordWidths[i] + (nbspInTok * wordSpacing);
             int cStart = (wt.rawStart >= 0) ? wt.rawStart : Math.min(paraEndOffset, paraCharCursor[0]);
             int cEnd = (wt.rawEnd > cStart) ? wt.rawEnd : Math.min(paraEndOffset, cStart + wordText.length());
             paraCharCursor[0] = Math.min(paraEndOffset, cEnd + 1);

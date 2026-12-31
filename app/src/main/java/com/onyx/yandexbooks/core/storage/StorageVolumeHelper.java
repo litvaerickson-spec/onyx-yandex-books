@@ -26,6 +26,25 @@ public final class StorageVolumeHelper {
 
     private static final String TAG = "StorageVolumeHelper";
     public static final String BOOKS_DIR_NAME = "cached_books";
+    private static final long CACHE_TTL_MS = 5_000L;
+
+    private static volatile long cachedAtElapsedMs = 0L;
+    private static volatile List<StorageOption> cachedOptions = null;
+    private static volatile List<File> cachedAllRoots = null;
+
+    public static void invalidateCache() {
+        cachedAtElapsedMs = 0L;
+        cachedOptions = null;
+        cachedAllRoots = null;
+    }
+
+    private static long safeElapsedMs() {
+        try {
+            return android.os.SystemClock.elapsedRealtime();
+        } catch (Throwable t) {
+            return System.currentTimeMillis();
+        }
+    }
 
     public static final class StorageOption {
         public final String id; // AppSettings.STORAGE_INTERNAL или STORAGE_SD_CARD
@@ -70,6 +89,11 @@ public final class StorageVolumeHelper {
     }
 
     public static List<StorageOption> listStorageOptions(Context ctx) {
+        long now = safeElapsedMs();
+        List<StorageOption> cached = cachedOptions;
+        if (cached != null && now - cachedAtElapsedMs >= 0L && now - cachedAtElapsedMs < CACHE_TTL_MS) {
+            return new ArrayList<>(cached);
+        }
         List<StorageOption> out = new ArrayList<>();
         File internalRoot = getInternalBooksRoot(ctx);
         if (!internalRoot.exists() && !internalRoot.mkdirs()) {
@@ -114,7 +138,9 @@ public final class StorageVolumeHelper {
                 DiagLogger.w(TAG, "getExternalFilesDirs failed: " + t.getMessage());
             }
         }
-        return out;
+        cachedOptions = out;
+        cachedAtElapsedMs = now;
+        return new ArrayList<>(out);
     }
 
     public static boolean isDirMountedWritable(File dir) {
@@ -175,6 +201,11 @@ public final class StorageVolumeHelper {
     }
 
     public static List<File> getAllBookRoots(Context ctx) {
+        long now = safeElapsedMs();
+        List<File> cached = cachedAllRoots;
+        if (cached != null && now - cachedAtElapsedMs >= 0L && now - cachedAtElapsedMs < CACHE_TTL_MS) {
+            return new ArrayList<>(cached);
+        }
         List<File> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         File internal = getInternalBooksRoot(ctx);
@@ -198,7 +229,57 @@ public final class StorageVolumeHelper {
                 DiagLogger.w(TAG, "getAllBookRoots failed: " + t.getMessage());
             }
         }
-        return out;
+        cachedAllRoots = out;
+        if (cachedAtElapsedMs == 0L || now - cachedAtElapsedMs >= CACHE_TTL_MS) {
+            cachedAtElapsedMs = now;
+        }
+        return new ArrayList<>(out);
+    }
+
+    private static final String LOCAL_USER_GUIDE_DIR = "__local_user_guide__";
+
+    /**
+     * Быстрое пакетное сканирование всех носителей (по одному listFiles() на корень).
+     * Возвращает множество безопасных имён каталогов книг, где есть book.epub (> 500 Б) или ch_0.txt.
+     * Вызывать строго на фоновом потоке AppExecutors.io(), НЕ на главном потоке UI!
+     */
+    public static Set<String> scanDownloadedBookDirNames(Context ctx) {
+        Set<String> found = new HashSet<>();
+        if (ctx == null) return found;
+        List<File> roots = getAllBookRoots(ctx);
+        for (int i = 0; i < roots.size(); i++) {
+            File root = roots.get(i);
+            if (root == null || !root.isDirectory()) continue;
+            File[] subdirs = root.listFiles();
+            if (subdirs == null) continue;
+            for (int j = 0; j < subdirs.length; j++) {
+                File d = subdirs[j];
+                if (d == null || !d.isDirectory()) continue;
+                if (LOCAL_USER_GUIDE_DIR.equals(d.getName())) continue;
+                File epub = new File(d, "book.epub");
+                File ch0 = new File(d, "ch_0.txt");
+                if ((epub.exists() && epub.length() > 500L) || (ch0.exists() && ch0.length() > 0L)) {
+                    found.add(d.getName());
+                }
+            }
+        }
+        return found;
+    }
+
+    public static String formatShortPath(File dir) {
+        if (dir == null) return "";
+        String path = dir.getAbsolutePath();
+        int idx = path.indexOf("/Android/data/");
+        if (idx > 0) {
+            return "…" + path.substring(idx);
+        }
+        if (path.startsWith("/data/user/0/")) {
+            return "Внутр. память приложения";
+        }
+        if (path.startsWith("/data/data/")) {
+            return "Внутр. память приложения";
+        }
+        return path;
     }
 
     public static boolean isSdCardAvailable(Context ctx) {
@@ -239,6 +320,7 @@ public final class StorageVolumeHelper {
         }
         for (File d : subdirs) {
             if (d == null || !d.isDirectory()) continue;
+            if (LOCAL_USER_GUIDE_DIR.equals(d.getName())) continue;
             if (hasDownloadedContentInDir(d)) {
                 count++;
                 bytes += measureDirBytes(d);
