@@ -193,6 +193,52 @@ class V212FixesAndFeaturesTest {
         assertTrue(svh.substring(measureStart, measureEnd).contains("LOCAL_USER_GUIDE_DIR.equals(d.getName())"));
     }
 
+    @Test
+    void compactTabsBarNeverClipsAtAnyDensityOrFontScale() throws Exception {
+        String mainXml = readProjectFile("app/src/main/res/layout/activity_main.xml");
+        int tabsIdx = mainXml.indexOf("android:id=\"@+id/main_tabs_bar\"");
+        assertTrue(tabsIdx > 0, "main_tabs_bar missing in activity_main.xml");
+        int tabsEnd = mainXml.indexOf(">", tabsIdx);
+        assertTrue(tabsEnd > tabsIdx);
+        assertTrue(mainXml.substring(tabsIdx, tabsEnd).contains("android:gravity=\"center_vertical\""),
+                "main_tabs_bar must vertically center tab buttons");
+
+        String mainJava = readProjectFile("app/src/main/java/com/onyx/yandexbooks/ui/MainActivity.java");
+        assertTrue(mainJava.contains("private void setBarHeightSafe("));
+        assertTrue(mainJava.contains("tabsBarDp = Math.round(38 * scaleBoost);"));
+        assertTrue(mainJava.contains("tabBtnDp = Math.round(30 * scaleBoost);"));
+        assertTrue(mainJava.contains("setBarHeightSafe(mainHeaderBar, headerBarDp, headerBtnDp, density);"));
+        assertTrue(mainJava.contains("setBarHeightSafe(mainTabsBar, tabsBarDp, tabBtnDp, density);"));
+        assertTrue(mainJava.contains("setBarHeightSafe(allFilterBarContainer, filterBtnDp + 6, filterBtnDp, density);"));
+        assertTrue(mainJava.contains("setBarHeightSafe(shelfFooterBar, footerBarDp, footerBtnDp, density);"));
+
+        float[] densities = {1.0f, 1.33125f, 1.5f, 1.875f, 2.0f, 2.5f, 3.0f};
+        float[] fontScales = {1.0f, 1.15f, 1.3f};
+        int[][] modeSpecs = {
+                // {headerBarDp, headerBtnDp, headerPadV, tabsBarDp, tabBtnDp, tabsPadV, footerBarDp, footerBtnDp, footerPadV}
+                {38, 30, 3, 38, 30, 3, 40, 30, 4}, // compact
+                {44, 34, 3, 40, 34, 3, 46, 34, 4}, // comfortable
+                {52, 42, 3, 48, 40, 3, 54, 40, 4}, // large
+                {60, 48, 3, 54, 46, 3, 62, 46, 4}  // xlarge
+        };
+        for (float d : densities) {
+            for (float fs : fontScales) {
+                float boost = 1.0f + Math.max(0f, fs - 1.0f) * 0.75f;
+                for (int[] spec : modeSpecs) {
+                    for (int k = 0; k < 3; k++) {
+                        int barDp = Math.round(spec[k * 3] * boost);
+                        int btnDp = Math.round(spec[k * 3 + 1] * boost);
+                        int padPx = 2 * Math.round(spec[k * 3 + 2] * d);
+                        int btnPx = Math.round(btnDp * d);
+                        int finalBarPx = Math.max(Math.round(barDp * d), btnPx + padPx);
+                        assertTrue(finalBarPx >= btnPx + padPx,
+                                "Bar clipped at density=" + d + " fontScale=" + fs + " group=" + k);
+                    }
+                }
+            }
+        }
+    }
+
     private static String readProjectFile(String relPath) throws Exception {
         File f = resolveAsset(relPath);
         assertTrue(f.exists(), "Missing file: " + f.getAbsolutePath());

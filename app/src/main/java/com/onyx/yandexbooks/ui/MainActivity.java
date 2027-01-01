@@ -1158,27 +1158,45 @@ public class MainActivity extends Activity {
             fontScale = 1.0f;
         }
         float scaleBoost = 1.0f + Math.max(0f, fontScale - 1.0f) * 0.75f;
+        headerBarDp = Math.round(headerBarDp * scaleBoost);
+        headerBtnDp = Math.round(headerBtnDp * scaleBoost);
+        tabsBarDp = Math.round(tabsBarDp * scaleBoost);
+        tabBtnDp = Math.round(tabBtnDp * scaleBoost);
+        footerBarDp = Math.round(footerBarDp * scaleBoost);
+        footerBtnDp = Math.round(footerBtnDp * scaleBoost);
         if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_COMPACT.equalsIgnoreCase(mode)) {
             headerBarDp = Math.round(38 * scaleBoost);
             headerBtnDp = Math.round(30 * scaleBoost);
             headerTitleSp = 13f; headerBtnSp = 11f; menuMinWDp = 62;
-            tabsBarDp = Math.round(36 * scaleBoost);
-            tabBtnDp = Math.round(32 * scaleBoost);
+            tabsBarDp = Math.round(38 * scaleBoost);
+            tabBtnDp = Math.round(30 * scaleBoost);
             tabSp = 9.5f;
             footerBarDp = Math.round(40 * scaleBoost);
             footerBtnDp = Math.round(30 * scaleBoost);
             footerTextSp = 11.5f; footerBtnSp = 11f;
         } else if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_LARGE.equalsIgnoreCase(mode)) {
-            headerBarDp = 52; headerBtnDp = 42; headerTitleSp = 15.5f; headerBtnSp = 14f; menuMinWDp = 88;
-            tabsBarDp = 46; tabBtnDp = 40; tabSp = 11.5f;
-            footerBarDp = 54; footerBtnDp = 40; footerTextSp = 14f; footerBtnSp = 13.5f;
+            headerBarDp = Math.round(52 * scaleBoost);
+            headerBtnDp = Math.round(42 * scaleBoost);
+            headerTitleSp = 15.5f; headerBtnSp = 14f; menuMinWDp = 88;
+            tabsBarDp = Math.round(48 * scaleBoost);
+            tabBtnDp = Math.round(40 * scaleBoost);
+            tabSp = 11.5f;
+            footerBarDp = Math.round(54 * scaleBoost);
+            footerBtnDp = Math.round(40 * scaleBoost);
+            footerTextSp = 14f; footerBtnSp = 13.5f;
         } else if (com.onyx.yandexbooks.core.storage.AppSettings.PANEL_SIZE_XLARGE.equalsIgnoreCase(mode)) {
-            headerBarDp = 60; headerBtnDp = 48; headerTitleSp = 17f; headerBtnSp = 15.5f; menuMinWDp = 100;
-            tabsBarDp = 52; tabBtnDp = 46; tabSp = 12.5f;
-            footerBarDp = 62; footerBtnDp = 46; footerTextSp = 15.5f; footerBtnSp = 15f;
+            headerBarDp = Math.round(60 * scaleBoost);
+            headerBtnDp = Math.round(48 * scaleBoost);
+            headerTitleSp = 17f; headerBtnSp = 15.5f; menuMinWDp = 100;
+            tabsBarDp = Math.round(54 * scaleBoost);
+            tabBtnDp = Math.round(46 * scaleBoost);
+            tabSp = 12.5f;
+            footerBarDp = Math.round(62 * scaleBoost);
+            footerBtnDp = Math.round(46 * scaleBoost);
+            footerTextSp = 15.5f; footerBtnSp = 15f;
         }
 
-        setViewHeightPx(mainHeaderBar, Math.round(headerBarDp * density));
+        setBarHeightSafe(mainHeaderBar, headerBarDp, headerBtnDp, density);
         if (mainHeaderTitle != null) {
             mainHeaderTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, headerTitleSp);
         }
@@ -1186,20 +1204,20 @@ public class MainActivity extends Activity {
         stylePanelButton(btnCheckUpdate, headerBtnDp, 60, headerBtnSp, 10, density);
         stylePanelButton(btnMainMenu, headerBtnDp, menuMinWDp, headerBtnSp, 12, density);
 
-        setViewHeightPx(mainTabsBar, Math.round(tabsBarDp * density));
+        setBarHeightSafe(mainTabsBar, tabsBarDp, tabBtnDp, density);
         float effectiveTabSp = Math.max(9.5f, tabSp);
         Button[] tabs = new Button[]{tabReadingBtn, tabDoneBtn, tabCatalogBtn, tabSearchBtn};
         for (Button t : tabs) {
             stylePanelButton(t, tabBtnDp, 0, effectiveTabSp, 1, density);
         }
         Button[] filterBtns = new Button[]{filterAllBtn, filterToReadBtn, filterReadingBtn, filterDoneBtn, btnLibrarySort};
-        int filterBtnDp = Math.max(24, tabBtnDp - 6);
-        setViewHeightPx(allFilterBarContainer, Math.round((filterBtnDp + 6) * density));
+        int filterBtnDp = Math.max(24, tabBtnDp - 4);
+        setBarHeightSafe(allFilterBarContainer, filterBtnDp + 6, filterBtnDp, density);
         for (Button fb : filterBtns) {
             stylePanelButton(fb, filterBtnDp, 0, Math.max(9.0f, effectiveTabSp - 0.5f), 1, density);
         }
 
-        setViewHeightPx(shelfFooterBar, Math.round(footerBarDp * density));
+        setBarHeightSafe(shelfFooterBar, footerBarDp, footerBtnDp, density);
         if (shelfFooterStatus != null) {
             shelfFooterStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, footerTextSp);
         }
@@ -1217,6 +1235,14 @@ public class MainActivity extends Activity {
             lp.height = heightPx;
             v.setLayoutParams(lp);
         }
+    }
+
+    private void setBarHeightSafe(View bar, int desiredBarDp, int btnHeightDp, float density) {
+        if (bar == null) return;
+        int desiredPx = Math.round(desiredBarDp * density);
+        int btnPx = Math.round(btnHeightDp * density);
+        int padV = bar.getPaddingTop() + bar.getPaddingBottom();
+        setViewHeightPx(bar, Math.max(desiredPx, btnPx + padV));
     }
 
     private void stylePanelButton(Button btn, int heightDp, int minWidthDp, float textSp, int padHDp, float density) {
